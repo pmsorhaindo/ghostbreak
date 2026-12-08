@@ -2,7 +2,7 @@
 
 Ghostbreak generates fresh drum breaks as Elektron Octatrack projects, as a rhythmic basis for tracks.
 
-The first code is the sample importer: 44.1 kHz copies in a set's `AUDIO` pool, sources left untouched. See [`docs/sample-import.md`](docs/sample-import.md). The project writer is not started.
+The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves sources untouched. See [`docs/sample-import.md`](docs/sample-import.md). The milestone-1 project writer puts those copies on three Flex tracks in one 4-bar break. See [`docs/project-writer.md`](docs/project-writer.md).
 
 ## What it is meant to do
 
@@ -30,7 +30,7 @@ Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The im
 
 ## Status
 
-Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The Octatrack project and bank writer is not.
+Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The milestone-1 writer is implemented (`ghostbreak-project`, `ghostbreak.project.write_break`): one 64-step break at 165 BPM, velocity as an amp-volume p-lock, micro-timing left at zero. It creates a new set folder in the card folder you pass and refuses a set folder that already exists.
 
 Open questions before a generated project is written to a card:
 

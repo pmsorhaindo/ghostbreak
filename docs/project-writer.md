@@ -1,0 +1,56 @@
+# Project writer (milestone 1)
+
+`ghostbreak-project` writes one new set into a card folder you pass in. It does not look up a home directory. The set folder must not already exist; an existing one is left untouched.
+
+```
+ghostbreak-project <card-folder> --set GHOST --project BREAK \
+  --kick kick.wav --snare snare.wav --hat hat.wav
+```
+
+That is also `python -m ghostbreak.project`. The default tempo is 165 BPM. `--os-version` replaces the `OS_VERSION` string. The default is the 1.40 reference value `R0173      1.40` (R0173, six spaces, `1.40`), because no surveyed project carries a 1.40C string.
+
+The three one-shots are copied with the sample importer. `PATH=` is `ImportedSample.project_path` (`../AUDIO/...`, forward slashes). Bank 1, pattern 1 is a 64-step break on Flex tracks 1–3 (slots 1–3). The other fifteen banks are empty at the same tempo. The project directory holds the 26 `.work` files and no `.strd`.
+
+## What the break is
+
+Four bars, the same 16-step cell on each page, velocities as amp volume. Steps are 1-based. Bar 4 step 1 kicks at 127 instead of 120.
+
+| Track | Steps in each bar | Velocity |
+| --- | --- | --- |
+| 1 kick | 1, 3, 8, 11, 14 | 120, 80, 110, 100, 70 |
+| 2 snare | 5, 13, 15 | 127, 110, 48 |
+| 3 hat | 1, 3, 5, 7, 9, 11, 13, 15 | 90, 55, 80, 48, 88, 52, 78, 44 |
+
+No micro-timing, no sample locks, no conditional trigs, no other p-locks. Eight- and sixteen-bar patterns are not written.
+
+## Fact-backed
+
+These match the 1.40 files surveyed for this milestone (empty bank, Jam01 project text, blank markers, blank arrangement). A 120 BPM bank with no trigs is byte-identical to that empty bank. Tests that compare against the private copies skip when those files are absent. The checksums below are computed, not stored as constants in the writer.
+
+- Bank: 636,113 bytes. Header `FORM` / `DPS1BANK`, version byte `0x17` at index 21. Checksum is the wrapping u16 sum of bytes from index 20, stored big-endian in the last two bytes, and it is not part of the sum.
+- Sixteen patterns of 36,588 bytes from offset 22. Magic `PTRN`. Eight audio tracks of 2,338 bytes from pattern+8 (`TRAC`, track index at +8). Eight MIDI tracks of 2,233 bytes from pattern+18,712 (`MTRA`).
+- Sample-trig mask at audio track+9, eight bytes. Step 1 is bit 0 of mask byte 7. Step 16 is bit 7 of byte 6. Step 64 is bit 7 of byte 0. Formula: byte `7 - (step-1)//8`, bit `(step-1) % 8`.
+- P-lock area at audio track+98: 64 records of 32 bytes. `0xFF` means not locked. Amp VOL is byte 15 of the record (playback 0–5, LFO 6–11, amp ATK/HOLD/REL/VOL/BAL/XVOL at 12–17). Milestone 1 writes only that byte, 0–127, and leaves bytes 30 and 31 at `0xFF` (no sample lock). The lock-trig mask at track+25 stays clear, which is how an ordinary p-locked sample trig is stored.
+- Micro-timing is the last 128 bytes of the audio track (track+2210). They stay zero: offset 0, one hit, no condition.
+- Empty pattern tail, the last 12 bytes: length 16, scale `0x02`, length 16, scale `0x02`, then the big-endian tempo word at pattern `0x8EEA`. 120 BPM is `0x0B40` (2880). The same length/scale pair is on each audio track at +89/+90 and each MIDI track at +49/+50. Part number at pattern `0x8EE7` stays 0.
+- Eight parts of 6,331 bytes from file offset 585,430. Magic `PART`. Parts 4–7 repeat parts 0–3, including the part-index byte (0–3, not 4–7). Machine type is the byte at part+`0x2B` per track: 0 is Static in the empty bank. The five-byte slot record at part+`0x2D3` is static, flex, two zeros, pickup. Flex is slot−1. Pickup `0x80`–`0x87` is recorder buffers 1–8. Part names `ONE`, `TWO`, `THREE`, `FOUR` are 7-byte fields after five zero bytes, then the checksum.
+- Markers: 207,000 bytes, `DPS1SAMP`, version 4. Arrangements: 11,336 bytes, `DPS1ARRA`, version 6. Their checksum is the wrapping u16 sum from byte 16. A zero body sums to the version byte (`0x0004` and `0x0006`).
+- Project text: CRLF, `VERSION=19`, no checksum. `TEMPOx24` and every sample `BPMx24` are BPM×24. Eight recorder slots 129–136 follow any assigned Flex slots. `PATTERN_TEMPO_ENABLED=0`. Empty Jam01 at 120 BPM is reproduced, including `TRACK=5` and `GAIN=72` on the recorder blocks.
+
+Tempo is written into all sixteen patterns of every bank. 165 BPM is `3960` / `0x0F78`.
+
+## Assumptions still open for hardware check #8
+
+- A 1.40C unit accepts `OS_VERSION=R0173      1.40` and the unchanged file version bytes. `--os-version` is there so a captured 1.40C string can be stamped without another code change. Nothing here was saved by 1.40C.
+- Pattern bytes `0x8EE1` and `0x8EE3`, and track length bytes, set to `0x40` with the scale bytes left at `0x02`, are 64 steps at 1X (four bars). The empty file stores 16 and `0x02` together, so which length byte is the step count and which is the master length is inferred, and both are set to 64. The scale value `0x02` meaning 1X is inferred from the multiplier order, not from a file that was edited on the unit.
+- Amp VOL at p-lock byte 15 is the level the sequencer plays. That index comes from the manual's amp page order and from MIT notes on the parameter pages, not from a volume lock captured on this card.
+- Leaving the track+25 mask clear is accepted when a sample trig also has a volume lock.
+- Machine type 1 is Flex in this file. The empty bank's 0 bytes are Static. The 1 = Flex mapping was measured against 1.40C firmware notes, not by diffing a Flex bank saved from this card.
+- The flex slot byte is slot−1, and writing the same machine and slot into all eight part copies (working and saved) is enough. The five tail bytes before the part names stay zero.
+- A project of only `.work` files loads, and zero-body markers and arrangements load. Template projects in the backups are `.work` files; that was not a hardware test.
+- `GAIN=72` on assigned slots matches the recorder blocks in the 1.40 empty project. Another note of the format uses 48.
+- `PATTERN_TEMPO_ENABLED=0` with both the project `TEMPOx24` and every pattern tempo word set to 3960 is how the unit shows 165. Per-pattern tempo was not switched on.
+
+## Out of scope
+
+Sample locks, conditional trigs, non-zero micro-timing, chains, and 8- or 16-bar patterns. No samples are committed. The private reference files used to check the empty bank are not in this repository.

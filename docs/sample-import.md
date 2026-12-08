@@ -143,8 +143,8 @@ pytest
 ## Left open
 
 - No MKII listen yet. Copies are ready to place under `<card-folder>/<set>/AUDIO`; how that folder reaches the machine is still open.
-- The project writer is not in this change. It still has to emit `PATH=` from `project_path`, and to write the banks.
-- Flex versus Static, and which slot a kick, snare or hat occupies, are not chosen here.
+- The project writer emits `PATH=` from `project_path` and writes the banks. See [`project-writer.md`](project-writer.md).
+- Milestone 1 puts the kick, snare and hat on Flex slots 1–3. Other machine types are unchanged from the empty bank.
 - Splice and Loopmasters pack terms are still unknown. None of that audio is in the repo.
 - A stuck DC offset that is not present at both ends of the file is left in place.
 - Loops that do not start and end at zero ring at the edges, because the resampler pads with zeros.
