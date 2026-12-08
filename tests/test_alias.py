@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from scipy.signal import freqz
 
 from ghostbreak.samples.resample import (
     DESIGN_ATTEN_DB,
     STOPBAND_HZ,
     TARGET_RATE,
+    UnsupportedRate,
+    band_edges,
     polyphase_filter,
     resample_to_44100,
 )
@@ -76,6 +79,59 @@ def test_stopband_from_the_new_nyquist_meets_96_db() -> None:
         audible = (frequencies >= 20) & (frequencies <= 20_000)
         assert float(np.max(magnitude[stop])) <= -DESIGN_ATTEN_DB
         assert float(np.max(np.abs(magnitude[audible]))) <= 0.05
+
+
+def test_upsampling_stopband_starts_at_the_source_nyquist() -> None:
+    for src_rate in (8000, 11025, 16000, 22050, 24000, 32000):
+        up, _down, coeffs = polyphase_filter(src_rate)
+        _passband, stopband = band_edges(src_rate)
+        assert stopband == pytest.approx(src_rate / 2)
+        fs = up * src_rate
+        probed = np.array([1_000.0, stopband, min(stopband + 200.0, fs / 2 - 1)])
+        _frequencies, response = freqz(coeffs, worN=probed, fs=fs)
+        magnitude = 20 * np.log10(np.maximum(np.abs(response), 1e-20))
+        assert abs(float(magnitude[0])) <= 0.05
+        assert float(magnitude[1]) <= -DESIGN_ATTEN_DB
+        assert float(magnitude[2]) <= -DESIGN_ATTEN_DB
+
+
+def test_upsampling_images_stay_under_the_stated_floor() -> None:
+    # 0.35 * source rate sits in the scaled passband. Its image
+    # (source rate minus the tone) lands inside the 44.1 kHz band, above the stopband.
+    # The source tone is removed first: a finite sine is not orthogonal to
+    # that image frequency, and the inner product alone sits near −75 dB.
+    for src_rate in (8000, 11025, 16000, 22050, 24000, 32000):
+        image_db, level_db = _image_level(src_rate, 0.35 * src_rate)
+        assert image_db <= ALIAS_RMS_LIMIT_DB
+        assert abs(level_db) < 0.05
+
+
+def test_a_rate_that_cannot_host_the_stopband_is_refused() -> None:
+    # 22051 Hz is not an integer submultiple of 44.1 kHz. The stopband is
+    # still its own Nyquist; the filter is refused because it would be
+    # millions of taps, not because upsampling is unsupported.
+    with pytest.raises(UnsupportedRate, match="100001"):
+        polyphase_filter(22051)
+    polyphase_filter(11025)
+    polyphase_filter(22050)
+
+
+def _image_level(src_rate: int, tone_hz: float) -> tuple[float, float]:
+    frames = int(src_rate * 0.5)
+    source = 0.5 * np.sin(2 * np.pi * tone_hz * np.arange(frames) / src_rate)
+    converted = resample_to_44100(source, src_rate)
+    body = converted[2000:-2000]
+    time = np.arange(body.size) / TARGET_RATE
+    fundamental, residual = _tone_amplitude(body, time, tone_hz)
+    image, _ignored = _tone_amplitude(residual, time, src_rate - tone_hz)
+    return 20 * np.log10(image / fundamental), 20 * np.log10(fundamental / 0.5)
+
+
+def _tone_amplitude(signal: np.ndarray, time: np.ndarray, frequency: float) -> tuple[float, np.ndarray]:
+    angle = 2 * np.pi * frequency * time
+    basis = np.column_stack((np.sin(angle), np.cos(angle)))
+    coefficient, *_rest = np.linalg.lstsq(basis, signal, rcond=None)
+    return float(np.hypot(coefficient[0], coefficient[1])), signal - basis @ coefficient
 
 
 def test_impulse_stays_on_the_source_timebase() -> None:

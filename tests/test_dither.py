@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ghostbreak.samples.audio import AudioData, AudioInfo
+from ghostbreak.samples.audio import AudioData, AudioInfo, read_audio
 from ghostbreak.samples.convert import convert_audio, quantize_pcm
 
 from ghostbreak.samples.pool import import_samples
@@ -84,7 +84,11 @@ def test_float_to_16_dithers_and_24_to_16_dithers(tmp_path: Path) -> None:
     # stdlib wave wrote 24-bit zeros. Forcing 16-bit must dither.
     # Zeros quantise to a spread of codes only because dither is added.
     dropped = import_samples(
-        [source], tmp_path / "pool16", bit_depth=16, dither_seed=9
+        [source], tmp_path / "pool16" / "AUDIO", bit_depth=16, dither_seed=9
     )
     assert dropped.samples[0].dither_applied is True
     assert dropped.samples[0].byte_copied is False
+    codes = np.rint(read_audio(dropped.samples[0].pool_path).samples * 32768.0)
+    present = set(np.unique(codes).tolist())
+    assert present <= {-1, 0, 1}
+    assert present != {0}

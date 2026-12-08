@@ -6,11 +6,15 @@ and rejected: a 23 kHz tone, which aliases into the top of the 44.1 kHz band,
 comes through about 11 dB down. The filter used here is a longer Kaiser
 window, still applied by ``resample_poly``.
 
-Design target, for every supported rate:
-
-- passband through 20 kHz
-- stopband from 22.05 kHz (the 44.1 kHz Nyquist)
-- 96 dB attenuation, which is at the 16-bit noise floor
+The stopband starts at ``min(source, 44100) / 2``. Downsampling (48 kHz,
+96 kHz, and anything above 44.1 kHz) therefore still cuts from 22.05 kHz,
+with the passband through 20 kHz. Upsampling cuts at the source Nyquist,
+and the passband is that stopband scaled by ``20000 / 22050``, so images
+of the source are rejected instead of a 21 kHz lowpass being applied above
+the source Nyquist. Attenuation is 96 dB. 8 kHz, 11.025 kHz, 16 kHz,
+22.05 kHz, 24 kHz and 32 kHz all fit that transition. A rate whose
+lowest-terms ratio needs more than 100,001 taps is refused (22051 Hz is
+one such rate) rather than given a wider transition.
 
 ``kaiserord`` chooses the length and beta. At 48 kHz that is 21,111 taps,
 beta 9.620; at 96 kHz it is 42,221 taps, the same beta. Measured figures are
@@ -62,6 +66,22 @@ def output_frame_count(n_in: int, src_rate: int, dst_rate: int = TARGET_RATE) ->
     return scaled // down + (scaled % down != 0)
 
 
+def band_edges(src_rate: int) -> tuple[float, float]:
+    """Return ``(passband_hz, stopband_hz)`` for ``src_rate``.
+
+    The stopband is the Nyquist of whichever rate is lower, the source or
+    44.1 kHz. The passband keeps the same fraction of that stopband as
+    20 kHz / 22.05 kHz, so a 48 kHz or 96 kHz source is unchanged and a
+    lower source is anti-imaged at its own Nyquist.
+    """
+
+    if src_rate < 1:
+        raise UnsupportedRate("sample rate must be a positive integer")
+    stopband = min(float(src_rate), float(TARGET_RATE)) / 2.0
+    passband = stopband * (PASSBAND_HZ / STOPBAND_HZ)
+    return passband, stopband
+
+
 def polyphase_filter(src_rate: int) -> tuple[int, int, np.ndarray]:
     """Kaiser coefficients for ``resample_poly``, cached per source rate.
 
@@ -77,11 +97,13 @@ def polyphase_filter(src_rate: int) -> tuple[int, int, np.ndarray]:
         raise UnsupportedRate("44.1 kHz does not need a resampler")
     sample_rate = up * src_rate
     nyquist = sample_rate / 2.0
-    if not (0 < PASSBAND_HZ < STOPBAND_HZ < nyquist):
+    passband, stopband = band_edges(src_rate)
+    if not (0 < passband < stopband < nyquist):
         raise UnsupportedRate(
-            f"{src_rate} Hz is too low to reach a {int(STOPBAND_HZ)} Hz stopband"
+            f"{src_rate} Hz cannot place a stopband at {stopband:.0f} Hz "
+            f"under the {nyquist:.0f} Hz intermediate Nyquist"
         )
-    width = (STOPBAND_HZ - PASSBAND_HZ) / nyquist
+    width = (stopband - passband) / nyquist
     numtaps, beta = kaiserord(DESIGN_ATTEN_DB, width)
     numtaps = int(math.ceil(float(numtaps)))
     if numtaps % 2 == 0:
@@ -89,9 +111,9 @@ def polyphase_filter(src_rate: int) -> tuple[int, int, np.ndarray]:
     if numtaps > MAX_TAPS:
         raise UnsupportedRate(
             f"{src_rate} Hz needs {numtaps} taps for a 96 dB stopband from "
-            f"{int(STOPBAND_HZ)} Hz; 48 kHz and 96 kHz are within the limit"
+            f"{stopband:.0f} Hz; the limit is {MAX_TAPS}"
         )
-    cutoff = 0.5 * (PASSBAND_HZ + STOPBAND_HZ)
+    cutoff = 0.5 * (passband + stopband)
     coeffs = firwin(
         numtaps, cutoff, fs=float(sample_rate), window=("kaiser", float(beta))
     ).astype(np.float64, copy=False)

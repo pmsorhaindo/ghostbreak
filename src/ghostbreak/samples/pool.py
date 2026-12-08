@@ -2,14 +2,22 @@
 
 The original paths are read-only. A SHA-256 manifest is taken before any
 copy is written and checked after the batch, including when a later file
-fails. Files that are already 44.1 kHz, 16- or 24-bit, mono or stereo PCM
-WAV or AIFF are copied byte for byte. Everything else is converted and
-written as WAV unless ``container="aiff"``.
+fails. Plain 44.1 kHz, 16- or 24-bit, mono or stereo PCM WAV (format tag 1)
+and big-endian AIFF are copied byte for byte. ``WAVE_FORMAT_EXTENSIBLE`` and
+AIFC (``NONE`` / ``sowt``) at that same rate and depth are rewritten as plain
+PCM, with no resample and no dither. Everything else is converted and written
+as WAV unless ``container="aiff"``.
 
 Each result carries ``project_path``, the string a later ``project.work``
 writer should put after ``PATH=``. It uses forward slashes and is relative
-to the project folder: ``../AUDIO/kick.wav`` when the pool directory is
-named ``AUDIO``. This module does not write the project.
+to the project folder. The pool must be the set's ``AUDIO`` folder or a
+directory inside it, so a copy at ``AUDIO/kicks/kick.wav`` is
+``../AUDIO/kicks/kick.wav``. This module does not write the project.
+
+Repeated inputs are not collapsed. Each one is copied, and both results
+carry the same ``source_sha256``. Which copy occupies a slot is the
+writer's decision. Names in one batch are matched case-insensitively,
+because a FAT32 card treats ``Kick.wav`` and ``kick.wav`` as one file.
 """
 
 from __future__ import annotations
@@ -29,7 +37,7 @@ from ghostbreak.samples.audio import (
     probe,
     read_audio,
 )
-from ghostbreak.samples.convert import convert_audio
+from ghostbreak.samples.convert import convert_audio, quantize_pcm
 from ghostbreak.samples.manifest import (
     SourceRecord,
     build_manifest,
@@ -46,10 +54,14 @@ class ImportedSample:
 
     ``project_path`` is relative to the project folder, with forward
     slashes. ``pool_path`` is the copy that was written. ``source_name``
-    is the source file's name only, with no directory.
+    is the source file's name only, with no directory. ``source_sha256``
+    is the manifest digest of that source. The same digest on two results
+    means the caller passed the same bytes twice; this module still writes
+    both copies.
     """
 
     source_name: str
+    source_sha256: str
     project_path: str
     pool_path: Path
     sample_rate: int
@@ -98,15 +110,21 @@ def import_samples(
     if pool.exists() and not pool.is_dir():
         raise NotADirectoryError(pool)
     pool.mkdir(parents=True, exist_ok=True)
+    if _audio_tail(pool) is None and _audio_tail(pool.resolve()) is None:
+        raise ValueError(
+            "audio pool must be the set's AUDIO folder, or a folder inside it"
+        )
 
     source_paths = [Path(source) for source in sources]
     manifest = build_manifest(source_paths)
-    forbidden = {record.path for record in manifest}
+    by_path = {record.path: record for record in manifest}
+    forbidden = set(by_path)
     rng = np.random.default_rng(dither_seed)
     used_names: set[str] = set()
     imported: list[ImportedSample] = []
     try:
         for source in source_paths:
+            record = by_path[source.resolve()]
             imported.append(
                 _import_one(
                     source,
@@ -116,6 +134,7 @@ def import_samples(
                     bit_depth,
                     container,
                     rng,
+                    record.sha256,
                 )
             )
     finally:
@@ -131,6 +150,7 @@ def _import_one(
     bit_depth: int | None,
     container: str,
     rng: np.random.Generator,
+    source_sha256: str,
 ) -> ImportedSample:
     info = probe(source)
     if info.frames < 1:
@@ -144,6 +164,7 @@ def _import_one(
         _atomic_write(destination, _read_bytes(source))
         return _result(
             source=source,
+            source_sha256=source_sha256,
             destination=destination,
             pool=pool,
             sample_rate=TARGET_RATE,
@@ -155,6 +176,10 @@ def _import_one(
             dither_applied=False,
             gain=1.0,
             dc_baseline_removed=tuple(0.0 for _ in range(info.channels)),
+        )
+    if _can_repack(info, bit_depth):
+        return _repack(
+            source, info, pool, forbidden, used_names, container, source_sha256
         )
 
     data = read_audio(source)
@@ -169,6 +194,7 @@ def _import_one(
     _atomic_write(destination, payload)
     return _result(
         source=source,
+        source_sha256=source_sha256,
         destination=destination,
         pool=pool,
         sample_rate=converted.sample_rate,
@@ -183,22 +209,76 @@ def _import_one(
     )
 
 
-def _can_byte_copy(info: AudioInfo, bit_depth: int | None) -> bool:
-    """True when the file is already legal Octatrack PCM and must not be touched."""
+def _repack(
+    source: Path,
+    info: AudioInfo,
+    pool: Path,
+    forbidden: set[Path],
+    used_names: set[str],
+    container: str,
+    source_sha256: str,
+) -> ImportedSample:
+    """Rewrite extensible WAV or AIFC as plain PCM. Samples are not filtered."""
+
+    data = read_audio(source)
+    # 16- and 24-bit integer codes survive a float64 round trip exactly.
+    # Dither stays off: nothing about the precision changed.
+    pcm = quantize_pcm(
+        data.samples, info.bits, dither=False, rng=np.random.default_rng(0)
+    )
+    suffix = ".wav" if container == "wav" else ".aiff"
+    filename = _allocate_name(f"{source.stem}{suffix}", pool, used_names, forbidden)
+    destination = pool / filename
+    if container == "wav":
+        payload = encode_wav(pcm, TARGET_RATE, info.bits)
+    else:
+        payload = encode_aiff(pcm, TARGET_RATE, info.bits)
+    _atomic_write(destination, payload)
+    return _result(
+        source=source,
+        source_sha256=source_sha256,
+        destination=destination,
+        pool=pool,
+        sample_rate=TARGET_RATE,
+        bit_depth=info.bits,
+        channels=info.channels,
+        frames=info.frames,
+        container=container,
+        byte_copied=False,
+        dither_applied=False,
+        gain=1.0,
+        dc_baseline_removed=tuple(0.0 for _ in range(info.channels)),
+    )
+
+
+def _is_native_pcm(info: AudioInfo, bit_depth: int | None) -> bool:
+    """44.1 kHz, 16- or 24-bit, mono or stereo, at the requested depth."""
 
     return (
         info.sample_rate == TARGET_RATE
         and info.sample_format == "pcm"
         and info.bits in (16, 24)
         and info.channels in (1, 2)
-        and info.container in ("wav", "aiff")
         and (bit_depth is None or bit_depth == info.bits)
     )
+
+
+def _can_byte_copy(info: AudioInfo, bit_depth: int | None) -> bool:
+    """True when the file is already plain WAV or AIFF and must not be touched."""
+
+    return info.plain_pcm and _is_native_pcm(info, bit_depth)
+
+
+def _can_repack(info: AudioInfo, bit_depth: int | None) -> bool:
+    """True for extensible WAV or AIFC that can be rewritten without converting."""
+
+    return (not info.plain_pcm) and _is_native_pcm(info, bit_depth)
 
 
 def _result(
     *,
     source: Path,
+    source_sha256: str,
     destination: Path,
     pool: Path,
     sample_rate: int,
@@ -211,11 +291,10 @@ def _result(
     gain: float,
     dc_baseline_removed: tuple[float, ...],
 ) -> ImportedSample:
-    project_path = f"../{pool.name}/{destination.name}"
-    if "\\" in project_path or "//" in project_path:
-        raise RuntimeError("pool path contained a backslash or an empty segment")
+    project_path = _project_path(pool, destination.name)
     return ImportedSample(
         source_name=source.name,
+        source_sha256=source_sha256,
         project_path=project_path,
         pool_path=destination,
         sample_rate=sample_rate,
@@ -230,6 +309,36 @@ def _result(
     )
 
 
+def _project_path(pool: Path, filename: str) -> str:
+    """``../AUDIO/...`` from the project folder to this pool file.
+
+    ``Path('.')`` is resolved first, so a pool opened from inside ``AUDIO``
+    does not produce an empty segment. A subdirectory such as ``AUDIO/kicks``
+    keeps the ``AUDIO`` prefix. A pool that is not under a directory named
+    ``AUDIO`` is refused rather than given a path the project file cannot use.
+    """
+
+    relative = _audio_tail(pool)
+    if relative is None:
+        relative = _audio_tail(pool.resolve())
+    if relative is None:
+        raise ValueError(
+            "audio pool must be the set's AUDIO folder, or a folder inside it"
+        )
+    project_path = "../" + "/".join((*relative, filename))
+    if "\\" in project_path or "//" in project_path or not filename:
+        raise RuntimeError("pool path contained a backslash or an empty segment")
+    return project_path
+
+
+def _audio_tail(pool: Path) -> tuple[str, ...] | None:
+    parts = pool.parts
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index].casefold() == "audio":
+            return ("AUDIO",) + parts[index + 1 :]
+    return None
+
+
 def _allocate_name(
     filename: str,
     pool: Path,
@@ -242,15 +351,31 @@ def _allocate_name(
     suffix = Path(filename).suffix
     if not stem:
         raise UnsupportedAudio("source file name cannot be used in the audio pool")
+    on_disk = _existing_names(pool)
     number = 1
     while number < 10_000:
         candidate = filename if number == 1 else f"{stem}-{number}{suffix}"
+        folded = candidate.casefold()
         destination = (pool / candidate).resolve()
-        if candidate not in used_names and destination not in forbidden:
-            used_names.add(candidate)
+        occupied = on_disk.get(folded)
+        different_case = occupied is not None and occupied != candidate
+        if folded not in used_names and destination not in forbidden and not different_case:
+            used_names.add(folded)
             return candidate
         number += 1
     raise UnsupportedAudio(f"no free name in the pool for {filename}")
+
+
+def _existing_names(pool: Path) -> dict[str, str]:
+    """Map case-folded file names already in the pool to the name on disk."""
+
+    if not pool.is_dir():
+        return {}
+    found: dict[str, str] = {}
+    for entry in pool.iterdir():
+        if entry.is_file():
+            found.setdefault(entry.name.casefold(), entry.name)
+    return found
 
 
 def _read_bytes(path: Path) -> bytes:

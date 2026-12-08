@@ -44,6 +44,27 @@ def test_import_checks_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert seen["checked"] is True
 
 
+def test_manifest_is_checked_when_a_later_file_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = tmp_path / "kick.wav"
+    bad = tmp_path / "wide.wav"
+    write_pcm_wav(good, np.zeros((32, 1), dtype=np.int16), 44100)
+    write_pcm_wav(bad, np.zeros((16, 5), dtype=np.int16), 44100)
+    seen: dict[str, bool] = {}
+    real = verify_manifest
+
+    def wrapped(manifest):
+        seen["checked"] = True
+        real(manifest)
+
+    monkeypatch.setattr("ghostbreak.samples.pool.verify_manifest", wrapped)
+    with pytest.raises(ValueError, match="mono or stereo"):
+        import_samples([good, bad], tmp_path / "set" / "AUDIO")
+    assert seen["checked"] is True
+    assert sha256(good) == build_manifest([good])[0].sha256
+
+
 def test_import_leaves_the_source_hash_and_mode(tmp_path: Path) -> None:
     source = tmp_path / "library" / "hat.wav"
     source.parent.mkdir()

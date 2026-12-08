@@ -173,6 +173,9 @@ def _safety_peak(samples: np.ndarray) -> float:
 def _remove_resting_baseline(samples: np.ndarray) -> tuple[np.ndarray, tuple[float, ...]]:
     frames = samples.shape[0]
     edge = min(DC_EDGE_SAMPLES, max(1, frames // 10))
+    # A one-frame file would use the same sample as both edges and wipe it.
+    if edge * 2 > frames:
+        return samples, tuple(0.0 for _ in range(samples.shape[1]))
     output = samples.copy()
     removed: list[float] = []
     for channel in range(samples.shape[1]):
