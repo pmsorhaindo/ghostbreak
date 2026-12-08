@@ -7,26 +7,43 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ghostbreak.samples.audio import AudioData, AudioInfo, encode_aiff, read_audio
+from ghostbreak.samples.audio import (
+    AudioData,
+    AudioInfo,
+    UnsupportedAudio,
+    _extended_80,
+    _read_extended,
+    encode_aiff,
+    read_audio,
+)
 from ghostbreak.samples.convert import TRUE_PEAK_CEILING, convert_audio
 from ghostbreak.samples.pool import import_samples
 from ghostbreak.samples.resample import TARGET_RATE, output_frame_count
 
-from audio_factory import sha256, sine, write_pcm_wav
+from audio_factory import sha256, sine, write_float32_wav, write_pcm_wav
 
 
 def _pool(tmp_path: Path) -> Path:
     return tmp_path / "set" / "AUDIO"
 
 
-def test_extensible_44100_pcm_wav_is_a_byte_exact_copy(tmp_path: Path) -> None:
+def test_extensible_44100_pcm_is_repacked_as_plain_wav(tmp_path: Path) -> None:
     source = tmp_path / "rim.wav"
     samples = (np.array([0.25, -0.25, 0.0]) * 32767).astype(np.int16)
     source.write_bytes(_extensible_pcm_wav(samples, 44100))
     before = source.read_bytes()
     result = import_samples([source], _pool(tmp_path))
-    assert result.samples[0].byte_copied is True
-    assert result.samples[0].pool_path.read_bytes() == before
+    sample = result.samples[0]
+    assert sample.byte_copied is False
+    assert sample.dither_applied is False
+    assert sample.gain == 1.0
+    assert source.read_bytes() == before
+    copied = sample.pool_path.read_bytes()
+    assert copied != before
+    fmt = copied.find(b"fmt ")
+    assert int.from_bytes(copied[fmt + 8 : fmt + 10], "little") == 1
+    decoded = np.rint(read_audio(sample.pool_path).samples[:, 0] * 32768.0)
+    assert np.array_equal(decoded.astype(np.int16), samples)
 
 
 def _extensible_pcm_wav(samples: np.ndarray, sample_rate: int) -> bytes:
@@ -87,6 +104,7 @@ def test_44100_24bit_stereo_wav_is_a_byte_exact_copy(tmp_path: Path) -> None:
     assert sample.bit_depth == 24
     assert sample.pool_path.read_bytes() == before
     assert sha256(source) == result.manifest[0].sha256
+    assert sample.source_sha256 == result.manifest[0].sha256
 
 
 def test_44100_16bit_aiff_is_a_byte_exact_copy(tmp_path: Path) -> None:
@@ -179,6 +197,11 @@ def test_stuck_dc_is_removed_and_a_zero_ended_hit_is_not() -> None:
     assert float(np.max(np.abs(stuck_out.pcm))) == 0
     assert hit_out.dc_baseline_removed == (0.0,)
     assert float(np.max(np.abs(hit_out.pcm))) > 0
+    impulse = convert_audio(
+        _pcm(np.array([0.5]), 48000, 24), bit_depth=None, rng=np.random.default_rng(0)
+    )
+    assert impulse.dc_baseline_removed == (0.0,)
+    assert float(np.max(np.abs(impulse.pcm))) > 0
 
 
 def test_project_path_uses_forward_slashes_and_collisions_get_a_suffix(tmp_path: Path) -> None:
@@ -194,6 +217,35 @@ def test_project_path_uses_forward_slashes_and_collisions_get_a_suffix(tmp_path:
     assert all("\\" not in path and path.startswith("../AUDIO/") for path in paths)
     assert first.read_bytes()[:4] == b"RIFF"
     assert second.read_bytes()[:4] == b"RIFF"
+
+
+def test_casefold_collisions_and_audio_subfolders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    upper = tmp_path / "a" / "Kick.wav"
+    lower = tmp_path / "b" / "kick.wav"
+    upper.parent.mkdir()
+    lower.parent.mkdir()
+    write_pcm_wav(upper, np.full((16, 1), 10, dtype=np.int16), 44100)
+    write_pcm_wav(lower, np.full((16, 1), 20, dtype=np.int16), 44100)
+    pool = _pool(tmp_path)
+    result = import_samples([upper, lower], pool)
+    assert result.samples[0].pool_path.name == "Kick.wav"
+    assert result.samples[1].pool_path.name == "kick-2.wav"
+    assert len({path.name.casefold() for path in pool.iterdir() if path.is_file()}) == 2
+    assert result.samples[0].source_sha256 != result.samples[1].source_sha256
+
+    again = tmp_path / "c" / "kick.wav"
+    again.parent.mkdir()
+    write_pcm_wav(again, np.full((16, 1), 30, dtype=np.int16), 44100)
+    kicked = import_samples([again], pool / "kicks")
+    assert kicked.samples[0].project_path == "../AUDIO/kicks/kick.wav"
+
+    monkeypatch.chdir(pool)
+    hat = tmp_path / "c" / "hat.wav"
+    write_pcm_wav(hat, np.full((16, 1), 40, dtype=np.int16), 44100)
+    dotted = import_samples([hat], Path("."))
+    assert dotted.samples[0].project_path == "../AUDIO/hat.wav"
+    with pytest.raises(ValueError, match="AUDIO"):
+        import_samples([again], tmp_path / "not-a-pool")
 
 
 def test_pool_named_like_the_source_directory_does_not_clobber_it(tmp_path: Path) -> None:
@@ -295,6 +347,92 @@ def test_requesting_16bit_dithers_a_24bit_44100_file(tmp_path: Path) -> None:
     assert dropped.samples[0].byte_copied is False
     assert dropped.samples[0].dither_applied is True
     assert dropped.samples[0].bit_depth == 16
+
+
+def test_aifc_sowt_is_repacked_and_trailing_ssnd_bytes_are_not_audio(tmp_path: Path) -> None:
+    import struct
+
+    samples = np.array([1000, -1000, 0, 250], dtype=np.int16)
+    source = tmp_path / "hat.aifc"
+    source.write_bytes(_aifc_sowt(samples, 44100))
+    before = sha256(source)
+    result = import_samples([source], _pool(tmp_path))
+    sample = result.samples[0]
+    assert sha256(source) == before
+    assert sample.byte_copied is False
+    assert sample.dither_applied is False
+    assert sample.container == "wav"
+    decoded = np.rint(read_audio(sample.pool_path).samples[:, 0] * 32768.0)
+    assert np.array_equal(decoded.astype(np.int16), samples)
+
+    marked = bytearray(encode_aiff(samples.reshape(-1, 1).astype(np.int32), 44100, 16))
+    mark = b"MARK" + struct.pack(">I", 4) + b"\x7f\x7f\x7f\x7f"
+    marked += mark
+    marked[4:8] = (int.from_bytes(marked[4:8], "big") + len(mark)).to_bytes(4, "big")
+    # Claim two extra frames so a short SSND would have to borrow the MARK bytes.
+    comm = marked.find(b"COMM")
+    frames_at = comm + 8 + 2
+    frames = int.from_bytes(marked[frames_at : frames_at + 4], "big")
+    marked[frames_at : frames_at + 4] = (frames + 2).to_bytes(4, "big")
+    short = tmp_path / "short.aiff"
+    short.write_bytes(marked)
+    with pytest.raises(UnsupportedAudio, match="SSND"):
+        read_audio(short)
+
+
+def test_nonfinite_float_and_fractional_aiff_rate_are_rejected(tmp_path: Path) -> None:
+    source = tmp_path / "bad.wav"
+    samples = np.zeros((8, 1), dtype=np.float32)
+    samples[3, 0] = np.nan
+    write_float32_wav(source, samples, 44100)
+    before = sha256(source)
+    with pytest.raises(UnsupportedAudio, match="NaN"):
+        import_samples([source], _pool(tmp_path))
+    assert sha256(source) == before
+
+    aiff = bytearray(encode_aiff(np.array([[0], [1]], dtype=np.int32), 44100, 16))
+    comm = aiff.find(b"COMM")
+    aiff[comm + 16 : comm + 26] = _extended_80(44100.4)
+    fractional = tmp_path / "frac.aiff"
+    fractional.write_bytes(aiff)
+    with pytest.raises(UnsupportedAudio, match="integer"):
+        import_samples([fractional], tmp_path / "frac" / "AUDIO")
+
+    with pytest.raises(UnsupportedAudio, match="finite"):
+        _read_extended(bytes.fromhex("7fff") + (1 << 63).to_bytes(8, "big"))
+    with pytest.raises(UnsupportedAudio, match="finite"):
+        _read_extended((16383 + 80).to_bytes(2, "big") + (1 << 63).to_bytes(8, "big"))
+
+
+def test_repeated_sources_keep_one_hash_and_two_copies(tmp_path: Path) -> None:
+    source = tmp_path / "kick.wav"
+    write_pcm_wav(source, np.full((8, 1), 5, dtype=np.int16), 44100)
+    result = import_samples([source, source], _pool(tmp_path))
+    assert result.samples[0].source_sha256 == result.samples[1].source_sha256
+    assert result.samples[0].source_sha256 == result.manifest[0].sha256
+    assert result.samples[0].pool_path.name == "kick.wav"
+    assert result.samples[1].pool_path.name == "kick-2.wav"
+    assert len(result.manifest) == 1
+
+
+def _aifc_sowt(samples: np.ndarray, sample_rate: int) -> bytes:
+    import struct
+
+    payload = np.ascontiguousarray(samples, dtype="<i2").tobytes()
+    comm = (
+        struct.pack(">hIh", 1, samples.shape[0], 16)
+        + _extended_80(float(sample_rate))
+        + b"sowt"
+        + b"\x04sowt"
+    )
+    ssnd = struct.pack(">II", 0, 0) + payload
+
+    def chunk(ident: bytes, data: bytes) -> bytes:
+        pad = b"\x00" if len(data) & 1 else b""
+        return ident + struct.pack(">I", len(data)) + data + pad
+
+    body = b"AIFC" + chunk(b"COMM", comm) + chunk(b"SSND", ssnd)
+    return b"FORM" + struct.pack(">I", len(body)) + body
 
 
 def _pcm(samples: np.ndarray, rate: int, bits: int) -> AudioData:

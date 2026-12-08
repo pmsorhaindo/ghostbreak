@@ -35,6 +35,10 @@ class AudioInfo:
     channels: int
     bits: int
     frames: int
+    # Plain PCM is a format-tag-1 WAV or a big-endian FORM AIFF. Extensible
+    # WAV and AIFC are decoded, then rewritten as plain PCM. They are not
+    # copied byte for byte: the manual names WAV and AIFF, not those variants.
+    plain_pcm: bool = True
 
 
 @dataclass(frozen=True)
@@ -159,7 +163,8 @@ def _parse_wav(blob: bytes) -> _Parsed:
         "<HHIIHH", fmt[:16]
     )
     sample_format = _PCM
-    if audio_format == 0xFFFE:
+    extensible = audio_format == 0xFFFE
+    if extensible:
         audio_format, bits = _extensible_format(fmt, bits)
     if audio_format == 3:
         sample_format = _FLOAT
@@ -171,7 +176,9 @@ def _parse_wav(blob: bytes) -> _Parsed:
         raise UnsupportedAudio("WAV data chunk is not a whole number of frames")
     frames = size // block_align
     return _Parsed(
-        info=AudioInfo("wav", sample_format, rate, channels, bits, frames),
+        info=AudioInfo(
+            "wav", sample_format, rate, channels, bits, frames, plain_pcm=not extensible
+        ),
         data_offset=offset,
         data_bytes=frames * block_align,
         little=True,
@@ -217,14 +224,14 @@ def _parse_aiff(blob: bytes) -> _Parsed:
         if ident == b"COMM" and comm is None:
             comm = blob[start:end]
         elif ident == b"SSND" and ssnd is None:
-            ssnd = (start, size, blob[start:end])
+            ssnd = (start, size)
         pos = end + (size & 1)
     if comm is None or ssnd is None:
         raise UnsupportedAudio("AIFF file is missing COMM or SSND")
     if len(comm) < 18:
         raise UnsupportedAudio("AIFF COMM chunk is too short")
     channels, frames, bits = struct.unpack(">hIh", comm[:8])
-    rate = int(round(_read_extended(comm[8:18])))
+    rate = _integer_sample_rate(comm[8:18])
     little = False
     if form == b"AIFC":
         if len(comm) < 22:
@@ -238,16 +245,20 @@ def _parse_aiff(blob: bytes) -> _Parsed:
             )
     block_align = channels * (bits // 8)
     _check_layout(channels, rate, bits, _PCM, block_align)
-    start, size, chunk = ssnd
-    if len(chunk) < 8:
+    start, size = ssnd
+    if size < 8:
         raise UnsupportedAudio("AIFF SSND chunk is too short")
-    offset, _block = struct.unpack(">II", chunk[:8])
+    offset, _block = struct.unpack_from(">II", blob, start)
+    if offset > size - 8:
+        raise UnsupportedAudio("AIFF SSND offset extends past the chunk")
     data_offset = start + 8 + offset
     data_bytes = frames * block_align
+    if data_bytes > size - 8 - offset:
+        raise UnsupportedAudio("AIFF sound data extends past the SSND chunk")
     if data_offset + data_bytes > len(blob):
         raise UnsupportedAudio("AIFF sound data extends past the end of the file")
     return _Parsed(
-        info=AudioInfo("aiff", _PCM, rate, channels, bits, frames),
+        info=AudioInfo("aiff", _PCM, rate, channels, bits, frames, plain_pcm=form == b"AIFF"),
         data_offset=data_offset,
         data_bytes=data_bytes,
         little=little,
@@ -281,6 +292,8 @@ def _decode(blob: bytes, parsed: _Parsed) -> np.ndarray:
             raise UnsupportedAudio("big-endian float audio is not supported")
         dtype = np.dtype("<f4" if info.bits == 32 else "<f8")
         decoded = _array_from_bytes(raw, dtype).astype(np.float64)
+        if not np.all(np.isfinite(decoded)):
+            raise UnsupportedAudio("float audio contains NaN or infinity")
     else:
         decoded = _pcm_to_float(raw, info.bits, parsed.little, parsed.unsigned8)
     return decoded.reshape(info.frames, info.channels)
@@ -370,6 +383,22 @@ def _extended_80(value: float) -> bytes:
     return struct.pack(">H", sign | biased) + integer.to_bytes(8, "big")
 
 
+def _integer_sample_rate(data: bytes) -> int:
+    """Return an AIFF sample rate that is an integer number of hertz.
+
+    80-bit storage can hold a fractional rate. Rounding that to the nearest
+    integer would turn 44100.4 Hz into a byte-copyable 44.1 kHz file.
+    """
+
+    value = _read_extended(data)
+    if value <= 0:
+        raise UnsupportedAudio("AIFF sample rate is not a positive finite number")
+    nearest = round(value)
+    if abs(value - nearest) > 1e-3:
+        raise UnsupportedAudio("AIFF sample rate is not an integer number of hertz")
+    return int(nearest)
+
+
 def _read_extended(data: bytes) -> float:
     if len(data) != 10:
         raise UnsupportedAudio("AIFF sample rate is not an 80-bit float")
@@ -377,7 +406,17 @@ def _read_extended(data: bytes) -> float:
     sign = sign_exp & 0x8000
     exponent = sign_exp & 0x7FFF
     mantissa = int.from_bytes(data[2:], "big")
+    if exponent == 0x7FFF or (exponent == 0 and mantissa != 0):
+        raise UnsupportedAudio("AIFF sample rate is not a finite number")
     if exponent == 0 and mantissa == 0:
         return 0.0
-    value = (mantissa / 2**63) * (2.0 ** (exponent - 16383))
+    power = exponent - 16383
+    if power > 63 or power < -63:
+        raise UnsupportedAudio("AIFF sample rate is not a finite number")
+    try:
+        value = (mantissa / 2**63) * (2.0 ** power)
+    except OverflowError as exc:
+        raise UnsupportedAudio("AIFF sample rate is not a finite number") from exc
+    if not math.isfinite(value):
+        raise UnsupportedAudio("AIFF sample rate is not a finite number")
     return -value if sign else value
