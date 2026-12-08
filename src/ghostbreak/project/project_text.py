@@ -2,8 +2,9 @@
 
 The empty body matches Jam01 ``project.strd`` (OS ``R0173      1.40``,
 ``VERSION=19``, CRLF, eight recorder slots and no assigned samples) when
-the tempo is 120 BPM and no Flex slots are added. ``OS_VERSION`` is a
-parameter because no surveyed project carries a 1.40C string.
+the tempo is 120 BPM, no Flex slots are added, and ``selected_track`` is 5.
+``OS_VERSION`` is a parameter because no surveyed project carries a 1.40C string.
+New projects leave ``TRACK`` at 0.
 """
 
 from __future__ import annotations
@@ -33,12 +34,19 @@ def project_text(
     bpm: int,
     os_version: str = DEFAULT_OS_VERSION,
     flex_slots: tuple[FlexSlot, ...] = (),
+    selected_track: int = 0,
 ) -> bytes:
-    """Return ``project.work`` bytes, CRLF, with no checksum (it has none)."""
+    """Return ``project.work`` bytes, CRLF, with no checksum (it has none).
+
+    ``selected_track`` is the ``[STATES] TRACK`` byte. New projects start on
+    track 1 (0). The 1.40 Jam01 capture had track 6 selected (5); pass that
+    when reproducing the capture.
+    """
 
     tempo = tempo_word(bpm)
     version = _check_os_version(os_version)
     slots = _check_slots(flex_slots)
+    track = _check_selected_track(selected_track)
     lines = [
         "############################",
         "# Project Settings",
@@ -119,7 +127,7 @@ def project_text(
         "ARRANGEMENT=0",
         "ARRANGEMENT_MODE=0",
         "PART=0",
-        "TRACK=5",
+        f"TRACK={track}",
         "TRACK_OTHERMODE=0",
         "SCENE_A_MUTE=0",
         "SCENE_B_MUTE=0",
@@ -137,26 +145,35 @@ def project_text(
         "",
     ]
     for slot in slots:
-        lines.extend(_sample("FLEX", slot.slot, slot.path, tempo, 0))
+        lines.extend(_sample("FLEX", slot.slot, slot.path, tempo, 0, tsmode=0, gain=48))
         lines.append("")
     for slot in _RECORDER_SLOTS:
-        lines.extend(_sample("FLEX", slot, "", tempo, 0))
+        lines.extend(_sample("FLEX", slot, "", tempo, 0, tsmode=2, gain=72))
         lines.append("")
     # The reference file ends with the banner, a blank line, and a final CRLF.
     lines.extend(["############################", "", ""])
     return "\r\n".join(lines).encode("ascii")
 
 
-def _sample(kind: str, slot: int, path: str, tempo: int, loopmode: int) -> list[str]:
+def _sample(
+    kind: str,
+    slot: int,
+    path: str,
+    tempo: int,
+    loopmode: int,
+    *,
+    tsmode: int,
+    gain: int,
+) -> list[str]:
     return [
         "[SAMPLE]",
         f"TYPE={kind}",
-        f"SLOT={slot}",
+        f"SLOT={slot:03d}",
         f"PATH={path}",
         f"BPMx24={tempo}",
-        "TSMODE=2",
+        f"TSMODE={tsmode}",
         f"LOOPMODE={loopmode}",
-        "GAIN=72",
+        f"GAIN={gain}",
         "TRIGQUANTIZATION=-1",
         "[/SAMPLE]",
     ]
@@ -174,26 +191,38 @@ def tempo_word(bpm: int) -> int:
 
 
 def _check_os_version(value: str) -> str:
-    if not isinstance(value, str) or value == "":
-        raise ValueError("OS_VERSION must be a non-empty string")
-    if any(ord(char) < 32 or char in "\r\n" for char in value):
+    if not isinstance(value, str) or value == "" or not value.isascii():
+        raise ValueError("OS_VERSION must be a non-empty ASCII string")
+    if any(ord(char) < 32 for char in value):
         raise ValueError("OS_VERSION cannot contain control characters")
     return value
+
+
+def _check_selected_track(track: int) -> int:
+    if isinstance(track, bool) or not isinstance(track, int) or not 0 <= track <= 7:
+        raise ValueError("selected track must be 0 to 7")
+    return track
 
 
 def _check_slots(slots: tuple[FlexSlot, ...]) -> tuple[FlexSlot, ...]:
     seen: set[int] = set()
     for slot in slots:
-        if not 1 <= slot.slot <= 128:
+        number = slot.slot
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise TypeError("Flex slot must be an integer")
+        if not 1 <= number <= 128:
             raise ValueError("Flex slots are 1 to 128; recorders are written separately")
-        if slot.slot in seen:
-            raise ValueError(f"Flex slot {slot.slot} is assigned twice")
-        seen.add(slot.slot)
+        if number in seen:
+            raise ValueError(f"Flex slot {number} is assigned twice")
+        seen.add(number)
         path = slot.path
-        if not isinstance(path, str) or path == "":
-            raise ValueError("an assigned slot needs a PATH")
-        if "\\" in path or "\r" in path or "\n" in path or "\x00" in path:
-            raise ValueError("PATH values use forward slashes only")
-        if path.startswith("/") or path.startswith("../.."):
-            raise ValueError("PATH must stay relative to the project folder")
+        if not isinstance(path, str) or path == "" or not path.isascii():
+            raise ValueError("an assigned slot needs an ASCII PATH")
+        if "\\" in path or any(ord(char) < 32 for char in path):
+            raise ValueError("PATH values use forward slashes and no control characters")
+        parts = path.split("/")
+        if len(parts) < 3 or parts[0] != ".." or parts[1].casefold() != "audio":
+            raise ValueError("PATH must stay under ../AUDIO/")
+        if any(part in {"", ".", ".."} for part in parts[1:]):
+            raise ValueError("PATH must stay under ../AUDIO/")
     return slots

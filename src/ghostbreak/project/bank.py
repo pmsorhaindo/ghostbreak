@@ -39,20 +39,27 @@ PLOCK_BASE = 98
 PLOCK_STRIDE = 32
 PLOCK_STEPS = 64
 # AMP is the third page of six knobs (playback, LFO, amp). VOL is its fourth knob.
+# The byte is bipolar: 0 is −64, 64 (0x40) is 0 dB, 127 is +63.
 AMP_VOL_INDEX = 15
+AMP_VOL_UNITY = 64
 MICRO_BASE = 2_210
 MICRO_SIZE = 128
 
 MIDI_LENGTH = 49
 MIDI_SCALE = 50
 
-# Pattern tail. 0x8EE0 is a zero byte that stays zero. The two length bytes
-# are 16 in the empty bank; the two scale bytes are 0x02. Tempo is a
-# big-endian BPM×24 word. Part number sits at 0x8EE7 and stays 0.
-PATTERN_LENGTH = 0x8EE1
-PATTERN_SCALE = 0x8EE2
-PATTERN_MASTER_LENGTH = 0x8EE3
+# Pattern tail. The empty bank's last 12 bytes are 00 10 02 10 02 … 0B 40.
+# 0x8EE0 is the per-track range multiplier (0 here). 0x8EE1 and 0x8EE2 are
+# the per-track master length and scale. 0x8EE3 and 0x8EE4 are the
+# Normal-mode pattern length and scale. 0x8EE5 is scale mode (0 = Normal,
+# 1 = per track) and stays 0. Tempo is big-endian BPM×24 at 0x8EEA.
+# Part number at 0x8EE7 stays 0.
+PATTERN_PER_TRACK_MULTIPLIER = 0x8EE0
+PATTERN_MASTER_LEN_PER_TRACK = 0x8EE1
+PATTERN_MASTER_SCALE_PER_TRACK = 0x8EE2
+PATTERN_MASTER_LEN = 0x8EE3
 PATTERN_MASTER_SCALE = 0x8EE4
+PATTERN_SCALE_MODE = 0x8EE5
 PATTERN_TEMPO = 0x8EEA
 
 LENGTH_16 = 0x10
@@ -77,14 +84,29 @@ _BANK_HEADER = bytes.fromhex("464f524d000000004450533142414e4b000000000017")
 _MARKERS_HEADER = bytes.fromhex("464f524d000000004450533153414d50000000000004")
 _ARRANGEMENT_HEADER = bytes.fromhex("464f524d000000004450533141525241000000000006")
 
-# Default per-track part records. Same 30/24/30/30/32/36/12 strides on every track.
-_REC_51 = bytes.fromhex("4000007f004f4000007f004f0040000040000000000000004002017f4001")
-_REC_291 = bytes.fromhex("202020000000007f7f40407f007f004000402f007f007f00")
-_REC_483 = bytes.fromhex("010000000140010000000140000000000000000000000000000000000140")
-_REC_763 = bytes.fromhex("00000000000001010000000000000100030000017f010000000000000000")
-_REC_1003 = bytes.fromhex("30640640404020202000000040000005000640007f0000400000000000000000")
-_REC_1259 = bytes.fromhex("00808000800000000000000000000700000000000701020a4748494a4b4c000000000000")
-_REC_1547 = bytes.fromhex("010140000901000000ffff00")
+# Empty-bank per-track defaults, one record on each of the eight tracks.
+# The comments are the part-page order; the hex is the measured default.
+_SRC_VALUES_DEFAULT = bytes.fromhex(  # part+51, 30 bytes
+    "4000007f004f4000007f004f0040000040000000000000004002017f4001"
+)
+_LFO_AMP_FX_VALUES_DEFAULT = bytes.fromhex(  # part+291, 24 bytes; AMP VOL/BAL are 0x40
+    "202020000000007f7f40407f007f004000402f007f007f00"
+)
+_SRC_SETUP_DEFAULT = bytes.fromhex(  # part+483, 30 bytes; TSTR stays 1 (AUTO)
+    "010000000140010000000140000000000000000000000000000000000140"
+)
+_TRACK_SETUP_DEFAULT = bytes.fromhex(  # part+763, 30 bytes
+    "00000000000001010000000000000100030000017f010000000000000000"
+)
+_MIDI_VALUES_DEFAULT = bytes.fromhex(  # part+1003, 32 bytes
+    "30640640404020202000000040000005000640007f0000400000000000000000"
+)
+_MIDI_SETUP_DEFAULT = bytes.fromhex(  # part+1259, 36 bytes
+    "00808000800000000000000000000700000000000701020a4748494a4b4c000000000000"
+)
+_RECORDER_SETUP_DEFAULT = bytes.fromhex(  # part+1547, 12 bytes
+    "010140000901000000ffff00"
+)
 
 _PART_NAMES = (
     b"ONE\x00\x00\x00\x00",
@@ -153,6 +175,7 @@ def blank_arrangement() -> bytes:
 def set_bank_tempo(bank: bytearray, bpm: int) -> None:
     """Write BPM×24 into every pattern. Does not touch the checksum."""
 
+    _require_bank(bank)
     word = tempo_word(bpm)
     high, low = (word >> 8) & 0xFF, word & 0xFF
     for pattern in range(PATTERN_COUNT):
@@ -161,27 +184,45 @@ def set_bank_tempo(bank: bytearray, bpm: int) -> None:
         bank[offset + 1] = low
 
 
-def set_four_bar_scale(bank: bytearray, pattern: int) -> None:
-    """Set one pattern to 64 steps and leave the scale byte at 1X (``0x02``).
+def set_pattern_scale(
+    bank: bytearray,
+    pattern: int,
+    *,
+    length: int = LENGTH_64,
+    scale: int = SCALE_1X,
+) -> None:
+    """Set one pattern's Normal and per-track length, and the track scales.
 
-    The empty bank stores 16 in both length bytes and ``0x02`` in both scale
-    bytes, and the same pair on every audio and MIDI track. 64 steps at 1X
-    is four bars of 4/4. Which of the two pattern length bytes is the step
-    count is not separated in the empty file, so both become 64.
+    ``length`` is the step count (16 in the empty bank, 64 for four bars).
+    ``scale`` is the multiplier byte (``0x02`` is 1X in that same bank). Both
+    the per-track pair (``0x8EE1``/``0x8EE2``) and the Normal-mode pair
+    (``0x8EE3``/``0x8EE4``) are written, and so is every audio and MIDI track.
+    Scale mode at ``0x8EE5`` stays 0 (Normal). The ``0x8EE0`` multiplier stays 0.
     """
 
+    _require_bank(bank)
+    if isinstance(length, bool) or not isinstance(length, int) or not 1 <= length <= 64:
+        raise ValueError("length must be 1 to 64")
+    if isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= 255:
+        raise ValueError("scale must be a byte")
     base = _pattern_offset(pattern)
-    bank[base + PATTERN_LENGTH] = LENGTH_64
-    bank[base + PATTERN_SCALE] = SCALE_1X
-    bank[base + PATTERN_MASTER_LENGTH] = LENGTH_64
-    bank[base + PATTERN_MASTER_SCALE] = SCALE_1X
+    bank[base + PATTERN_MASTER_LEN_PER_TRACK] = length
+    bank[base + PATTERN_MASTER_SCALE_PER_TRACK] = scale
+    bank[base + PATTERN_MASTER_LEN] = length
+    bank[base + PATTERN_MASTER_SCALE] = scale
     for track in range(AUDIO_TRACK_COUNT):
         audio = _audio_offset(pattern, track)
-        bank[audio + TRACK_LENGTH] = LENGTH_64
-        bank[audio + TRACK_SCALE] = SCALE_1X
+        bank[audio + TRACK_LENGTH] = length
+        bank[audio + TRACK_SCALE] = scale
         midi = base + MIDI_TRACK_BASE + track * MIDI_TRACK_SIZE
-        bank[midi + MIDI_LENGTH] = LENGTH_64
-        bank[midi + MIDI_SCALE] = SCALE_1X
+        bank[midi + MIDI_LENGTH] = length
+        bank[midi + MIDI_SCALE] = scale
+
+
+def set_four_bar_scale(bank: bytearray, pattern: int) -> None:
+    """Set one pattern to 64 steps at 1X. Four bars of 4/4."""
+
+    set_pattern_scale(bank, pattern, length=LENGTH_64, scale=SCALE_1X)
 
 
 def set_sample_trig(bank: bytearray, pattern: int, track: int, step: int) -> None:
@@ -190,9 +231,23 @@ def set_sample_trig(bank: bytearray, pattern: int, track: int, step: int) -> Non
     The lock-trig mask, trigless mask and recorder-trig mask are left clear.
     """
 
+    _require_bank(bank)
     byte_index, bit = _trig_bit(step)
     offset = _audio_offset(pattern, track) + TRIG_MASK + byte_index
     bank[offset] |= 1 << bit
+
+
+def velocity_to_amp_vol(velocity: int) -> int:
+    """Map a musical velocity of 0–127 onto amp VOL 0–64.
+
+    127 becomes 64, which is 0 dB. Milestone 1 does not boost past unity.
+    """
+
+    if isinstance(velocity, bool) or not isinstance(velocity, int):
+        raise TypeError("velocity must be an integer")
+    if not 0 <= velocity <= 127:
+        raise ValueError("velocity must be 0 to 127")
+    return (velocity * AMP_VOL_UNITY + 63) // 127
 
 
 def set_amp_volume_plock(
@@ -200,28 +255,29 @@ def set_amp_volume_plock(
     pattern: int,
     track: int,
     step: int,
-    velocity: int,
+    amp_vol: int,
 ) -> None:
-    """Write velocity as the amp VOL p-lock and leave every other lock byte.
+    """Write one amp VOL p-lock and leave every other lock byte at ``0xFF``.
 
-    There is no per-trig velocity field. VOL is 0–127. ``0xFF`` in any other
-    byte of the 32-byte record means that parameter is not locked, including
-    the sample-lock bytes.
+    ``amp_vol`` is the raw knob byte, 0–127: 0 is −64, 64 is 0 dB, 127 is +63.
+    Pass musical velocity through :func:`velocity_to_amp_vol` first. ``0xFF``
+    in any other byte of the record means that parameter is not locked,
+    including the sample-lock bytes.
     """
 
-    if isinstance(velocity, bool) or not isinstance(velocity, int):
-        raise TypeError("velocity must be an integer")
-    if not 0 <= velocity <= 127:
-        raise ValueError("velocity must be 0 to 127")
-    if not 1 <= step <= PLOCK_STEPS:
-        raise ValueError("step must be 1 to 64")
+    _require_bank(bank)
+    if isinstance(amp_vol, bool) or not isinstance(amp_vol, int):
+        raise TypeError("amp_vol must be an integer")
+    if not 0 <= amp_vol <= 127:
+        raise ValueError("amp_vol must be 0 to 127")
+    _trig_bit(step)
     offset = (
         _audio_offset(pattern, track)
         + PLOCK_BASE
         + (step - 1) * PLOCK_STRIDE
         + AMP_VOL_INDEX
     )
-    bank[offset] = velocity
+    bank[offset] = amp_vol
 
 
 def assign_flex(bank: bytearray, track: int, slot: int) -> None:
@@ -232,7 +288,8 @@ def assign_flex(bank: bytearray, track: int, slot: int) -> None:
     wrote them.
     """
 
-    if not 0 <= track < AUDIO_TRACK_COUNT:
+    _require_bank(bank)
+    if isinstance(track, bool) or not isinstance(track, int) or not 0 <= track < AUDIO_TRACK_COUNT:
         raise ValueError("track must be 0 to 7")
     if isinstance(slot, bool) or not isinstance(slot, int) or not 1 <= slot <= 128:
         raise ValueError("flex slot must be 1 to 128")
@@ -291,18 +348,18 @@ def _part(index: int) -> bytes:
     data[17:25] = b"\x08" * 8
     data[25:27] = b"\x00\x08"
     data[27:43] = b"\x6c" * 16
-    _repeat(data, 51, _REC_51)
-    _repeat(data, 291, _REC_291)
-    _repeat(data, 483, _REC_483)
+    _repeat(data, 51, _SRC_VALUES_DEFAULT)
+    _repeat(data, 291, _LFO_AMP_FX_VALUES_DEFAULT)
+    _repeat(data, 483, _SRC_SETUP_DEFAULT)
     for track in range(AUDIO_TRACK_COUNT):
         start = 723 + track * SLOT_STRIDE
         data[start] = track
         data[start + 1] = track
         data[start + 4] = 0x80 + track
-    _repeat(data, 763, _REC_763)
-    _repeat(data, 1003, _REC_1003)
-    _repeat(data, 1259, _REC_1259)
-    _repeat(data, 1547, _REC_1547)
+    _repeat(data, 763, _TRACK_SETUP_DEFAULT)
+    _repeat(data, 1003, _MIDI_VALUES_DEFAULT)
+    _repeat(data, 1259, _MIDI_SETUP_DEFAULT)
+    _repeat(data, 1547, _RECORDER_SETUP_DEFAULT)
     data[1643 : 1643 + 4256] = b"\xff" * 4256
     data[6187:6203] = b"\xff" * 16
     return bytes(data)
@@ -312,6 +369,11 @@ def _repeat(data: bytearray, start: int, record: bytes) -> None:
     for track in range(AUDIO_TRACK_COUNT):
         offset = start + track * len(record)
         data[offset : offset + len(record)] = record
+
+
+def _require_bank(bank: bytearray) -> None:
+    if len(bank) != BANK_SIZE:
+        raise ValueError(f"bank must be {BANK_SIZE} bytes")
 
 
 def _pattern_offset(pattern: int) -> int:

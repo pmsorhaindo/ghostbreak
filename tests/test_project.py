@@ -15,6 +15,7 @@ from ghostbreak.project.bank import (
     new_bank,
     seal_bank,
     set_amp_volume_plock,
+    velocity_to_amp_vol,
     set_four_bar_scale,
     set_sample_trig,
 )
@@ -182,11 +183,25 @@ def test_project_text_is_crlf_and_version_19() -> None:
     assert b"TEMPOx24=3960\r\n" in text
     assert b"PATH=../AUDIO/kick.wav\r\n" in text
     assert b"\\" not in text
+    assert b"TRACK=0\r\n" in text
     assert text.endswith(b"############################\r\n\r\n")
-    # Assigned slots come before the recorder slots.
-    assert text.find(b"SLOT=1\r\n") < text.find(b"SLOT=129\r\n")
+    # Assigned slots are zero-padded and sit before the recorder slots.
+    assert text.find(b"SLOT=001\r\n") < text.find(b"SLOT=129\r\n")
+    assigned = text.split(b"SLOT=129\r\n", 1)[0]
+    assert b"TSMODE=0\r\n" in assigned
+    assert b"GAIN=48\r\n" in assigned
+    assert b"TSMODE=2\r\n" not in assigned
+    recorders = text.split(b"SLOT=129\r\n", 1)[1]
+    assert b"TSMODE=2\r\n" in recorders
+    assert b"GAIN=72\r\n" in recorders
     with pytest.raises(ValueError):
         project_text(bpm=165, flex_slots=(FlexSlot(1, r"..\AUDIO\kick.wav"),))
+    with pytest.raises(ValueError):
+        project_text(bpm=165, flex_slots=(FlexSlot(1, "../AUDIO/../../kick.wav"),))
+    with pytest.raises(ValueError):
+        project_text(bpm=165, flex_slots=(FlexSlot(1, "../AUDIO/kïck.wav"),))
+    with pytest.raises(TypeError):
+        project_text(bpm=165, flex_slots=(FlexSlot(True, "../AUDIO/kick.wav"),))
 
 
 def test_os_version_is_configurable() -> None:
@@ -216,7 +231,7 @@ def test_written_break_bank_has_those_trigs_and_nothing_else() -> None:
     set_four_bar_scale(bank, 0)
     for hit in four_bar_break():
         set_sample_trig(bank, 0, hit.track, hit.step)
-        set_amp_volume_plock(bank, 0, hit.track, hit.step, hit.velocity)
+        set_amp_volume_plock(bank, 0, hit.track, hit.step, velocity_to_amp_vol(hit.velocity))
     for track in range(3):
         base = PATTERN_BASE + 8 + track * AUDIO_TRACK_SIZE
         steps = {hit.step for hit in four_bar_break() if hit.track == track}
@@ -228,7 +243,8 @@ def test_written_break_bank_has_those_trigs_and_nothing_else() -> None:
             record = bank[base + 98 + (step - 1) * 32 : base + 98 + step * 32]
             if step in steps:
                 velocity = next(hit.velocity for hit in four_bar_break() if hit.track == track and hit.step == step)
-                assert record[15] == velocity
+                assert record[15] == velocity_to_amp_vol(velocity)
+                assert record[15] <= 64
                 assert all(record[index] == 0xFF for index in range(32) if index != 15)
             else:
                 assert record == b"\xff" * 32
@@ -240,11 +256,23 @@ def test_written_break_bank_has_those_trigs_and_nothing_else() -> None:
     assert bank[second + 9 : second + 17] == bytes(8)
 
 
-def test_reference_defaults_match_when_present() -> None:
-    assert bytes(new_bank(120)) == _reference("PROJECT 251030/bank10.work", BANK_SHA)
-    assert project_text(bpm=120) == _reference("Jam01/project.strd", PROJECT_SHA)
-    assert blank_markers() == _reference("Jam01/markers.strd", MARKERS_SHA)
-    assert blank_arrangement() == _reference("Jam01/arr01.work", ARRANGEMENT_SHA)
+@pytest.mark.parametrize(
+    ("build", "relative", "digest"),
+    [
+        (lambda: bytes(new_bank(120)), "PROJECT 251030/bank10.work", BANK_SHA),
+        (lambda: project_text(bpm=120, selected_track=5), "Jam01/project.strd", PROJECT_SHA),
+        (blank_markers, "Jam01/markers.strd", MARKERS_SHA),
+        (blank_arrangement, "Jam01/arr01.work", ARRANGEMENT_SHA),
+    ],
+)
+def test_reference_defaults_match_when_present(build, relative: str, digest: str) -> None:
+    assert build() == _reference(relative, digest)
+
+
+def test_reference_check_skips_when_the_files_are_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("test_project.REFERENCE", Path("/no/such/reference"))
+    with pytest.raises(pytest.skip.Exception):
+        _reference("Jam01/project.strd", PROJECT_SHA)
 
 
 def test_writer_source_does_not_embed_a_golden_checksum() -> None:
@@ -295,6 +323,10 @@ def test_cli_writes_a_new_set_and_leaves_sources_alone(tmp_path: Path) -> None:
     assert b"\n" not in text.replace(b"\r\n", b"")
     assert b"OS_VERSION=R9999 TEST\r\n" in text
     assert b"TEMPOx24=3960\r\n" in text
+    assert b"TRACK=0\r\n" in text
+    assert b"SLOT=001\r\n" in text
+    assert b"GAIN=48\r\n" in text
+    assert b"TSMODE=0\r\n" in text
     assert b"PATH=../AUDIO/kick.wav\r\n" in text
     assert b"PATH=../AUDIO/snare.wav\r\n" in text
     assert b"PATH=../AUDIO/hat.wav\r\n" in text
@@ -337,6 +369,33 @@ def test_refuses_an_existing_set_without_touching_it(tmp_path: Path, capsys: pyt
     assert sentinel.read_text() == "stay"
     assert list(existing.iterdir()) == [sentinel]
     assert "refusing" in capsys.readouterr().err
+
+
+def test_refuses_a_case_variant_of_an_existing_set(tmp_path: Path) -> None:
+    card = tmp_path / "card"
+    (card / "ghost").mkdir(parents=True)
+    kick = tmp_path / "kick.wav"
+    _wav(kick, 60)
+    with pytest.raises(CardWriteError):
+        write_break(card, "GHOST", "BREAK", kick, kick, kick)
+    assert [path.name for path in card.iterdir()] == ["ghost"]
+
+
+def test_refuses_a_fat32_illegal_set_name(tmp_path: Path) -> None:
+    card = tmp_path / "card"
+    card.mkdir()
+    kick = tmp_path / "kick.wav"
+    _wav(kick, 60)
+    for name in ("GHOST:1", "GHOST.", "ghost*", "göste"):
+        with pytest.raises(CardWriteError):
+            write_break(card, name, "BREAK", kick, kick, kick)
+    assert list(card.iterdir()) == []
+
+
+def test_full_velocity_is_unity_gain() -> None:
+    assert velocity_to_amp_vol(127) == 64
+    assert velocity_to_amp_vol(0) == 0
+    assert velocity_to_amp_vol(64) < 64
 
 
 def test_refuses_a_nested_set_name_and_a_missing_card(tmp_path: Path) -> None:

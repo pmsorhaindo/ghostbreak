@@ -13,7 +13,7 @@ The three one-shots are copied with the sample importer. `PATH=` is `ImportedSam
 
 ## What the break is
 
-Four bars, the same 16-step cell on each page, velocities as amp volume. Steps are 1-based. Bar 4 step 1 kicks at 127 instead of 120.
+Four bars, the same 16-step cell on each page. The table is musical velocity, 0–127. Amp VOL is bipolar, and 64 is 0 dB, so each velocity is mapped with `(velocity * 64 + 63) // 127`. A velocity of 127 becomes amp VOL 64. Nothing in this break boosts past unity. Steps are 1-based. Bar 4 step 1 kicks at 127 instead of 120.
 
 | Track | Steps in each bar | Velocity |
 | --- | --- | --- |
@@ -30,25 +30,24 @@ These match the 1.40 files surveyed for this milestone (empty bank, Jam01 projec
 - Bank: 636,113 bytes. Header `FORM` / `DPS1BANK`, version byte `0x17` at index 21. Checksum is the wrapping u16 sum of bytes from index 20, stored big-endian in the last two bytes, and it is not part of the sum.
 - Sixteen patterns of 36,588 bytes from offset 22. Magic `PTRN`. Eight audio tracks of 2,338 bytes from pattern+8 (`TRAC`, track index at +8). Eight MIDI tracks of 2,233 bytes from pattern+18,712 (`MTRA`).
 - Sample-trig mask at audio track+9, eight bytes. Step 1 is bit 0 of mask byte 7. Step 16 is bit 7 of byte 6. Step 64 is bit 7 of byte 0. Formula: byte `7 - (step-1)//8`, bit `(step-1) % 8`.
-- P-lock area at audio track+98: 64 records of 32 bytes. `0xFF` means not locked. Amp VOL is byte 15 of the record (playback 0–5, LFO 6–11, amp ATK/HOLD/REL/VOL/BAL/XVOL at 12–17). Milestone 1 writes only that byte, 0–127, and leaves bytes 30 and 31 at `0xFF` (no sample lock). The lock-trig mask at track+25 stays clear, which is how an ordinary p-locked sample trig is stored.
+- P-lock area at audio track+98: 64 records of 32 bytes. `0xFF` means not locked. Amp VOL is byte 15 of the record (playback 0–5, LFO 6–11, amp ATK/HOLD/REL/VOL/BAL/XVOL at 12–17). The empty bank stores VOL `0x40` (64), which is 0 dB on a bipolar −64…+63 knob. Milestone 1 writes only that byte, mapped from musical velocity onto 0–64, and leaves bytes 30 and 31 at `0xFF` (no sample lock). The lock-trig mask at track+25 stays clear, which is how an ordinary p-locked sample trig is stored.
 - Micro-timing is the last 128 bytes of the audio track (track+2210). They stay zero: offset 0, one hit, no condition.
-- Empty pattern tail, the last 12 bytes: length 16, scale `0x02`, length 16, scale `0x02`, then the big-endian tempo word at pattern `0x8EEA`. 120 BPM is `0x0B40` (2880). The same length/scale pair is on each audio track at +89/+90 and each MIDI track at +49/+50. Part number at pattern `0x8EE7` stays 0.
+- Empty pattern tail, the last 12 bytes: per-track multiplier `0x00`, per-track length 16 and scale `0x02` (`0x8EE1`/`0x8EE2`), Normal-mode length 16 and scale `0x02` (`0x8EE3`/`0x8EE4`), scale mode 0 at `0x8EE5`, then the big-endian tempo word at `0x8EEA`. 120 BPM is `0x0B40` (2880). The same length/scale pair is on each audio track at +89/+90 and each MIDI track at +49/+50. Part number at pattern `0x8EE7` stays 0. Four bars write 64 into both length bytes and leave both scale bytes at `0x02`.
 - Eight parts of 6,331 bytes from file offset 585,430. Magic `PART`. Parts 4–7 repeat parts 0–3, including the part-index byte (0–3, not 4–7). Machine type is the byte at part+`0x2B` per track: 0 is Static in the empty bank. The five-byte slot record at part+`0x2D3` is static, flex, two zeros, pickup. Flex is slot−1. Pickup `0x80`–`0x87` is recorder buffers 1–8. Part names `ONE`, `TWO`, `THREE`, `FOUR` are 7-byte fields after five zero bytes, then the checksum.
 - Markers: 207,000 bytes, `DPS1SAMP`, version 4. Arrangements: 11,336 bytes, `DPS1ARRA`, version 6. Their checksum is the wrapping u16 sum from byte 16. A zero body sums to the version byte (`0x0004` and `0x0006`).
-- Project text: CRLF, `VERSION=19`, no checksum. `TEMPOx24` and every sample `BPMx24` are BPM×24. Eight recorder slots 129–136 follow any assigned Flex slots. `PATTERN_TEMPO_ENABLED=0`. Empty Jam01 at 120 BPM is reproduced, including `TRACK=5` and `GAIN=72` on the recorder blocks.
+- Project text: CRLF, `VERSION=19`, no checksum. `TEMPOx24` and every sample `BPMx24` are BPM×24. Slots below 100 are `SLOT=001` style; recorder slots 129–136 stay three digits either way. Assigned one-shots use `TSMODE=0` (timestretch off) and `GAIN=48` (0 dB). Recorder slots keep the empty project's `TSMODE=2` and `GAIN=72`. `PATTERN_TEMPO_ENABLED=0`. Empty Jam01 at 120 BPM is reproduced when `selected_track=5`, which is the track that capture had selected. A new project starts at `TRACK=0`.
 
 Tempo is written into all sixteen patterns of every bank. 165 BPM is `3960` / `0x0F78`.
 
 ## Assumptions still open for hardware check #8
 
 - A 1.40C unit accepts `OS_VERSION=R0173      1.40` and the unchanged file version bytes. `--os-version` is there so a captured 1.40C string can be stamped without another code change. Nothing here was saved by 1.40C.
-- Pattern bytes `0x8EE1` and `0x8EE3`, and track length bytes, set to `0x40` with the scale bytes left at `0x02`, are 64 steps at 1X (four bars). The empty file stores 16 and `0x02` together, so which length byte is the step count and which is the master length is inferred, and both are set to 64. The scale value `0x02` meaning 1X is inferred from the multiplier order, not from a file that was edited on the unit.
-- Amp VOL at p-lock byte 15 is the level the sequencer plays. That index comes from the manual's amp page order and from MIT notes on the parameter pages, not from a volume lock captured on this card.
+- Both length bytes at `0x40` and both scale bytes left at `0x02`, plus the per-track length bytes, are 64 steps at 1X on the unit. `0x02` meaning 1X follows the multiplier order, not a file that was edited on this card.
+- Amp VOL at p-lock byte 15 is the level the sequencer plays, and 64 is what the ear hears as unity. The index follows the manual's amp page and the empty bank's `0x40` default. It is not a volume lock captured on this card.
 - Leaving the track+25 mask clear is accepted when a sample trig also has a volume lock.
 - Machine type 1 is Flex in this file. The empty bank's 0 bytes are Static. The 1 = Flex mapping was measured against 1.40C firmware notes, not by diffing a Flex bank saved from this card.
 - The flex slot byte is slot−1, and writing the same machine and slot into all eight part copies (working and saved) is enough. The five tail bytes before the part names stay zero.
 - A project of only `.work` files loads, and zero-body markers and arrangements load. Template projects in the backups are `.work` files; that was not a hardware test.
-- `GAIN=72` on assigned slots matches the recorder blocks in the 1.40 empty project. Another note of the format uses 48.
 - `PATTERN_TEMPO_ENABLED=0` with both the project `TEMPOx24` and every pattern tempo word set to 3960 is how the unit shows 165. Per-pattern tempo was not switched on.
 
 ## Out of scope

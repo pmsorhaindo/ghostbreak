@@ -21,6 +21,7 @@ from ghostbreak.project.bank import (
     set_amp_volume_plock,
     set_four_bar_scale,
     set_sample_trig,
+    velocity_to_amp_vol,
 )
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.checksum import stored_checksum
@@ -74,11 +75,13 @@ def write_break(
     if project_segment.upper() == "AUDIO":
         raise CardWriteError("project name AUDIO would collide with the sample pool")
     set_dir = card / set_segment
-    if set_dir.exists() or set_dir.is_symlink():
-        raise CardWriteError(
-            f"refusing to write into existing folder {set_segment}; "
-            "the writer only creates a new set folder"
-        )
+    folded = set_segment.casefold()
+    for entry in card.iterdir():
+        if entry.name.casefold() == folded:
+            raise CardWriteError(
+                f"refusing to write into existing folder {entry.name}; "
+                "the writer only creates a new set folder"
+            )
     if set_dir.resolve().parent != card:
         raise CardWriteError("set path escapes the card folder")
     for source in (kick, snare, hat):
@@ -124,7 +127,7 @@ def write_break(
             (project_dir / f"arr{number:02d}.work").write_bytes(arrangement)
         (project_dir / "markers.work").write_bytes(blank_markers())
         _assert_inside(project_dir, card)
-    except Exception:
+    except BaseException:
         if created:
             shutil.rmtree(set_dir, ignore_errors=True)
         raise
@@ -145,7 +148,9 @@ def _break_bank(bpm: int) -> bytes:
     set_four_bar_scale(bank, 0)
     for hit in four_bar_break():
         set_sample_trig(bank, 0, hit.track, hit.step)
-        set_amp_volume_plock(bank, 0, hit.track, hit.step, hit.velocity)
+        set_amp_volume_plock(
+            bank, 0, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
+        )
     for track, slot in ((0, 1), (1, 2), (2, 3)):
         assign_flex(bank, track, slot)
     seal_bank(bank)
@@ -162,13 +167,18 @@ def _existing_dir(card_folder: str | Path) -> Path:
     return resolved
 
 
+_FAT_ILLEGAL = set(':*?"<>|')
+
+
 def _segment(name: str, what: str) -> str:
-    if not isinstance(name, str) or name == "" or name != name.strip():
-        raise CardWriteError(f"{what} must be a single folder name")
+    if not isinstance(name, str) or name == "" or name != name.strip() or not name.isascii():
+        raise CardWriteError(f"{what} must be a single ASCII folder name")
     if name in {".", ".."} or "/" in name or "\\" in name or "\x00" in name:
         raise CardWriteError(f"{what} must be a single folder name")
     if any(ord(char) < 32 for char in name):
         raise CardWriteError(f"{what} contains a control character")
+    if any(char in _FAT_ILLEGAL for char in name) or name.endswith("."):
+        raise CardWriteError(f"{what} is not a legal FAT32 name")
     if len(name) > 64:
         raise CardWriteError(f"{what} is longer than 64 characters")
     return name

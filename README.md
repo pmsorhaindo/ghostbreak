@@ -30,7 +30,7 @@ Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The im
 
 ## Status
 
-Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The milestone-1 writer is implemented (`ghostbreak-project`, `ghostbreak.project.write_break`): one 64-step break at 165 BPM, velocity as an amp-volume p-lock, micro-timing left at zero. It creates a new set folder in the card folder you pass and refuses a set folder that already exists.
+Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The milestone-1 writer is implemented (`ghostbreak-project`, `ghostbreak.project.write_break`): one 64-step break at 165 BPM, velocity mapped onto an amp-volume p-lock that stays at or below 0 dB, micro-timing left at zero. It creates a new set folder in the card folder you pass and refuses a set folder that already exists.
 
 Open questions before a generated project is written to a card:
 

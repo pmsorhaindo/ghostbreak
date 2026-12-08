@@ -1,8 +1,10 @@
 """The one 4-bar break milestone 1 writes.
 
 Same 16-step cell on every bar, so the trig LEDs match across the four
-pages. Velocities are amp VOL values, 0–127. Bar 4 step 1 kicks harder so
-the four bars are not identical. Steps are 1-based.
+pages. The numbers are musical velocities, 0–127. The bank writer maps
+them onto amp VOL 0–64, so 127 is 0 dB and nothing boosts past unity.
+Bar 4 step 1 kicks harder so the four bars are not identical. Steps are
+1-based.
 """
 
 from __future__ import annotations
