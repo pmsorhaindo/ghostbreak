@@ -38,5 +38,5 @@ build/
 !tests/fixtures/**/*.aif
 !tests/fixtures/**/*.aiff
 !tests/fixtures/**/*.aifc
-samples/
-data/private/
+/samples/
+/data/private/

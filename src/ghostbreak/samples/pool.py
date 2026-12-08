@@ -1,0 +1,269 @@
+"""Copy samples into a set's AUDIO pool as 44.1 kHz files.
+
+The original paths are read-only. A SHA-256 manifest is taken before any
+copy is written and checked after the batch, including when a later file
+fails. Files that are already 44.1 kHz, 16- or 24-bit, mono or stereo PCM
+WAV or AIFF are copied byte for byte. Everything else is converted and
+written as WAV unless ``container="aiff"``.
+
+Each result carries ``project_path``, the string a later ``project.work``
+writer should put after ``PATH=``. It uses forward slashes and is relative
+to the project folder: ``../AUDIO/kick.wav`` when the pool directory is
+named ``AUDIO``. This module does not write the project.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+
+from ghostbreak.samples.audio import (
+    AudioInfo,
+    UnsupportedAudio,
+    encode_aiff,
+    encode_wav,
+    probe,
+    read_audio,
+)
+from ghostbreak.samples.convert import convert_audio
+from ghostbreak.samples.manifest import (
+    SourceRecord,
+    build_manifest,
+    verify_manifest,
+)
+from ghostbreak.samples.resample import TARGET_RATE
+
+_CONTAINERS = ("wav", "aiff")
+
+
+@dataclass(frozen=True)
+class ImportedSample:
+    """One pool copy and the facts the project writer needs.
+
+    ``project_path`` is relative to the project folder, with forward
+    slashes. ``pool_path`` is the copy that was written. ``source_name``
+    is the source file's name only, with no directory.
+    """
+
+    source_name: str
+    project_path: str
+    pool_path: Path
+    sample_rate: int
+    bit_depth: int
+    channels: int
+    frames: int
+    container: str
+    byte_copied: bool
+    dither_applied: bool
+    gain: float
+    dc_baseline_removed: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ImportResult:
+    """Copies in input order, plus the source manifest that was verified."""
+
+    samples: tuple[ImportedSample, ...]
+    manifest: tuple[SourceRecord, ...]
+
+
+def import_samples(
+    sources: Sequence[str | Path],
+    audio_pool: str | Path,
+    *,
+    bit_depth: int | None = None,
+    container: str = "wav",
+    dither_seed: int | None = None,
+) -> ImportResult:
+    """Import ``sources`` into ``audio_pool`` and return slot path info.
+
+    ``bit_depth`` defaults to keeping 16- and 24-bit integer sources and
+    writing float or wider integer sources as 24-bit. Pass 16 to dither
+    24-bit and float material down to 16-bit. ``container`` selects the
+    file written for converted audio. Compliant files are byte-copied in
+    their original container either way. ``dither_seed`` makes a dithered
+    batch repeatable; the default draws a fresh seed.
+    """
+
+    if container not in _CONTAINERS:
+        raise ValueError("container must be 'wav' or 'aiff'")
+    if bit_depth is not None and bit_depth not in (16, 24):
+        raise ValueError("bit_depth must be 16 or 24")
+
+    pool = Path(audio_pool)
+    if pool.exists() and not pool.is_dir():
+        raise NotADirectoryError(pool)
+    pool.mkdir(parents=True, exist_ok=True)
+
+    source_paths = [Path(source) for source in sources]
+    manifest = build_manifest(source_paths)
+    forbidden = {record.path for record in manifest}
+    rng = np.random.default_rng(dither_seed)
+    used_names: set[str] = set()
+    imported: list[ImportedSample] = []
+    try:
+        for source in source_paths:
+            imported.append(
+                _import_one(
+                    source,
+                    pool,
+                    forbidden,
+                    used_names,
+                    bit_depth,
+                    container,
+                    rng,
+                )
+            )
+    finally:
+        verify_manifest(manifest)
+    return ImportResult(samples=tuple(imported), manifest=manifest)
+
+
+def _import_one(
+    source: Path,
+    pool: Path,
+    forbidden: set[Path],
+    used_names: set[str],
+    bit_depth: int | None,
+    container: str,
+    rng: np.random.Generator,
+) -> ImportedSample:
+    info = probe(source)
+    if info.frames < 1:
+        raise UnsupportedAudio(f"{source.name} has no audio frames")
+    if info.channels not in (1, 2):
+        raise UnsupportedAudio(
+            f"{source.name}: {info.channels} channels; the Octatrack takes mono or stereo"
+        )
+    if _can_byte_copy(info, bit_depth):
+        destination = pool / _allocate_name(source.name, pool, used_names, forbidden)
+        _atomic_write(destination, _read_bytes(source))
+        return _result(
+            source=source,
+            destination=destination,
+            pool=pool,
+            sample_rate=TARGET_RATE,
+            bit_depth=info.bits,
+            channels=info.channels,
+            frames=info.frames,
+            container=info.container,
+            byte_copied=True,
+            dither_applied=False,
+            gain=1.0,
+            dc_baseline_removed=tuple(0.0 for _ in range(info.channels)),
+        )
+
+    data = read_audio(source)
+    converted = convert_audio(data, bit_depth=bit_depth, rng=rng)
+    suffix = ".wav" if container == "wav" else ".aiff"
+    filename = _allocate_name(f"{source.stem}{suffix}", pool, used_names, forbidden)
+    destination = pool / filename
+    if container == "wav":
+        payload = encode_wav(converted.pcm, TARGET_RATE, converted.bit_depth)
+    else:
+        payload = encode_aiff(converted.pcm, TARGET_RATE, converted.bit_depth)
+    _atomic_write(destination, payload)
+    return _result(
+        source=source,
+        destination=destination,
+        pool=pool,
+        sample_rate=converted.sample_rate,
+        bit_depth=converted.bit_depth,
+        channels=converted.channels,
+        frames=converted.frames,
+        container=container,
+        byte_copied=False,
+        dither_applied=converted.dither_applied,
+        gain=converted.gain,
+        dc_baseline_removed=converted.dc_baseline_removed,
+    )
+
+
+def _can_byte_copy(info: AudioInfo, bit_depth: int | None) -> bool:
+    """True when the file is already legal Octatrack PCM and must not be touched."""
+
+    return (
+        info.sample_rate == TARGET_RATE
+        and info.sample_format == "pcm"
+        and info.bits in (16, 24)
+        and info.channels in (1, 2)
+        and info.container in ("wav", "aiff")
+        and (bit_depth is None or bit_depth == info.bits)
+    )
+
+
+def _result(
+    *,
+    source: Path,
+    destination: Path,
+    pool: Path,
+    sample_rate: int,
+    bit_depth: int,
+    channels: int,
+    frames: int,
+    container: str,
+    byte_copied: bool,
+    dither_applied: bool,
+    gain: float,
+    dc_baseline_removed: tuple[float, ...],
+) -> ImportedSample:
+    project_path = f"../{pool.name}/{destination.name}"
+    if "\\" in project_path or "//" in project_path:
+        raise RuntimeError("pool path contained a backslash or an empty segment")
+    return ImportedSample(
+        source_name=source.name,
+        project_path=project_path,
+        pool_path=destination,
+        sample_rate=sample_rate,
+        bit_depth=bit_depth,
+        channels=channels,
+        frames=frames,
+        container=container,
+        byte_copied=byte_copied,
+        dither_applied=dither_applied,
+        gain=gain,
+        dc_baseline_removed=dc_baseline_removed,
+    )
+
+
+def _allocate_name(
+    filename: str,
+    pool: Path,
+    used_names: set[str],
+    forbidden: set[Path],
+) -> str:
+    if "/" in filename or "\\" in filename or not filename or filename in (".", ".."):
+        raise UnsupportedAudio("source file name cannot be used in the audio pool")
+    stem = Path(filename).stem
+    suffix = Path(filename).suffix
+    if not stem:
+        raise UnsupportedAudio("source file name cannot be used in the audio pool")
+    number = 1
+    while number < 10_000:
+        candidate = filename if number == 1 else f"{stem}-{number}{suffix}"
+        destination = (pool / candidate).resolve()
+        if candidate not in used_names and destination not in forbidden:
+            used_names.add(candidate)
+            return candidate
+        number += 1
+    raise UnsupportedAudio(f"no free name in the pool for {filename}")
+
+
+def _read_bytes(path: Path) -> bytes:
+    with path.open("rb") as handle:
+        return handle.read()
+
+
+def _atomic_write(path: Path, payload: bytes) -> None:
+    temporary = path.parent / f".{path.name}.{os.getpid()}.partial"
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(payload)
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
