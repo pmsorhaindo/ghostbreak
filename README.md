@@ -28,13 +28,28 @@ This repository is research only. There is no code yet.
 
 Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The implementer and reviewer come from different model families.
 
+## Decisions
+
+Recorded 8 Dec 2026 (Europe/Amsterdam), from Michael's answers.
+
+- **Hardware target:** Elektron Octatrack MKII, OS 1.40C. Format facts are written for 1.40C. Facts documented only for other versions (for example the 1.40B file versions and `OS_VERSION` string in the format notes) are marked **unknown for 1.40C** until a hardware capture confirms them. See #15.
+- **Test card (for now):** `<card-folder>`, a local folder on Michael's Mac under OctatrackBackups. Ghostbreak writes **only** there. The other folders under OctatrackBackups hold real backups and OS files and are never read, written, moved or renamed by Ghostbreak or its tooling.
+- **Format reference:** the writer copies `OS_VERSION` and file version bytes from a blank project that Michael creates on his own MKII. No Elektron or octapy template is bundled.
+- **Source policy:** only Elektron manuals, docs.rs documentation pages (never `/src/`), public writeups whose licence allows it, and hardware captures from Michael's unit. Details in #17.
+- **Resampler:** sample-rate conversion to 44.1 kHz uses SciPy (BSD-3-Clause) or libsamplerate (BSD-2-Clause) only. python-soxr / libsoxr (LGPL-2.1-or-later) is excluded. See #27.
+- **First milestone:** one generated 4-bar break (one 64-step pattern, three tracks, track default samples, no sample locks, no micro-timing) that loads and plays from the card on the MKII. See #18 for the ordered plan and the exact acceptance check.
+- **v0.1 is done when** Ghostbreak can generate a bank of breaks from Michael's Splice and Loopmasters one-shot samples, and the project loads and plays on the MKII (1.40C). Criteria are being made measurable in #28.
+- **Samples and licences:** Splice and Loopmasters licence terms are not yet checked. Samples, generated audio and generated projects stay private and are never committed.
+- **Timing facts used so far:** the micro-timing grid is 1/384 note (manual), so one 16th step is 24 ticks and a tick is 60 / (BPM x 96) seconds. The ±23-tick offset byte encoding is only partly published and stays unverified until captured on hardware (#19).
+- **Open (unanswered):** will Michael create the blank 1.40C reference project; how `<card-folder>` reaches the MKII; tempo and which three one-shots for the first break; whether a three-track break with default samples is acceptable as the first proof; where pattern ratings happen; style-accuracy check for v0.1.
+
 ## Status
 
 Research notes are in [`docs/research/`](docs/research/). No implementation work has started.
 
 Open questions before any code is written:
 
-- Whose Octatrack, and which CompactFlash card, will we test on (a spare card, or a separate set)?
+- How does `<card-folder>` reach the MKII (physical spare CompactFlash card or another route)?
 - Where will pattern ratings happen?
 
 ## Licence
