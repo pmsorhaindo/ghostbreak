@@ -28,6 +28,21 @@ The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves 
 
 Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The implementer and reviewer come from different model families.
 
+## Milestone 1
+
+One 4-bar break at 165 BPM. Flex slots 001, 002 and 003 are the kick, snare and hat. The writer reads only those three files and copies each into the new set's `AUDIO` folder as 44.1 kHz WAV. A file that is already 44.1 kHz, 16- or 24-bit PCM WAV is copied byte for byte. The same inputs produce byte-identical project, bank, markers and arrangement files.
+
+The approved one-shots live under the pool's `AUDIO` folder:
+
+```
+ghostbreak-project <card-folder> --set <set> --project <project> \
+  --kick '<pool>/AUDIO/Kicks/Techno/BD 909 Clean Long F 02.wav' \
+  --snare '<pool>/AUDIO/Snares/Techno/Snare_Piccolo_II.wav' \
+  --hat '<pool>/AUDIO/Hats/Closed/Techno/High Hat - Tight Dirt.wav'
+```
+
+After it loads, save the project on the MKII and copy it back. That save is the diff against this output.
+
 ## Status
 
 Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The milestone-1 writer is implemented (`ghostbreak-project`, `ghostbreak.project.write_break`): one 64-step break at 165 BPM, velocity mapped onto an amp-volume p-lock that stays at or below 0 dB, micro-timing left at zero. It creates a new set folder in the card folder you pass and refuses a set folder that already exists.

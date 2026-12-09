@@ -33,6 +33,12 @@ from ghostbreak.project.project_text import (
 from ghostbreak.samples import ImportedSample, import_samples
 
 
+# A fixed seed so a dithered resample repeats. Byte-copied 44.1 kHz files
+# never draw from it. The project, banks, markers and arrangements have no
+# timestamps and do not depend on dict order or the locale.
+_DITHER_SEED = 0
+
+
 class CardWriteError(RuntimeError):
     """The card path is missing, or the set folder was not ours to write."""
 
@@ -65,8 +71,11 @@ def write_break(
 
     Slot 1 is the kick on track 1, slot 2 the snare on track 2, slot 3 the
     hat on track 3. Pattern 1 of bank 1 is the 4-bar break. The other banks
-    are empty at the same tempo. ``os_version`` is the ``OS_VERSION`` string;
-    the default is the 1.40 reference, because no 1.40C project was surveyed.
+    are empty at the same tempo. Only these three files are read. Two calls
+    with the same bytes, names, tempo and ``os_version`` write the same
+    project, banks, markers, arrangements and copies. ``os_version`` is the
+    ``OS_VERSION`` string; the default is the 1.40 reference, because no
+    1.40C project was surveyed.
     """
 
     card = _existing_dir(card_folder)
@@ -104,7 +113,12 @@ def write_break(
         project_dir = set_dir / project_segment
         audio_dir.mkdir()
         project_dir.mkdir()
-        imported = import_samples((kick, snare, hat), audio_dir)
+        imported = import_samples(
+            (kick, snare, hat),
+            audio_dir,
+            container="wav",
+            dither_seed=_DITHER_SEED,
+        )
         _assert_inside(audio_dir, card)
         slots = tuple(
             FlexSlot(index, sample.project_path)

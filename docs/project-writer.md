@@ -3,13 +3,15 @@
 `ghostbreak-project` writes one new set into a card folder you pass in. It does not look up a home directory. The set folder must not already exist; an existing one is left untouched.
 
 ```
-ghostbreak-project <card-folder> --set GHOST --project BREAK \
-  --kick kick.wav --snare snare.wav --hat hat.wav
+ghostbreak-project <card-folder> --set <set> --project <project> \
+  --kick '<pool>/AUDIO/Kicks/Techno/BD 909 Clean Long F 02.wav' \
+  --snare '<pool>/AUDIO/Snares/Techno/Snare_Piccolo_II.wav' \
+  --hat '<pool>/AUDIO/Hats/Closed/Techno/High Hat - Tight Dirt.wav'
 ```
 
 That is also `python -m ghostbreak.project`. The default tempo is 165 BPM. `--os-version` replaces the `OS_VERSION` string. The default is the 1.40 reference value `R0173      1.40` (R0173, six spaces, `1.40`), because no surveyed project carries a 1.40C string.
 
-The three one-shots are copied with the sample importer. `PATH=` is `ImportedSample.project_path` (`../AUDIO/...`, forward slashes). Bank 1, pattern 1 is a 64-step break on Flex tracks 1–3 (slots 1–3). The other fifteen banks are empty at the same tempo. The project directory holds the 26 `.work` files and no `.strd`.
+Those three paths are the milestone-1 one-shots, relative to the pool's `AUDIO` folder. The writer reads only the files you pass. Each is copied into the new set's `AUDIO` folder as 44.1 kHz WAV, byte for byte when it is already 44.1 kHz PCM. A conversion uses a fixed dither seed, so a second run of the same inputs matches the first byte for byte, including `project.work`, every bank, `markers.work` and the arrangements. `PATH=` is `ImportedSample.project_path` (`../AUDIO/...`, forward slashes, spaces kept). Bank 1, pattern 1 is a 64-step break on Flex tracks 1–3 (slots 001–003). The other fifteen banks are empty at the same tempo. The project directory holds the 26 `.work` files and no `.strd`.
 
 ## What the break is
 

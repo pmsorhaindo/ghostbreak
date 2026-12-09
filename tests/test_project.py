@@ -24,7 +24,7 @@ from ghostbreak.project.card import CardWriteError, write_break
 from ghostbreak.project.cli import main
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION, FlexSlot, project_text
 
-from audio_factory import sha256, sine, write_pcm_wav
+from audio_factory import sha256, sine, write_float32_wav, write_pcm_wav
 
 REFERENCE = Path("/cursor/stores/bot/ghostbreak-private/reference/backup-20261022")
 BANK_SHA = "5e073a5435039df19d77249b42f80de6704b532febec008c34f96c05ce9e6312"
@@ -390,6 +390,72 @@ def test_refuses_a_fat32_illegal_set_name(tmp_path: Path) -> None:
         with pytest.raises(CardWriteError):
             write_break(card, name, "BREAK", kick, kick, kick)
     assert list(card.iterdir()) == []
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_two_milestone_writes_are_byte_identical(tmp_path: Path) -> None:
+    """The same three inputs write the same project twice, names with spaces included."""
+
+    names = (
+        "BD 909 Clean Long F 02.wav",
+        "Snare_Piccolo_II.wav",
+        "High Hat - Tight Dirt.wav",
+    )
+    pool = tmp_path / "pool" / "AUDIO"
+    pool.mkdir(parents=True)
+    sources = []
+    for index, name in enumerate(names):
+        path = pool / name
+        _wav(path, 55 + index * 30)
+        sources.append(path)
+
+    def once(label: str) -> dict[str, bytes]:
+        card = tmp_path / label
+        card.mkdir()
+        write_break(card, "GHOSTBREAK", "BREAK", *sources)
+        return _tree(card / "GHOSTBREAK")
+
+    first = once("card-a")
+    second = once("card-b")
+    assert first == second
+    assert set(first) >= {
+        "AUDIO/BD 909 Clean Long F 02.wav",
+        "AUDIO/Snare_Piccolo_II.wav",
+        "AUDIO/High Hat - Tight Dirt.wav",
+        "BREAK/project.work",
+        "BREAK/bank01.work",
+        "BREAK/markers.work",
+        "BREAK/arr01.work",
+    }
+    for source, name in zip(sources, names, strict=True):
+        assert first[f"AUDIO/{name}"] == source.read_bytes()
+    text = first["BREAK/project.work"]
+    assert b"PATH=../AUDIO/BD 909 Clean Long F 02.wav\r\n" in text
+    assert b"PATH=../AUDIO/Snare_Piccolo_II.wav\r\n" in text
+    assert b"PATH=../AUDIO/High Hat - Tight Dirt.wav\r\n" in text
+    assert b"SLOT=001\r\n" in text and b"SLOT=002\r\n" in text and b"SLOT=003\r\n" in text
+
+    converted = []
+    for index, name in enumerate(names):
+        path = tmp_path / "needs-resample" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_float32_wav(path, sine(48000, 90 + index, 0.02, 0.25), 48000)
+        converted.append(path)
+
+    def converted_once(label: str) -> dict[str, bytes]:
+        card = tmp_path / label
+        card.mkdir()
+        write_break(card, "GHOSTBREAK", "BREAK", *converted)
+        return _tree(card / "GHOSTBREAK")
+
+    assert converted_once("card-c") == converted_once("card-d")
 
 
 def test_full_velocity_is_unity_gain() -> None:
