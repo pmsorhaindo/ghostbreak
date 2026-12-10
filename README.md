@@ -2,7 +2,7 @@
 
 Ghostbreak generates fresh drum breaks as Elektron Octatrack projects, as a rhythmic basis for tracks.
 
-The first code is the sample importer: 44.1 kHz copies in a set's `AUDIO` pool, sources left untouched. See [`docs/sample-import.md`](docs/sample-import.md). The project writer is not started.
+The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves sources untouched. See [`docs/sample-import.md`](docs/sample-import.md). The milestone-1 project writer puts those copies on three Flex tracks in one 4-bar break. See [`docs/project-writer.md`](docs/project-writer.md).
 
 ## What it is meant to do
 
@@ -43,9 +43,24 @@ Recorded 8 Dec 2026 (Europe/Amsterdam), from Michael's answers.
 - **Timing facts used so far:** the micro-timing grid is 1/384 note (manual), so one 16th step is 24 ticks and a tick is 60 / (BPM x 96) seconds. The ±23-tick offset byte encoding is only partly published and stays unverified until captured on hardware (#19).
 - **Open (unanswered):** will Michael create the blank 1.40C reference project; how `<card-folder>` reaches the MKII; tempo and which three one-shots for the first break; whether a three-track break with default samples is acceptable as the first proof; where pattern ratings happen; style-accuracy check for v0.1.
 
+## Milestone 1
+
+One 4-bar break at 165 BPM. Flex slots 001, 002 and 003 are the kick, snare and hat. The writer reads only those three files and copies each into the new set's `AUDIO` folder as 44.1 kHz WAV. A file that is already 44.1 kHz, 16- or 24-bit PCM WAV is copied byte for byte. The same inputs produce byte-identical project, bank, markers and arrangement files.
+
+The approved one-shots live under the pool's `AUDIO` folder:
+
+```
+ghostbreak-project <card-folder> --set <set> --project <project> \
+  --kick '<pool>/AUDIO/Kicks/Techno/BD 909 Clean Long F 02.wav' \
+  --snare '<pool>/AUDIO/Snares/Techno/Snare_Piccolo_II.wav' \
+  --hat '<pool>/AUDIO/Hats/Closed/Techno/High Hat - Tight Dirt.wav'
+```
+
+After it loads, save the project on the MKII and copy it back. That save is the diff against this output.
+
 ## Status
 
-Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The Octatrack project and bank writer is not.
+Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The milestone-1 writer is implemented (`ghostbreak-project`, `ghostbreak.project.write_break`): one 64-step break at 165 BPM, velocity mapped onto an amp-volume p-lock that stays at or below 0 dB, micro-timing left at zero. It creates a new set folder in the card folder you pass and refuses a set folder that already exists.
 
 Open questions before a generated project is written to a card:
 
