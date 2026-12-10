@@ -22,9 +22,21 @@ build/
 .Spotlight-V100
 .Trashes
 
-# Audio and private sample data
+# Audio. Tests synthesise signals in pytest's temp directory.
+# Real samples and factory content stay out of the repo.
+# A later synthetic fixture may live under tests/fixtures/; nothing else.
 *.wav
 *.aif
 *.aiff
-samples/
-data/private/
+*.aifc
+*.flac
+!tests/fixtures/*.wav
+!tests/fixtures/*.aif
+!tests/fixtures/*.aiff
+!tests/fixtures/*.aifc
+!tests/fixtures/**/*.wav
+!tests/fixtures/**/*.aif
+!tests/fixtures/**/*.aiff
+!tests/fixtures/**/*.aifc
+/samples/
+/data/private/

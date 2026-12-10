@@ -2,7 +2,7 @@
 
 Ghostbreak generates fresh drum breaks as Elektron Octatrack projects, as a rhythmic basis for tracks.
 
-This repository is research only. There is no code yet.
+The first code is the sample importer: 44.1 kHz copies in a set's `AUDIO` pool, sources left untouched. See [`docs/sample-import.md`](docs/sample-import.md). The project writer is not started.
 
 ## What it is meant to do
 
@@ -17,7 +17,7 @@ This repository is research only. There is no code yet.
 ## Rules
 
 - Never modify, move or delete source samples. Work from copies only.
-- Convert everything to 44.1 kHz. Conversions are copies only, using band-limited resampling, with dither when bit depth drops.
+- Convert everything to 44.1 kHz. Conversions are copies only, using band-limited resampling, with dither when bit depth drops. The importer uses SciPy (`resample_poly`, BSD-3-Clause). python-soxr and libsoxr are not used. See the licence table in [`docs/sample-import.md`](docs/sample-import.md).
 - The Octatrack writer will be a clean-room MIT implementation. No GPL or AGPL dependencies, and no bundled Elektron or octapy factory templates.
 - Hardware testing only on a spare CompactFlash (CF) card or a separate set, never on a live working card.
 - The ot-tools / ot-tools-io author's policy forbids AI tools scanning that source. Only its published docs.rs documentation may be used.
@@ -33,7 +33,7 @@ Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The im
 Recorded 8 Dec 2026 (Europe/Amsterdam), from Michael's answers.
 
 - **Hardware target:** Elektron Octatrack MKII, OS 1.40C. Format facts are written for 1.40C. Facts documented only for other versions (for example the 1.40B file versions and `OS_VERSION` string in the format notes) are marked **unknown for 1.40C** until a hardware capture confirms them. See #15.
-- **Test card (for now):** `<card-folder>`, a local folder on Michael's Mac under OctatrackBackups. Ghostbreak writes **only** there. The other folders under OctatrackBackups hold real backups and OS files and are never read, written, moved or renamed by Ghostbreak or its tooling.
+- **Test card (for now):** `<card-folder>`, a local folder on Michael's Mac under `<card-folder>`. Ghostbreak writes **only** there. The other folders under `<card-folder>` hold real backups and OS files and are never read, written, moved or renamed by Ghostbreak or its tooling.
 - **Format reference:** the writer copies `OS_VERSION` and file version bytes from a blank project that Michael creates on his own MKII. No Elektron or octapy template is bundled.
 - **Source policy:** only Elektron manuals, docs.rs documentation pages (never `/src/`), public writeups whose licence allows it, and hardware captures from Michael's unit. Details in #17.
 - **Resampler:** sample-rate conversion to 44.1 kHz uses SciPy (BSD-3-Clause) or libsamplerate (BSD-2-Clause) only. python-soxr / libsoxr (LGPL-2.1-or-later) is excluded. See #27.
@@ -45,11 +45,11 @@ Recorded 8 Dec 2026 (Europe/Amsterdam), from Michael's answers.
 
 ## Status
 
-Research notes are in [`docs/research/`](docs/research/). No implementation work has started.
+Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The Octatrack project and bank writer is not.
 
-Open questions before any code is written:
+Open questions before a generated project is written to a card:
 
-- How does `<card-folder>` reach the MKII (physical spare CompactFlash card or another route)?
+- How does `<card-folder>` reach the MKII (a spare CompactFlash card, or another route)?
 - Where will pattern ratings happen?
 
 ## Licence

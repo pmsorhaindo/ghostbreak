@@ -1,0 +1,163 @@
+# Sample import
+
+The importer copies one-shots into a set's `AUDIO` pool at 44.1 kHz. It does not write `project.work`. That stays with the project writer (#2–#6). What it does return is the `PATH=` string that writer will need.
+
+Layout, using `<card-folder>` for the card directory:
+
+```
+<card-folder>/<set>/AUDIO/<file>.wav
+<card-folder>/<set>/<project>/project.work
+```
+
+`PATH` is relative to the project folder, with forward slashes. The pool must be the set's `AUDIO` folder, or a directory inside it. `Path('.')` is resolved before that check, so opening the pool from inside `AUDIO` does not produce an empty segment. A copy at `AUDIO/kick.wav` is `../AUDIO/kick.wav`. A copy at `AUDIO/kicks/kick.wav` is `../AUDIO/kicks/kick.wav`. A pool that is not under a directory named `AUDIO` is refused.
+
+The Octatrack takes 16- or 24-bit, 44.1 kHz WAV or AIFF, mono or stereo (manual OS 1.40C, §7.2.2). Milestone 1 needs a handful of one-shots (kick, snare, hat) in that pool.
+
+## What is copied, and what is converted
+
+Sources are opened read-only. A SHA-256 manifest is recorded before any copy is written and checked again after the batch, including when a later file fails. The importer never modifies, moves or deletes a source. If the pool directory is the folder that already holds a source, the copy is given a new name (`kick-2.wav`) rather than replacing the source.
+
+A file is copied byte for byte, with no resample, dither, DC removal or gain change, when all of these hold:
+
+- sample rate is exactly 44,100 Hz
+- plain PCM integer, 16- or 24-bit: WAV format tag 1, or big-endian `FORM` / `AIFF`
+- mono or stereo
+- the caller did not ask for a different bit depth
+
+That is the null test: the pool file's bytes match the source. The survey found 289 of 302 files already at 44.1 kHz, so this is the common path.
+
+`WAVE_FORMAT_EXTENSIBLE` (when the container width matches the valid bits) and AIFC `NONE` or `sowt` at that same rate and depth are not byte-copied. The manual names WAV and AIFF. Those files are rewritten as plain PCM in the requested container, with the same integer codes, and with no resample, dither, DC removal or gain change. Compressed AIFC is rejected. An `SSND` chunk is read only up to its own size, so a later `MARK` or `ID3` chunk is not treated as audio.
+
+Anything else is converted and written as WAV. Pass `container="aiff"` to write AIFF instead. The original container is kept only on the byte-copy path. Files with more than two channels, empty files, and float files that contain NaN or infinity are rejected. There is no downmix.
+
+Names inside one batch are matched with `casefold`. `Kick.wav` and `kick.wav` would be the same file on a FAT32 card, so the second copy is `kick-2.wav`. An existing pool file that differs only in case is not overwritten.
+
+Default bit depth keeps a 16- or 24-bit integer source. Float, and integer wider than 24-bit, are written as 24-bit. 8-bit PCM is expanded to 16-bit. Pass `bit_depth=16` to dither 24-bit or float material down to 16-bit.
+
+Re-importing a converted file overwrites the previous pool copy of the same name. It does not touch the source.
+
+## Resampler
+
+Conversion uses `scipy.signal.resample_poly` (SciPy is BSD-3-Clause). `python-soxr` and libsoxr are not imported. libsamplerate is not imported either; one resampler keeps the result testable. The ratio is `44100:source` in lowest terms (48 kHz is 147/160, 96 kHz is 147/320).
+
+SciPy's default window is `('kaiser', 5.0)`, about 54 dB of stopband by Kaiser's formula, on a filter of `20 * max(up, down) + 1` taps. Measured on SciPy 1.18.1, that filter does not protect the new Nyquist. A steady sine, RMS in the middle of the file relative to the source:
+
+| Tone | Default Kaiser β = 5, 48 kHz → 44.1 kHz | Default, 96 kHz → 44.1 kHz |
+| --- | ---: | ---: |
+| 1 kHz | 0.01 dB | 0.01 dB |
+| 20 kHz | −0.83 dB | −0.83 dB |
+| 23 kHz | −11.14 dB | −11.17 dB |
+| 30 kHz | — | −61.55 dB |
+
+A 23 kHz partial aliases to 21.1 kHz. At −11 dB that alias is audible on a hat. The default window is not used.
+
+The filter that is used is still a Kaiser window passed into `resample_poly` (the `window` argument accepts the FIR coefficients; `resample_poly` applies them and compensates the linear-phase delay, so the first output sample stays aligned with the first input sample). `kaiserord(96 dB, transition)` chooses the length. The stopband starts at `min(source, 44100) / 2`. For 48 kHz and 96 kHz that is still 22.05 kHz, and the passband still runs through 20 kHz, so the cutoff sits at 21.025 kHz. Beta is 9.6205. Below 44.1 kHz the same fraction is kept (`passband = stopband * 20000 / 22050`), which puts the stopband on the source Nyquist. A fixed 22.05 kHz stopband there sits above the source Nyquist and passes images at full level. 8 kHz through 32 kHz, including 11.025 kHz and 22.05 kHz, use that scaled design. A tone at 0.35 of the source rate, which used to come through with its image at about 0 dB, has an image about −120 dB down once the source tone is removed from the 44.1 kHz output.
+
+| Source | up / down | Taps |
+| --- | --- | ---: |
+| 8 kHz | 441 / 80 | 58,183 |
+| 11.025 kHz | 4 / 1 | 529 |
+| 16 kHz | 441 / 160 | 58,183 |
+| 22.05 kHz | 2 / 1 | 265 |
+| 24 kHz | 147 / 80 | 19,395 |
+| 32 kHz | 441 / 320 | 58,183 |
+| 48 kHz | 147 / 160 | 21,111 |
+| 96 kHz | 147 / 320 | 42,221 |
+| 192 kHz | 147 / 640 | 84,439 |
+
+A rate whose lowest-terms ratio would need more than 100,001 taps is refused. 22051 Hz is one: it is not an integer submultiple of 44.1 kHz, so the polyphase filter would be millions of taps. 48 kHz and 96 kHz are the rates the survey actually found besides 44.1 kHz.
+
+### Measured response
+
+SciPy 1.18.1, NumPy 2.5.5. Sine RMS, middle of a 0.75 s file, relative to the source. Both rates agree where both can represent the tone.
+
+| Tone | Level |
+| --- | ---: |
+| 1 kHz, 10 kHz, 18 kHz, 20 kHz | 0.00 dB |
+| 21 kHz (inside the transition; −6 dB is at 21.025 kHz) | −5.52 dB |
+| 22.0 kHz | −75.77 dB |
+| 23 kHz | −101.1 dB |
+| 24 kHz (96 kHz source) | −110.81 dB |
+| 30 kHz | −121.22 dB |
+| 40 kHz | −125.89 dB |
+
+Frequency response of the same coefficients (`freqz`, 262,144 bins): worst level from 22.05 kHz upward is **−96.12 dB**, at 22,098 Hz, for both the 48 kHz and the 96 kHz design. Passband deviation from 20 Hz to 20 kHz is 0.0001 dB.
+
+Swept sine (linear chirp, amplitude 0.5), compared with the same chirp sampled at 44.1 kHz. Passband is instantaneous frequency 2–15 kHz. Alias energy is instantaneous frequency at and above 23 kHz.
+
+| Sweep | Passband error | Alias RMS |
+| --- | ---: | ---: |
+| 96 kHz, 0.5–42 kHz, 1 s | −117.5 dB | −114.6 dB (23 kHz through the rest of the sweep) |
+| 48 kHz, 0.2–23.6 kHz, 2 s | −116.7 dB | −102.1 dB (only 23.0–23.4 kHz is in the stop region) |
+
+The tests fail if passband error rises above −100 dB, if that alias RMS rises above −96 dB, or if the coefficient stopband from 22.05 kHz rises above −96 dB. An impulse's peak stays on the source timebase (48 kHz sample 1000 lands on output sample 919).
+
+Samples outside the file are treated as zero while the filter runs. That matches a one-shot played out of silence. A loop that does not end at zero will ring at the join; loop-aware padding is not in this importer.
+
+## Dither
+
+Non-subtractive triangular-PDF dither, 2 LSB peak-to-peak, as in Lipshitz, Wannamaker and Vanderkooy, "Quantization and dither: a theoretical survey", J. Audio Eng. Soc. 40(5), 355–375 (1992).
+
+The noise is the difference of two independent uniform `[0, 1)` draws, triangular on `(−1, +1)` LSB, added before rounding. Rounding is half away from zero, then the integer rails are clipped. The dither is not subtracted again on playback.
+
+Dither runs only when bit depth drops: float to 16 or 24, 32-bit integer to 24, 24-bit to 16. Keeping 24-bit across a resample does not dither, and neither does expanding 8- or 16-bit to a wider integer. `dither_seed` makes a batch repeatable.
+
+On digital silence the rounded TPDF occupies only the codes −1, 0 and +1, with about three quarters of the samples on 0. That is the check in the tests.
+
+## DC, peaks, normalisation
+
+Normalisation is off. A quiet file is not turned up.
+
+DC, on the conversion path only: if the median of the first edge and the median of the last edge agree within 1e−4 and the shared value is past 1e−4 (about −80 dBFS), that constant is subtracted per channel. The two edges do not overlap, so a one-frame impulse is not treated as DC. A one-shot that starts and ends in silence is left alone, because its mean is part of the hit. A 44.1 kHz 16/24-bit file is byte-copied or repacked, so any DC in it is kept. The detector misses an offset that is not sitting on both ends.
+
+Intersample peaks, on the conversion path only: after resampling, the peak of a 4× `resample_poly` (SciPy's default Kaiser, used only as a meter) is compared with the sample peak. If that exceeds −0.1 dBTP, one gain is applied to every channel so the estimate sits on the ceiling. Stereo is not rebalanced. Files already under the ceiling, including a full-scale byte-copied 44.1 kHz file, are not turned down. −0.1 dBTP leaves room for one LSB of dither.
+
+## What the writer receives
+
+`import_samples` returns one `ImportedSample` per input, in order:
+
+- `project_path` — the `PATH=` value, for example `../AUDIO/kick hat.wav`
+- `pool_path` — where the copy was written
+- `source_sha256` — the manifest digest of the source. Repeated inputs share it and still produce two pool files; the writer chooses whether they share a slot
+- `sample_rate` (44100), `bit_depth` (16 or 24), `channels` (1 or 2), `frames`
+- `byte_copied`, `dither_applied`, `gain`, `dc_baseline_removed`
+- `container` — `wav` or `aiff` of the pool file
+
+No Flex or Static choice is made here, and no slot number is written into a project file. The order is the caller's order.
+
+## Licence
+
+Verified from the installed wheels and the upstream texts named below, on 8 Dec 2026. "Verified" means that text was read. Nothing in this table was copied into the repository. This is not a claim about anyone's sample-pack licence; those terms are still unknown, and no pack audio is committed.
+
+| Library | Role | Licence | Check |
+| --- | --- | --- | --- |
+| SciPy 1.18.1 | `resample_poly`, `firwin`, `kaiserord`, `freqz` | BSD-3-Clause | Verified. `LICENSE.txt` in the wheel is the 3-clause BSD text. Classifier: OSI Approved BSD. |
+| SciPy wheel extras | Linked from the binary wheel, not imported as source | OpenBLAS BSD-3-Clause; LAPACK BSD-3-Clause-Open-MPI; libgfortran GPL-3.0-or-later WITH GCC-exception-3.1; libquadmath LGPL-2.1-or-later | Verified from the same `LICENSE.txt` (`Name:` blocks). Not copied into this repo. The GCC runtime exception allows an MIT program to link libgfortran. libquadmath is present as `scipy.libs/libquadmath*.so`. |
+| NumPy 2.5.5 | Arrays | BSD-3-Clause, and bundled 0BSD, MIT, Zlib, CC0-1.0 | Verified. Wheel `License-Expression` and core `LICENSE.txt` (BSD-3-Clause). |
+| NumPy wheel extra | OpenBLAS in the wheel | libgfortran GPL-3.0-or-later WITH GCC-exception-3.1, noted as statically linked into OpenBLAS | Verified from NumPy's `LICENSE.txt`. Not copied into this repo. |
+| PyPI `soxr` 1.2.0 (`python-soxr`) | Not used | LGPL-2.1-or-later | Verified from the PyPI `license_expression`, and excluded. |
+| libsoxr | Not used | LGPL-2.1-or-later | Verified as the library that PyPI `soxr` packages. Excluded. |
+| libsamplerate | Not used | BSD-2-Clause since 0.1.9 (2016-09-23) | Verified from upstream `COPYING` (2-clause BSD text) and `NEWS` ("Relicense under 2 clause BSD license"). |
+| PyPI `samplerate` 0.2.4 | Not used (wrapper around libsamplerate) | MIT | Verified from the PyPI `license_expression` and the package description's licence section. |
+
+Python's `wave` and `hashlib` modules are the standard library. No GPL or LGPL source is copied into this repository. ot-tools and ot-tools-io are not read and are not dependencies.
+
+## Tests
+
+Synthetic signals only, generated in the pytest temp directory. The suite covers the byte-exact null copy (16-bit WAV, 24-bit stereo WAV, 16-bit AIFF), a plain-PCM rewrite of extensible WAV and AIFC `sowt`, SHA-256 unchanged (including a read-only source and a batch whose later file fails), the swept-sine alias floor, the −96 dB stopband, upsampling image rejection from 8 kHz through 32 kHz, level and length, mono/stereo, TPDF on silence (including the codes written to the pool file), no dither when the depth is kept, DC, the −0.1 dBTP ceiling on a hot square, no makeup gain on a quiet sine, forward-slash `PATH` values, an `AUDIO` subfolder, and a pool folder that already contains the source.
+
+```
+pip install -e ".[dev]"
+pytest
+```
+
+## Left open
+
+- No MKII listen yet. Copies are ready to place under `<card-folder>/<set>/AUDIO`; how that folder reaches the machine is still open.
+- The project writer is not in this change. It still has to emit `PATH=` from `project_path`, and to write the banks.
+- Flex versus Static, and which slot a kick, snare or hat occupies, are not chosen here.
+- Splice and Loopmasters pack terms are still unknown. None of that audio is in the repo.
+- A stuck DC offset that is not present at both ends of the file is left in place.
+- Loops that do not start and end at zero ring at the edges, because the resampler pads with zeros.
+- The 4× true-peak meter uses SciPy's short default Kaiser, not the 96 dB conversion filter. It is a safety estimate.
+- A sample rate that cannot keep a 96 dB stopband at `min(source, 44100) / 2` under 100,001 taps is rejected. 22051 Hz is one. 8 kHz through 32 kHz, including 11.025 kHz and 22.05 kHz, are converted. An AIFF rate that is not an integer number of hertz (within 0.001 Hz) is rejected rather than rounded.
