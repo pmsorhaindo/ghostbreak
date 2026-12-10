@@ -33,7 +33,7 @@ Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The im
 Recorded 8 Dec 2026 (Europe/Amsterdam), from Michael's answers.
 
 - **Hardware target:** Elektron Octatrack MKII, OS 1.40C. Format facts are written for 1.40C. Facts documented only for other versions (for example the 1.40B file versions and `OS_VERSION` string in the format notes) are marked **unknown for 1.40C** until a hardware capture confirms them. See #15.
-- **Test card (for now):** `<card-folder>`, a local folder on Michael's Mac under OctatrackBackups. Ghostbreak writes **only** there. The other folders under OctatrackBackups hold real backups and OS files and are never read, written, moved or renamed by Ghostbreak or its tooling.
+- **Test card (for now):** `<card-folder>`, a local folder on Michael's Mac under `<card-folder>`. Ghostbreak writes **only** there. The other folders under `<card-folder>` hold real backups and OS files and are never read, written, moved or renamed by Ghostbreak or its tooling.
 - **Format reference:** the writer copies `OS_VERSION` and file version bytes from a blank project that Michael creates on his own MKII. No Elektron or octapy template is bundled.
 - **Source policy:** only Elektron manuals, docs.rs documentation pages (never `/src/`), public writeups whose licence allows it, and hardware captures from Michael's unit. Details in #17.
 - **Resampler:** sample-rate conversion to 44.1 kHz uses SciPy (BSD-3-Clause) or libsamplerate (BSD-2-Clause) only. python-soxr / libsoxr (LGPL-2.1-or-later) is excluded. See #27.
