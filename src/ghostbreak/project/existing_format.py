@@ -200,8 +200,9 @@ def validate_project(files: Mapping[Path, bytes], project: Path) -> Project:
     return info
 
 
-def _working_defaults(track: int) -> Iterator[tuple[int, int]]:
-    for part in range(bank.PART_COUNT // 2):
+def _part_default_offsets(track: int) -> Iterator[tuple[int, int]]:
+    """Yield the machine and Flex slot offsets in every working and saved Part."""
+    for part in range(bank.PART_COUNT):
         base = bank.PART_BASE + part * bank.PART_SIZE
         machine = base + bank.MACHINE_BASE + track
         slot = base + bank.SLOT_BASE + track * bank.SLOT_STRIDE + bank.FLEX_SLOT_FIELD
@@ -225,7 +226,7 @@ def shared_defaults(
                 and audio[bank.TRACK_SCALE + 1:] == empty[bank.TRACK_SCALE + 1:]
             ):
                 continue
-            defaults = {(data[m], data[s] + 1) for m, s in _working_defaults(track)}
+            defaults = {(data[m], data[s] + 1) for m, s in _part_default_offsets(track)}
             machine, slot = next(iter(defaults))
             if (
                 len(defaults) != 1 or machine != bank.MACHINE_FLEX
@@ -233,7 +234,7 @@ def shared_defaults(
             ):
                 raise ValueError(
                     f"unpicked pattern {number} shares track {track + 1} without "
-                    "one assigned Flex default across working Parts"
+                    "one assigned Flex default across working and saved Parts"
                 )
             shared[track] = slot
             break
@@ -253,7 +254,7 @@ def fill_bank(
         length = bank.PATTERN_SCALE_MODE + 1
         result[start : start + length] = generated[source : source + length]
     for track in track_slots:
-        for machine, field in _working_defaults(track):
+        for machine, field in _part_default_offsets(track):
             result[machine] = generated[machine]
             result[field] = generated[field]
     bank.seal_bank(result)

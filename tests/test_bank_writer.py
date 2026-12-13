@@ -141,6 +141,18 @@ def _check_files(written: WrittenSet, empty: bytes) -> None:
         assert int.from_bytes(data[-2:], "big") == sum(data[16:-2]) & 0xFFFF
 
 
+def test_fresh_bank_saved_parts_match_working_parts(tmp_path: Path) -> None:
+    root = tmp_path / "library"
+    rows = _rows()
+    _library(root, rows)
+    written = write_bank(tmp_path, "NEW", "BREAKS", rows, root, seed=39)
+    data = (written.project_dir / "bank01.work").read_bytes()
+    for part in range(4):
+        working = 585430 + part * 6331
+        saved = working + 4 * 6331
+        assert data[working : working + 6331] == data[saved : saved + 6331]
+
+
 def test_grouped_plan_selects_once_per_four_and_reuses_slots() -> None:
     perc = generate_bank(37, count=2)[1]
     assert any(h.track == 3 for h in perc.hits)

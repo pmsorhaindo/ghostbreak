@@ -34,17 +34,20 @@ Pass `card_folder, source, dest_set, rows, source_pool` followed by
   One representative per selected bank goes through [selection](slot-assignment.md)
   in bank order. Tracks 1–3 get kick, snare and hat. Track 4 gets percussion
   only when requested by the rhythm and present in the index.
-- For a track empty in every unpicked pattern, the four **working** Parts
-  get the new Flex machine and slot. The writer compares each unpicked
-  audio track with the blank track, ignoring only length and scale.
-  Any other difference protects that track's defaults. Generated hits
-  then use its existing sound, which may differ from the indexed class.
-  If the four working Parts disagree or lack an assigned Flex default
-  on a protected track, the run stops before writing. This avoids
-  changing the sounds of unpicked patterns or guessing which Part they use.
-- Saved Parts, Part names, other Part parameters, bank flags, unpicked
-  patterns and all other banks keep their bytes. Reload Part can restore
-  the old kit. Existing slots and audio stay even when no longer used.
+- For each kit track empty in every unpicked pattern, the writer sets
+  the Flex machine and slot in all four working Parts and their four
+  saved copies inside `bankNN.work`. Reload Part is expected to restore
+  the new kit. Michael still needs to confirm this on the MKII.
+- The writer compares each unpicked audio track with the blank track,
+  ignoring only length and scale. Any other difference protects that
+  track's defaults. Generated hits then use its existing sound, which
+  may differ from the indexed class. All four working Parts and their
+  saved copies must agree on one assigned Flex slot with a Flex machine
+  for that protected kit track. Otherwise the run stops before writing
+  to avoid changing an unpicked pattern's sound on playback or Reload Part.
+- Defaults on other tracks, Part names, all other Part parameters, bank
+  flags, unpicked patterns and all other banks keep their bytes.
+  Existing slots and audio stay even when no longer used.
   Arrangements keep their bytes and can still refer to replaced patterns.
   Other projects, extra files and `.strd` snapshots are copied untouched.
 - Distinct new source paths take the lowest free Flex numbers in first-use
@@ -58,6 +61,19 @@ Pass `card_folder, source, dest_set, rows, source_pool` followed by
   original `TEMPOx24`. It initializes just their marker records with
   full converted frame counts as trim ends. Only edited banks and edited
   markers get new checksums. [Project text has no checksum](research/octatrack_file_format.md#3-projectwork-text-format).
+
+## Saved Parts and project snapshots
+
+In the [13 Dec 2026 SAVE PROJECT capture](https://github.com/pmsorhaindo/ghostbreak/issues/33),
+each `.strd` matched its `.work` file byte for byte. SAVE PROJECT left
+the old defaults in the saved Parts. This is why the fill updates both
+Part copies directly while leaving the source project's `.strd` snapshots
+unchanged in the copy.
+
+The byte just before the Part names (`0x9B4B2` for bank 2, Part 1)
+changed from `00` to `01` on save. It may indicate saved or edited
+state. The working Part byte at `+0x1B` changed from `6c` to `6d`.
+Both meanings are unknown for MKII OS 1.40C. The fill preserves both bytes.
 
 ## Before loading
 

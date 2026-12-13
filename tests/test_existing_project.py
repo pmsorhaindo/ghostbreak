@@ -10,6 +10,7 @@ import pytest
 
 from audio_factory import write_float32_wav, write_pcm_wav
 from ghostbreak.generator import generate_bank
+from ghostbreak.project import preflight
 from ghostbreak.project.bankwrite import write_bank
 from ghostbreak.project.card import CardWriteError, WrittenSet
 from ghostbreak.project.checksum import store_checksum
@@ -75,6 +76,9 @@ def test_copy_preserves_everything_but_selected_records(source: WrittenSet) -> N
     _edit(project / "markers.work", 22 + 784 * 139 + 4, 1)
     _edit(project / "bank02.work", 22 + 36588 - 5, 2)
     _edit(project / "bank02.work", 585430 + 60, 53)
+    _edit(project / "bank02.work", 585430 + 0x1B, 0x6D)
+    _edit(project / "bank02.work", 585430 + 4 * 6331 + 46, 1)  # Saved track 4
+    _edit(project / "bank02.work", 0x9B4B2, 1)
     _edit(project / "bank02.work", -9, 77)
     (project / "bank02.strd").write_bytes((project / "bank02.work").read_bytes())
     (source.set_dir / "OTHER").mkdir()
@@ -139,7 +143,7 @@ def test_copy_preserves_everything_but_selected_records(source: WrittenSet) -> N
                 assert pattern[start + 9 : start + 17] == mask.to_bytes(8, "big")
             start = 22 + (i - 1) * 36588
             expected[start : start + 36588] = pattern
-        for part in range(4):
+        for part in range(8):
             base = 585430 + part * 6331
             for track, raw in enumerate((3, 5, 6)):
                 expected[base + 43 + track] = 1
@@ -165,6 +169,17 @@ def test_partial_populated_bank_reuses_kit_and_keeps_all_parts(source: WrittenSe
     with pytest.raises(ValueError, match="unpicked pattern 1 shares track 1"):
         _fill(source, "UNSAFE", banks=[1], patterns=[2])
     assert not (source.card / "UNSAFE").exists()
+
+
+@pytest.mark.parametrize(("field", "value"), [(43, 0), (724, 1)])
+def test_protected_track_refuses_saved_part_mismatch(
+    source: WrittenSet, field: int, value: int,
+) -> None:
+    # Only the last saved Part differs on track 1. Slot 002 is also assigned.
+    _edit(source.project_dir / "bank01.work", 585430 + 7 * 6331 + field, value)
+    with pytest.raises(ValueError, match="unpicked pattern 1 shares track 1"):
+        _fill(source, banks=[1], patterns=[2])
+    assert not (source.card / "FILLED").exists()
 
 
 def test_shared_kit_can_add_percussion_and_share_it_across_banks(source: WrittenSet) -> None:
@@ -193,11 +208,38 @@ def test_full_bank_replaces_rhythms_without_reclaiming_slots(source: WrittenSet)
     assert len(filled.samples) == 3
     data = (filled.project_dir / "bank01.work").read_bytes()
     old = (source.project_dir / "bank01.work").read_bytes()
-    assert data[585430 + 724] == 3
-    assert data[585430 + 4 * 6331:-2] == old[585430 + 4 * 6331:-2]
+    expected = bytearray(old)
+    for part in range(8):
+        start = 585430 + part * 6331 + 724
+        expected[start : start + 15 : 5] = bytes((3, 4, 5))
+    assert data[585430:-2] == expected[585430:-2]
     for n in range(1, 17):
         assert _pattern(data, n) != _pattern(old, n)
         assert _pattern(data, n)[-9] == 64
+
+
+def test_preflight_accepts_filled_bank_with_percussion(source: WrittenSet) -> None:
+    pool = source.card.parent / "pool"
+    write_pcm_wav(pool / "perc.wav", np.arange(120, dtype=np.int16), 44100)
+    rows = [*ROWS, {"class": "perc", "path": "perc.wav"}]
+    before, after = source.card / "before.json", source.card / "after.json"
+    preflight.snapshot(source.card, before)
+    filled = write_existing(
+        source.card, source.project_dir, "FILLED", rows, pool,
+        banks=[1], patterns=[1, 2], seed=51,
+    )
+    preflight.snapshot(source.card, after)
+    report = preflight.check_set(
+        filled.set_dir, parent_listing_before=before, parent_listing_after=after,
+        expect=preflight.Expectations(patterns=2, bpm=137),
+    )
+    assert report.passed, (report.listing, report.project, report.parent)
+    assert {(row.track, row.slot) for row in report.trigs} == {(1, 4), (2, 5), (3, 6), (4, 7)}
+    data = (filled.project_dir / "bank01.work").read_bytes()
+    for part in range(8):
+        base = 585430 + part * 6331
+        assert data[base + 43 : base + 47] == bytes([1] * 4)
+        assert data[base + 724 : base + 744 : 5] == bytes((3, 4, 5, 6))
 
 
 def test_capacity_before_mkdir(source: WrittenSet, monkeypatch: pytest.MonkeyPatch) -> None:
