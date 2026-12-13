@@ -1,0 +1,86 @@
+# Fill banks in a copied project
+
+Start with a **local copy of a whole set** under `<card-folder>`. Point
+`--source` at the directory containing `project.work` in that copy.
+The card folder is the local test folder you supply. The writer cannot
+tell a copy from an original placed there. Keep originals and the live
+card out of this workflow. Use a separate [indexed one-shot pool](sample-index.md).
+
+```sh
+python -m ghostbreak.project.existing "<card-folder>" \
+  --source "<card-folder>/COPY/BREAKS" --dest-set FILLED \
+  --banks 2,3 --patterns 1-8 --seed 51 --pool "<pool>"
+```
+
+This fills B01–B08 and C01–C08 in `<card-folder>/FILLED/BREAKS`.
+Bank and pattern numbers run from 1 to 16. Both options accept comma
+lists and inclusive ranges. Omit `--patterns` to replace all 16 patterns
+in each chosen bank. Use `--index` for a non-default index. Keep the
+set, index, audio and reports private.
+
+The Python entry point is `ghostbreak.project.existing.write_existing`.
+Pass `card_folder, source, dest_set, rows, source_pool` followed by
+`banks=[2, 3], patterns=range(1, 9), seed=51`. It returns a
+[WrittenSet](bank-writer.md) whose `samples` lists just the new imports.
+
+## What changes
+
+- Each selected pattern is replaced, including its audio and MIDI tracks.
+  The six bytes after scale mode stay intact, including the original
+  tempo word and Part link. The [generator](break-generator.md) uses
+  `seed + bank number - 1` and fills the selected numbers in ascending
+  order. Even a single selection gets a generated four-bar break.
+- Each bank uses the [bank writer's](bank-writer.md) shared kit rule.
+  One representative per selected bank goes through [selection](slot-assignment.md)
+  in bank order. Tracks 1–3 get kick, snare and hat. Track 4 gets percussion
+  only when requested by the rhythm and present in the index.
+- For a track empty in every unpicked pattern, the four **working** Parts
+  get the new Flex machine and slot. The writer compares each unpicked
+  audio track with the blank track, ignoring only length and scale.
+  Any other difference protects that track's defaults. Generated hits
+  then use its existing sound, which may differ from the indexed class.
+  If the four working Parts disagree or lack an assigned Flex default
+  on a protected track, the run stops before writing. This avoids
+  changing the sounds of unpicked patterns or guessing which Part they use.
+- Saved Parts, Part names, other Part parameters, bank flags, unpicked
+  patterns and all other banks keep their bytes. Reload Part can restore
+  the old kit. Existing slots and audio stay even when no longer used.
+  Arrangements keep their bytes and can still refer to replaced patterns.
+  Other projects, extra files and `.strd` snapshots are copied untouched.
+- Distinct new source paths take the lowest free Flex numbers in first-use
+  order across all chosen banks. Flex and Static each have their own
+  001–128 list. Like the current bank writer, this generates Flex kits
+  only. Static slots and recorders 129–136 stay untouched. A shortage
+  reports required and free counts before creating the destination.
+  This checks slot capacity only. Check available Flex memory on the unit.
+- New audio goes into a fresh `AUDIO/GHOST` subfolder (`GHOST-2` and so on
+  if occupied). The writer inserts only new CRLF sample blocks using the
+  original `TEMPOx24`. It initializes just their marker records with
+  full converted frame counts as trim ends. Only edited banks and edited
+  markers get new checksums. [Project text has no checksum](research/octatrack_file_format.md#3-projectwork-text-format).
+
+## Before loading
+
+The writer reads the whole source set into memory, including audio.
+It refuses links, special files, case collisions and existing destinations.
+The selected project needs the 26 working files, version 19 project text
+with all eight recorder records, and sample paths present in the copy.
+The writer checks binary sizes, headers, versions, sums and bank structure.
+It leaves existing audio undecoded. A write failure removes the newly
+created set. Run against an idle copy with enough memory for the set.
+
+Compare both project directories using [roundtrip](roundtrip-diff.md).
+Exit 1 is expected for a changed project. Check that the only changes are
+the selected banks and, for new slots, `project.work` and `markers.work`.
+Inserting sample blocks shifts later byte offsets in the text report.
+
+```sh
+python -m ghostbreak.project.roundtrip "<card-folder>/COPY/BREAKS" "<card-folder>/FILLED/BREAKS"
+```
+
+The reference is Blank01 on Modwerk 0.8.5 (`R0178  MW 0.8.5`). The
+source OS stamp and project settings are preserved. The exact stock
+MKII OS 1.40C stamp, Part switching, sample-lock encoding, bank-used
+flags and playback after these edits remain unverified. The writer
+doesn't switch Parts, add sample locks or set speculative flags.
+Use the [existing-project run sheet](existing-project-run-sheet.md).
