@@ -1,0 +1,20 @@
+# MKII OS 1.40C check for a filled copy
+
+Michael runs this on a spare test card. Keep results and files private.
+Record the date, actual firmware, selections and PASS or FAIL for each step.
+The Modwerk 0.8.5 Blank01 reference is separate from the stock 1.40C check.
+
+1. Follow the [copy and comparison steps](existing-project.md). Include
+   a known populated control bank and an unpicked pattern in a target bank.
+   Stop on unexpected differences. Note the control sounds and tempo.
+2. Transfer only the new set to the spare card. Use PROJECT → CHANGE PROJECT
+   to load the filled copy. Check for checksum, file, memory or sample errors.
+3. Play the picked patterns in each target bank. Confirm 64 steps at 1×,
+   four bars looping, the expected tempo and full hits without clicks.
+   Check the Flex defaults, including any reused sounds.
+4. Check the other banks against the controls. Confirm unpicked patterns
+   keep their sounds and trigs, and original slots and arrangements remain.
+5. Stop playback and wait for card activity to finish. Power-cycle, load
+   the filled copy again with CHANGE PROJECT and repeat steps 2–4.
+   Avoid RELOAD PROJECT or Reload Part during this check. Saved snapshots
+   and saved Parts still hold the previous material.
