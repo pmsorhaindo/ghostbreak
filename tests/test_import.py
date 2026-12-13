@@ -238,14 +238,19 @@ def test_casefold_collisions_and_audio_subfolders(tmp_path: Path, monkeypatch: p
     write_pcm_wav(again, np.full((16, 1), 30, dtype=np.int16), 44100)
     kicked = import_samples([again], pool / "kicks")
     assert kicked.samples[0].project_path == "../AUDIO/kicks/kick.wav"
+    assert (pool / "kicks" / "kick.wav").read_bytes() == again.read_bytes()
 
     monkeypatch.chdir(pool)
     hat = tmp_path / "c" / "hat.wav"
     write_pcm_wav(hat, np.full((16, 1), 40, dtype=np.int16), 44100)
     dotted = import_samples([hat], Path("."))
     assert dotted.samples[0].project_path == "../AUDIO/hat.wav"
+
+    rejected = tmp_path / "not-a-pool" / "kicks"
     with pytest.raises(ValueError, match="AUDIO"):
-        import_samples([again], tmp_path / "not-a-pool")
+        import_samples([again], rejected)
+    assert not rejected.exists()
+    assert not rejected.parent.exists()
 
 
 def test_pool_named_like_the_source_directory_does_not_clobber_it(tmp_path: Path) -> None:
