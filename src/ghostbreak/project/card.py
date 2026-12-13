@@ -15,7 +15,7 @@ from pathlib import Path
 from ghostbreak.project.bank import (
     assign_flex,
     blank_arrangement,
-    blank_markers,
+    flex_markers,
     new_bank,
     seal_bank,
     set_amp_volume_plock,
@@ -125,6 +125,10 @@ def write_break(
             for index, sample in enumerate(imported.samples, start=1)
         )
         text = project_text(bpm=bpm, os_version=os_version, flex_slots=slots)
+        markers = flex_markers(
+            (slot.slot, sample.frames)
+            for slot, sample in zip(slots, imported.samples, strict=True)
+        )
         project_file = project_dir / "project.work"
         project_file.write_bytes(text)
 
@@ -139,7 +143,7 @@ def write_break(
         arrangement = blank_arrangement()
         for number in range(1, 9):
             (project_dir / f"arr{number:02d}.work").write_bytes(arrangement)
-        (project_dir / "markers.work").write_bytes(blank_markers())
+        (project_dir / "markers.work").write_bytes(markers)
         _assert_inside(project_dir, card)
     except BaseException:
         if created:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,7 @@ from ghostbreak.project.bank import (
     assign_flex,
     blank_arrangement,
     blank_markers,
+    flex_markers,
     new_bank,
     seal_bank,
     set_amp_volume_plock,
@@ -26,7 +28,6 @@ from ghostbreak.project.project_text import DEFAULT_OS_VERSION, FlexSlot, projec
 
 from audio_factory import sha256, sine, write_float32_wav, write_pcm_wav
 
-REFERENCE = Path("/cursor/stores/bot/ghostbreak-private/reference/backup-20261022")
 BANK_SHA = "5e073a5435039df19d77249b42f80de6704b532febec008c34f96c05ce9e6312"
 PROJECT_SHA = "3d27478a8d02417d71120121ae2055fa92a28f0f7c6ec2fa6332a794c39771b4"
 MARKERS_SHA = "b7e0bba96b79c7851653891fa64fb1cea9746df47a5dbfc0ecc0397a5f4e7bf3"
@@ -37,15 +38,6 @@ PATTERN_BASE = 22
 AUDIO_TRACK_SIZE = 2_338
 PART_BASE = 585_430
 PART_SIZE = 6_331
-
-
-def _reference(relative: str, digest: str) -> bytes:
-    path = REFERENCE / relative
-    if not path.is_file():
-        pytest.skip(f"private reference absent: {relative}")
-    data = path.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == digest
-    return data
 
 
 def _sum16(data: bytes, start: int) -> int:
@@ -168,6 +160,51 @@ def test_part_names_and_blank_siblings() -> None:
     assert _sum16(arrangement, 16) == 0x0006
 
 
+def test_flex_markers_change_only_trim_ends_and_checksum() -> None:
+    blank = blank_markers()
+    assert flex_markers([]) == blank
+    assignments = [(3, 0x01020304), (1, 1), (128, 0xFFFFFFFF), (2, 0xABCD)]
+    markers = flex_markers(assignments)
+    assert isinstance(markers, bytes)
+    assert len(markers) == 207_000
+    assert markers[:22] == b"FORM" + bytes(4) + b"DPS1SAMP" + bytes(5) + b"\x04"
+
+    offsets = {1: 0x1A, 2: 0x32A, 3: 0x63A, 128: 0x1850A}
+    expected = bytearray(blank)
+    for slot, frames in assignments:
+        offset = offsets[slot]
+        assert offset == 22 + 784 * (slot - 1) + 4
+        expected[offset : offset + 4] = frames.to_bytes(4, "big")
+    assert markers[:-2] == expected[:-2]
+    assert markers[-2:] == _sum16(markers, 16).to_bytes(2, "big")
+
+
+def test_markers_checksum_wraps() -> None:
+    markers = flex_markers((slot, 0xFFFFFFFF - slot) for slot in range(1, 129))
+    total = sum(markers[16:-2])
+    assert total > 0xFFFF
+    assert markers[-2:] == (total & 0xFFFF).to_bytes(2, "big")
+
+
+@pytest.mark.parametrize("invalid", [True, False, 1.0, "1", None])
+def test_markers_require_integer_slots_and_frames(invalid) -> None:
+    with pytest.raises(TypeError):
+        flex_markers([(invalid, 100)])
+    with pytest.raises(TypeError):
+        flex_markers([(1, invalid)])
+
+
+@pytest.mark.parametrize("pair", [(0, 1), (129, 1), (1, 0), (1, -1), (1, 2**32)])
+def test_markers_reject_out_of_range_values(pair) -> None:
+    with pytest.raises(ValueError):
+        flex_markers([pair])
+
+
+def test_markers_reject_duplicate_slots() -> None:
+    with pytest.raises(ValueError):
+        flex_markers([(2, 200), (1, 300), (2, 400)])
+
+
 def test_project_text_is_crlf_and_version_19() -> None:
     text = project_text(
         bpm=165,
@@ -257,22 +294,16 @@ def test_written_break_bank_has_those_trigs_and_nothing_else() -> None:
 
 
 @pytest.mark.parametrize(
-    ("build", "relative", "digest"),
+    ("build", "digest"),
     [
-        (lambda: bytes(new_bank(120)), "PROJECT 251030/bank10.work", BANK_SHA),
-        (lambda: project_text(bpm=120, selected_track=5), "Jam01/project.strd", PROJECT_SHA),
-        (blank_markers, "Jam01/markers.strd", MARKERS_SHA),
-        (blank_arrangement, "Jam01/arr01.work", ARRANGEMENT_SHA),
+        (lambda: bytes(new_bank(120)), BANK_SHA),
+        (lambda: project_text(bpm=120, selected_track=5), PROJECT_SHA),
+        (blank_markers, MARKERS_SHA),
+        (blank_arrangement, ARRANGEMENT_SHA),
     ],
 )
-def test_reference_defaults_match_when_present(build, relative: str, digest: str) -> None:
-    assert build() == _reference(relative, digest)
-
-
-def test_reference_check_skips_when_the_files_are_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("test_project.REFERENCE", Path("/no/such/reference"))
-    with pytest.raises(pytest.skip.Exception):
-        _reference("Jam01/project.strd", PROJECT_SHA)
+def test_defaults_match_reference_digests(build, digest: str) -> None:
+    assert hashlib.sha256(build()).hexdigest() == digest
 
 
 def test_writer_source_does_not_embed_a_golden_checksum() -> None:
@@ -400,62 +431,52 @@ def _tree(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_two_milestone_writes_are_byte_identical(tmp_path: Path) -> None:
-    """The same three inputs write the same project twice, names with spaces included."""
+@pytest.mark.parametrize("rate", [44100, 48000])
+def test_two_milestone_writes_are_byte_identical(tmp_path: Path, rate: int) -> None:
+    """Check full-length Flex playback ranges for copied and resampled WAVs."""
 
-    names = (
-        "BD 909 Clean Long F 02.wav",
-        "Snare_Piccolo_II.wav",
-        "High Hat - Tight Dirt.wav",
-    )
+    names = ("Low tone.wav", "Mid_tone.wav", "High - tone.wav")
     pool = tmp_path / "pool" / "AUDIO"
     pool.mkdir(parents=True)
     sources = []
     for index, name in enumerate(names):
         path = pool / name
-        _wav(path, 55 + index * 30)
+        tone = sine(rate, 55 + index * 30, 0.02 + index * 0.01, 0.25, channels=2)
+        if rate == 44100:
+            write_pcm_wav(path, (tone * 8_388_607).astype(np.int32), rate)
+        else:
+            write_float32_wav(path, tone, rate)
         sources.append(path)
 
-    def once(label: str) -> dict[str, bytes]:
+    def once(label: str) -> Path:
         card = tmp_path / label
         card.mkdir()
-        write_break(card, "GHOSTBREAK", "BREAK", *sources)
-        return _tree(card / "GHOSTBREAK")
+        return write_break(card, "GHOSTBREAK", "BREAK", *sources).set_dir
 
-    first = once("card-a")
-    second = once("card-b")
-    assert first == second
+    written = once("card-a")
+    first = _tree(written)
+    assert first == _tree(once("card-b"))
     assert set(first) >= {
-        "AUDIO/BD 909 Clean Long F 02.wav",
-        "AUDIO/Snare_Piccolo_II.wav",
-        "AUDIO/High Hat - Tight Dirt.wav",
         "BREAK/project.work",
         "BREAK/bank01.work",
         "BREAK/markers.work",
         "BREAK/arr01.work",
     }
-    for source, name in zip(sources, names, strict=True):
-        assert first[f"AUDIO/{name}"] == source.read_bytes()
     text = first["BREAK/project.work"]
-    assert b"PATH=../AUDIO/BD 909 Clean Long F 02.wav\r\n" in text
-    assert b"PATH=../AUDIO/Snare_Piccolo_II.wav\r\n" in text
-    assert b"PATH=../AUDIO/High Hat - Tight Dirt.wav\r\n" in text
-    assert b"SLOT=001\r\n" in text and b"SLOT=002\r\n" in text and b"SLOT=003\r\n" in text
-
-    converted = []
-    for index, name in enumerate(names):
-        path = tmp_path / "needs-resample" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_float32_wav(path, sine(48000, 90 + index, 0.02, 0.25), 48000)
-        converted.append(path)
-
-    def converted_once(label: str) -> dict[str, bytes]:
-        card = tmp_path / label
-        card.mkdir()
-        write_break(card, "GHOSTBREAK", "BREAK", *converted)
-        return _tree(card / "GHOSTBREAK")
-
-    assert converted_once("card-c") == converted_once("card-d")
+    markers = first["BREAK/markers.work"]
+    for index, source in enumerate(sources):
+        assert f"SLOT={index + 1:03d}\r\n".encode() in text
+        assert f"PATH=../AUDIO/{source.name}\r\n".encode() in text
+        if rate == 44100:
+            assert first[f"AUDIO/{source.name}"] == source.read_bytes()
+        # Read the output WAV independently of the importer's frame count.
+        with wave.open(str(written / "AUDIO" / source.name), "rb") as wav:
+            assert wav.getframerate() == 44100
+            assert wav.getnchannels() == 2
+            offset = 22 + 784 * index + 4
+            assert int.from_bytes(markers[offset : offset + 4], "big") == wav.getnframes()
+    assert not any(markers[22 + 784 * 3 : -2])
+    assert markers[-2:] == _sum16(markers, 16).to_bytes(2, "big")
 
 
 def test_full_velocity_is_unity_gain() -> None:

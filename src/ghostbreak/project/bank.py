@@ -1,4 +1,4 @@
-"""Clean-room writer for one Octatrack bank, plus blank markers and arrangements.
+"""Clean-room writer for one Octatrack bank, markers and blank arrangements.
 
 A 120 BPM bank from :func:`new_bank` is the empty 1.40 bank: 636,113 bytes,
 version byte ``0x17``, sixteen identical 16-step patterns, four parts stored
@@ -12,6 +12,8 @@ for velocity. Micro-timing stays the empty bank's zeros.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterable
 
 from ghostbreak.project.checksum import store_checksum
 from ghostbreak.project.project_text import tempo_word
@@ -76,6 +78,8 @@ SLOT_STRIDE = 5
 FLEX_SLOT_FIELD = 1
 
 MARKERS_SIZE = 207_000
+MARKER_RECORD_SIZE = 784
+MARKER_TRIM_END = 4
 ARRANGEMENT_SIZE = 11_336
 MARKERS_CHECKSUM_START = 16
 ARRANGEMENT_CHECKSUM_START = 16
@@ -159,6 +163,30 @@ def blank_markers() -> bytes:
 
     data = bytearray(MARKERS_SIZE)
     data[0:22] = _MARKERS_HEADER
+    store_checksum(data, MARKERS_CHECKSUM_START)
+    return bytes(data)
+
+
+def flex_markers(slots: Iterable[tuple[int, int]]) -> bytes:
+    """Set trim_end for each (1-based Flex slot, imported frame count) pair."""
+
+    data = bytearray(blank_markers())
+    seen: set[int] = set()
+    for slot, frames in slots:
+        if isinstance(slot, bool) or not isinstance(slot, int):
+            raise TypeError("Flex slot must be an integer")
+        if not 1 <= slot <= 128:
+            raise ValueError("Flex slot must be 1 to 128")
+        if slot in seen:
+            raise ValueError(f"Flex slot {slot} is assigned twice")
+        seen.add(slot)
+        if isinstance(frames, bool) or not isinstance(frames, int):
+            raise TypeError("frames must be an integer")
+        if not 1 <= frames <= 0xFFFFFFFF:
+            raise ValueError("frames must be 1 to 0xFFFFFFFF")
+        record = len(_MARKERS_HEADER) + (slot - 1) * MARKER_RECORD_SIZE
+        offset = record + MARKER_TRIM_END
+        data[offset : offset + 4] = frames.to_bytes(4, "big")
     store_checksum(data, MARKERS_CHECKSUM_START)
     return bytes(data)
 

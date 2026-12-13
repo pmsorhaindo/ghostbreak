@@ -121,6 +121,12 @@ Factory `markers.work` and all eight factory arrangements store checksum **`0x00
 
 Rendered docs.rs crate page, “Octatrack File Relationships”: loading a sample into a slot updates both the project file and the markers file; `.ot` (`SampleSettingsFile`) is written when saving sample attributes from the audio editor, and is read back when loading a sample into a slot. OSSC: the device applies trim/slice data from **`markers.work`**, not from `.ot` sidecars, so a builder that assigns slots in `project.work` must also write `markers.work` if slices/trim should appear.
 
+**MKII hardware check.** The generated project loaded with a zero-filled markers body, but the Flex tracks only clicked. After the samples were reselected and the project was saved on the unit, diffing `markers.work` against the generated file showed that only the three assigned slots' `trim_end` values and the checksum changed.
+
+The 22-byte header (including version) is followed by 264 records of 784 bytes (`0x310`) each, in order of 128 Flex slots, eight recorder buffers and 128 Static slots. Each record starts with `trim_start` at +0 and `trim_end` at +4, both big-endian u32. For 1-based Flex slot `N`, the file offset of `trim_end` is `22 + 784 * (N - 1) + 4`. Slots 1–3 therefore use `0x1A`, `0x32A` and `0x63A`.
+
+Ghostbreak writes the full frame count of each assigned slot's 44.1 kHz WAV in the set's `AUDIO` folder after import. A stereo frame counts once. For these one-shots the MKII left all other fields at zero, including `trim_start`, loop points and slice data. Unassigned records also stay zero. The last two bytes store the big-endian wrapping u16 sum of bytes from offset 16 up to but excluding the checksum.
+
 A disabled slice loop point is `0xFFFFFFFF` (docs.rs “Default Loop Point Values”; OSSC; OctaChainer).
 
 ## 8. `.ot` sidecar
