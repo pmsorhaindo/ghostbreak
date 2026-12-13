@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from audio_factory import write_pcm_wav
-from ghostbreak.generator import Break, generate_bank, groove_offsets
+from ghostbreak.generator import Break, generate_bank, groove, groove_offsets
 from ghostbreak.project import bank, preflight
 from ghostbreak.project.bankwrite import write_bank
 from ghostbreak.project.breakbeat import Hit
@@ -60,6 +60,25 @@ def test_style_and_jitter(style, swing, snare, hat, perc) -> None:
                 assert -1 <= jitter <= 1
 
 
+def test_seeded_hat_and_percussion_draw_order() -> None:
+    hits = tuple(Hit(track, step, 80) for step in (2, 3, 4, 5) for track in (2, 3))
+    pattern = Break("jungle", 165, hits)
+    assert groove_offsets(pattern, seed=37, pattern_index=1) == {
+        (2, 2): 3, (3, 2): 5,
+        (2, 3): -1, (3, 3): -1,
+        (2, 4): 3, (3, 4): 4,
+        (2, 5): -1, (3, 5): -1,
+    }
+
+
+def test_extreme_profile_clamps_both_signs_after_scaling(monkeypatch) -> None:
+    profile = groove._Profile(swing=30, push_pull=(0, -30, 0, 0))
+    monkeypatch.setitem(groove._PROFILES, "DnB", profile)
+    pattern = Break("DnB", 172, (Hit(0, 2, 80), Hit(1, 3, 80)))
+    assert groove_offsets(pattern, seed=37) == {(0, 2): 23, (1, 3): -23}
+    assert groove_offsets(pattern, seed=37, intensity=0.5) == {(0, 2): 15, (1, 3): -15}
+
+
 def test_edges_clamp_only_outward_offsets_at_pattern_boundaries() -> None:
     def at(step: int, seed: int) -> dict:
         return groove_offsets(Break("DnB", 172, (Hit(1, step, 80), Hit(2, step, 80))), seed=seed)
@@ -104,6 +123,20 @@ def _read_offsets(data: bytearray, index: int) -> dict[tuple[int, int], int]:
         for track in range(8) for step in range(1, 65)
         if (ticks := get_micro_offset(data, index, track, step))
     }
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize(("options", "error"), [
+    ({"groove": 7}, ValueError),
+    ({"groove": float("nan")}, ValueError),
+    ({"groove": True}, TypeError),
+    ({"groove_seed": False}, TypeError),
+])
+def test_write_bank_validates_groove_before_writing(library, count, options, error) -> None:
+    card, pool, rows = library
+    with pytest.raises(error):
+        write_bank(card, "BAD", "TEST", rows, pool, seed=37, count=count, **options)
+    assert not (card / "BAD").exists()
 
 
 @pytest.mark.parametrize(("count", "groove"), [(16, 0.0), (1, 1.0)])
@@ -185,3 +218,18 @@ def test_single_pattern_fill_uses_bank_seed_by_default(library) -> None:
     data = bytearray((filled.project_dir / "bank03.work").read_bytes())
     (pattern,) = generate_bank(53, count=1)
     assert _read_offsets(data, 4) == groove_offsets(pattern, seed=53, pattern_index=4)
+
+
+def test_explicit_groove_seed_follows_bank_number_across_selections(library) -> None:
+    card, pool, rows = library
+    source = write_bank(card, "SOURCE", "TEST", rows, pool, seed=37)
+    for dest, banks in (("BOTH", [3, 1]), ("ALONE", [3])):
+        filled = write_existing(
+            card, source.project_dir, dest, rows, pool, banks=banks, patterns=[5],
+            seed=51, groove=1.0, groove_seed=37,
+        )
+        for number in banks:
+            data = bytearray((filled.project_dir / f"bank{number:02}.work").read_bytes())
+            (pattern,) = generate_bank(51 + number - 1, count=1)
+            expected = groove_offsets(pattern, seed=37 + number - 1, pattern_index=4)
+            assert _read_offsets(data, 4) == expected

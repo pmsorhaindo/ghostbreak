@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ghostbreak.generator import Break, generate_bank, groove_offsets
+from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
@@ -72,11 +73,12 @@ def write_bank(
     """
 
     patterns = generate_bank(seed, count=count, styles=styles)
+    timing_seed = seed if groove_seed is None else groove_seed
     micro = None
     if count == 1:
+        _validate_groove(timing_seed, groove)
         patterns[0] = replace(patterns[0], hits=four_bar_break())
     else:
-        timing_seed = seed if groove_seed is None else groove_seed
         micro = [
             groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=i)
             for i, p in enumerate(patterns)

@@ -23,6 +23,15 @@ _PROFILES = {
 }
 
 
+def _validate_groove(seed: int, intensity: float) -> None:
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("seed must be an integer")
+    if isinstance(intensity, bool) or not isinstance(intensity, (int, float)):
+        raise TypeError("intensity must be a number")
+    if not 0 <= intensity <= 1:
+        raise ValueError("intensity must be finite and between 0 and 1")
+
+
 def groove_offsets(
     pattern: Break, *, seed: int, intensity: float = 1.0, pattern_index: int = 0
 ) -> dict[tuple[int, int], int]:
@@ -32,16 +41,11 @@ def groove_offsets(
         raise TypeError("pattern must be a Break")
     if pattern.style not in _PROFILES:
         raise ValueError(f"unknown style: {pattern.style}")
-    if isinstance(seed, bool) or not isinstance(seed, int):
-        raise TypeError("seed must be an integer")
+    _validate_groove(seed, intensity)
     if isinstance(pattern_index, bool) or not isinstance(pattern_index, int):
         raise TypeError("pattern_index must be an integer")
     if pattern_index < 0:
         raise ValueError("pattern_index must be non-negative")
-    if isinstance(intensity, bool) or not isinstance(intensity, (int, float)):
-        raise TypeError("intensity must be a number")
-    if not 0 <= intensity <= 1:
-        raise ValueError("intensity must be finite and between 0 and 1")
     if intensity == 0:
         return {}
 

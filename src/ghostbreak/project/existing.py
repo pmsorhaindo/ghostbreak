@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ghostbreak.generator import generate_bank
+from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.project.bankwrite import _representative
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
@@ -116,6 +117,8 @@ def write_existing(
     """Copy the source project's whole set and fill one-based banks and patterns."""
     selected = _numbers(banks, "banks")
     picked = _numbers(patterns, "patterns")
+    timing_seed = seed if groove_seed is None else groove_seed
+    _validate_groove(timing_seed, groove)
     if Path(card_folder).is_symlink():
         raise CardWriteError("refusing a symbolic link as the card folder")
     card = _existing_dir(card_folder)
@@ -130,10 +133,10 @@ def write_existing(
     info = validate_project(files, project)
 
     rhythms = {
-        project / f"bank{n:02}.work": generate_bank(seed + n - 1, count=len(picked))
+        project / f"bank{n:02}.work": (n, generate_bank(seed + n - 1, count=len(picked)))
         for n in selected
     }
-    representatives = [_representative(group) for group in rhythms.values()]
+    representatives = [_representative(group) for _, group in rhythms.values()]
     kits = select_samples(representatives, rows, seed=seed)
     defaults = {}
     needed = {}
@@ -144,11 +147,11 @@ def write_existing(
     sources = list(assign_slots(tuple(tracks.values()) for tracks in needed.values()))
     slots = info.allocate(len(sources))
     assigned = dict(zip(sources, slots, strict=True))
-    for n, (path, group) in zip(selected, rhythms.items(), strict=True):
+    for path, (n, group) in rhythms.items():
         new = {i: assigned[sample] for i, sample in needed[path].items()}
         files[path] = fill_bank(
             files[path], picked, group, defaults[path] | new, groove=groove,
-            groove_seed=seed + n - 1 if groove_seed is None else groove_seed,
+            groove_seed=timing_seed + n - 1,
         )
 
     root = Path(source_pool).resolve()
