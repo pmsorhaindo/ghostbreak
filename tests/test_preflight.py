@@ -299,7 +299,7 @@ def _reseal(path: Path, data: bytearray) -> None:
         (25, 1, "unexpected trigless or lock mask"),
         (98 + 15, 255, "step 1 missing amp VOL lock"),
         (98 + 15, 65, "step 1 amp VOL lock 65 outside"),
-        (98 + 31, 0, "step 1 unexpected additional p-lock"),
+        (98 + 30, 0, "step 1 unexpected additional p-lock"),
         (98 + 32 + 15, 40, "step 2 p-lock without a sample trig"),
     ],
 )
