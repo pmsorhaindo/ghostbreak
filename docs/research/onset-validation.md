@@ -1,20 +1,28 @@
 # Onset timing and leading silence (#22)
 
-**Use `refined` for isolated hits.** It met the stretch goal on all 336
-synthetic clips at 174 BPM. Its worst error was 14 samples (0.317 ms).
-Accuracy on overlapping hits and the three private loops is **unknown**.
+**Use `refined` for isolated, sharp attacks.** All 336 baseline clips fell
+within one tick at 174 BPM (worst error 0.317 ms). With a 10 ms snare
+fade-in, only 72.6% did. Prefer `superflux` for that case (84/84).
+No method met the stretch goal across both sets [2]. Accuracy on real
+loops is **unknown**.
 
-| Method | Bias | SD | 95th absolute | Worst absolute | ≤1 tick at 174 | ≤1 tick at 120 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| flux | −31.96 / −0.725 | 32.14 / 0.729 | 96.98 / 2.199 | 97.35 / 2.208 | 100% | 100% |
-| superflux | −59.66 / −1.353 | 30.96 / 0.702 | 89.60 / 2.032 | 227.83 / 5.166 | 99.7% | 100% |
-| **refined** | **2.11 / 0.048** | **3.89 / 0.088** | **12 / 0.272** | **14 / 0.317** | **100%** | **100%** |
-| frame512 | 75.71 / 1.717 | 140.80 / 3.193 | 261 / 5.918 | 261 / 5.918 | 57.1% | 71.4% |
+Times in samples / ms. Last two columns are within one tick.
 
-Times are **samples / ms**. Error = estimate − insertion, positive when late.
+| Set | Method | Misses / total | Bias | SD | P95 abs | Max abs | 174 BPM | 120 BPM |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | flux | 0 / 336 | -31.96 / -0.725 | 32.14 / 0.729 | 96.98 / 2.199 | 97.35 / 2.208 | 100.0% | 100.0% |
+| Baseline | superflux | 0 / 336 | -59.66 / -1.353 | 30.96 / 0.702 | 89.60 / 2.032 | 227.83 / 5.166 | 99.7% | 100.0% |
+| Baseline | refined | 0 / 336 | 2.11 / 0.048 | 3.89 / 0.088 | 12.00 / 0.272 | 14.00 / 0.317 | 100.0% | 100.0% |
+| Baseline | frame512 | 0 / 336 | 75.71 / 1.717 | 140.80 / 3.193 | 261.00 / 5.918 | 261.00 / 5.918 | 57.1% | 71.4% |
+| Soft snare | flux | 0 / 84 | 338.46 / 7.675 | 100.25 / 2.273 | 492.58 / 11.170 | 494.15 / 11.205 | 0.0% | 25.0% |
+| Soft snare | superflux | 0 / 84 | 72.62 / 1.647 | 25.85 / 0.586 | 120.69 / 2.737 | 135.29 / 3.068 | 100.0% | 100.0% |
+| Soft snare | refined | 0 / 84 | 129.10 / 2.927 | 143.45 / 3.253 | 484.00 / 10.975 | 688.00 / 15.601 | 72.6% | 78.6% |
+| Soft snare | frame512 | 0 / 84 | 410.95 / 9.319 | 150.62 / 3.415 | 578.00 / 13.107 | 710.00 / 16.100 | 0.0% | 13.1% |
+
+Error = estimate − insertion, positive when late.
 Bias and spread are the mean and population SD of signed errors with no lag
-removed. All methods returned 336 estimates. Misses count against the tick
-fractions and drop out of error statistics. Use `60 / (96 × BPM)` seconds
+removed. Misses count against the tick fractions and drop out of error
+statistics. Use `60 / (96 × BPM)` seconds
 per tick (about 3.6 and 5.2 ms) [1]. Playback timing on Modwerk 0.8.5 and
 MKII OS 1.40C remains **unverified**.
 
@@ -27,13 +35,19 @@ development benchmark. The same seeds recur across conditions.
 - Cross four sounds with seeds 0–3, prefixes of 0, 37, 251, 769, 1470,
   3029 and 4410 samples, and nominal SNRs of 20, 40 and 60 dB. Each mono
   clip has a silent prefix and a 120 ms body at 44.1 kHz. Ground truth
-  is the zero-based insertion sample before adding noise.
+  is the zero-based insertion sample before adding noise. Pytest uses
+  48 baseline clips (seeds 0–1, leads 0/251/1470, SNRs 20/60 dB).
 - Peak scale each body to 0.8. Use a single impulse, a sine kick sweeping
   exponentially from 150–220 Hz towards 50 Hz (20 ms sweep, 45 ms amplitude
   decay), a Gaussian noise snare (32 ms decay) and a first-differenced
   Gaussian noise hat (14 ms decay). Add triangular noise throughout using
   two independent uniform draws per sample, scaled for expected noise RMS
   relative to clean body RMS [2].
+- Repeat the 84 snare conditions with a linear gain ramp from 1/441 to 1
+  over the first 441 samples, before peak scaling. The first sample still
+  marks insertion. The mean flux estimate was 338.46 samples late. When
+  that peak is more than 256 samples late, the refinement window excludes
+  the true onset. Even after refinement the mean error was +2.927 ms [2].
 
 ## Detector and report [2]
 
@@ -45,8 +59,8 @@ development benchmark. The same seeds recur across conditions.
   window, 64-sample hop and three-point parabolic interpolation around each
   peak. **frame512** controls for frame timing with flux, a 1024-sample
   window, 512-sample hop and no interpolation.
-- Take the first local peak at least 25% of the maximum that passes a
-  power check. Measure from the frame centre, clipping early times to zero.
+- Ghostbreak takes the first peak ≥25% of maximum that passes a power
+  check for all methods. Measure from the frame centre, clipping early times to zero.
   Find the largest trailing 16-sample mean square within half a window
   either side. Require it to exceed 8× the median power over up to 512
   samples before that search region. With fewer than 32 preceding samples,
@@ -62,9 +76,11 @@ development benchmark. The same seeds recur across conditions.
   two `None` times and confidence 0.
 
 **Failure modes to check on real audio (unverified).** Pre-echo can trigger
-early. Soft attacks can cross late or miss the peak cutoff. Reverb tails
-can raise either floor estimate or merge successive hits. DC offset can
-mask the rise. A changing dither noise floor can create a false crossing.
+early. Soft attacks may miss the peak cutoff. Reverb can merge hits. For
+early attacks with fewer than 32 samples before the search region, ringing
+in the last 512 samples can inflate the fallback floor and delay or hide
+the hit. DC offset can mask the rise. A changing dither noise floor can
+create a false crossing.
 
 ## Replace the private groove figures (plan only)
 
@@ -90,8 +106,8 @@ no validated lag correction.
    matched time by subtracting a signed error drawn from held-out marked
    hits of the same class. Refit the median offset on each of 2,000 draws.
    Report the 2.5th–97.5th percentiles. If bars or marks are too sparse,
-   label uncertainty **unknown** and show a sensitivity run with synthetic
-   errors (pooled 95th absolute error 0.272 ms) separately. Replace the
+   label uncertainty **unknown** and show separate sensitivity runs with
+   baseline and soft-attack errors from the selected method. Replace the
    three figures only after these checks. Keep audio and event lists private.
 
 ## Sources

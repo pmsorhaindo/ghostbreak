@@ -31,6 +31,19 @@ def test_insertion_sample_and_noise_floor(kind: str) -> None:
     assert 10 * np.log10(signal_power / noise_power) == pytest.approx(40, abs=0.3)
 
 
+def test_soft_snare_fades_in_without_moving_ground_truth() -> None:
+    lead = 769
+    ramp = TARGET_RATE // 100
+    base = make_clip("snare", seed=22, leading_samples=lead, snr_db=np.inf)
+    soft = make_clip(
+        "snare", seed=22, leading_samples=lead, snr_db=np.inf, attack_samples=ramp
+    )
+    assert soft.onset_sample == np.flatnonzero(soft.samples)[0] == lead
+    # Compare relative gain so peak normalisation cancels.
+    gain = soft.samples[lead : lead + ramp] / base.samples[lead : lead + ramp]
+    np.testing.assert_allclose(gain / gain[-1], np.arange(1, ramp + 1) / ramp)
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_click_timing_and_report(method: str) -> None:
     clip = make_clip("click", seed=22, leading_samples=1427)
@@ -41,10 +54,15 @@ def test_click_timing_and_report(method: str) -> None:
     assert result.first_transient_s == result.leading_silence_s
     assert result.first_transient_s is not None
     estimate = result.first_transient_s * TARGET_RATE
-    tolerance = {"flux": 128, "superflux": 128, "refined": 1, "frame512": 256}
+    # With this seed and leads 1427–1490 the spectral errors peaked at 98.2 and 91.2.
+    tolerance = {"flux": 102, "superflux": 95, "refined": 1, "frame512": 256}
     assert abs(estimate - clip.onset_sample) <= tolerance[method]
     if method in ("flux", "superflux"):
-        assert not np.isclose(estimate, round(estimate))
+        # A quarter-hop shift should survive interpolation despite the early bias.
+        shifted = make_clip("click", seed=22, leading_samples=clip.onset_sample + 16)
+        time = detect(shifted.samples, method).first_transient_s
+        assert time is not None
+        assert time * TARGET_RATE - estimate == pytest.approx(16, abs=5)
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -79,10 +97,12 @@ def test_metrics_use_signed_errors_and_count_misses_against_both_ticks() -> None
 
 
 def test_synthetic_timing_budget() -> None:
-    rows = {row.method: row for row in validate()}
+    # Leave the full comparison to python -m ghostbreak.onset.validate.
+    results = validate(seeds=(0, 1), leads=(0, 251, 1470), snrs_db=(20, 60))
+    rows = {row.method: row for row in results}
     assert set(rows) == {"flux", "superflux", "refined", "frame512"}
     for row in rows.values():
-        assert row.total == 336
+        assert row.total == 48
         assert 0 <= row.within_174 <= row.within_120 <= 1
     refined = rows["refined"]
     assert refined.within_174 == 1

@@ -66,6 +66,7 @@ def _candidates(samples: np.ndarray, method: str) -> Iterator[float]:
         rise = np.maximum(0, np.diff(magnitude, axis=0))
         score = np.pad((rise**2).sum(axis=1), (1, 0))
 
+    # Ghostbreak uses its own 25% peak cutoff and power check in detect() for all methods.
     peaks, _ = find_peaks(score, height=0.25 * score.max())
     for peak in peaks:
         offset = 0.0

@@ -18,12 +18,18 @@ class Clip:
 
 
 def make_clip(
-    kind: str, *, seed: int, leading_samples: int, snr_db: float = 40.0
+    kind: str,
+    *,
+    seed: int,
+    leading_samples: int,
+    snr_db: float = 40.0,
+    attack_samples: int = 0,
 ) -> Clip:
     """Add triangular noise throughout, relative to RMS of the 120 ms body.
 
     Use snr_db=+inf for the clean reference. The insertion index always
     describes the clean signal, even when the prefix contains noise.
+    An optional linear fade reaches full gain on its last sample.
     """
 
     if leading_samples < 0:
@@ -47,6 +53,11 @@ def make_clip(
     else:
         raise ValueError(f"choose a kind from {KINDS}")
 
+    if not 0 <= attack_samples <= body.size:
+        raise ValueError("attack_samples must fit within the body")
+    if attack_samples:
+        # A nonzero first gain preserves the labelled insertion sample.
+        body[:attack_samples] *= np.arange(1, attack_samples + 1) / attack_samples
     body *= 0.8 / np.max(np.abs(body))
     samples = np.pad(body, (leading_samples, 0))
     noise = rng.random(samples.size) - rng.random(samples.size)

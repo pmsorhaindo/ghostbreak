@@ -49,10 +49,21 @@ def summarize(method: str, errors: list[float | None]) -> Result:
     )
 
 
-def validate() -> list[Result]:
+def validate(
+    *,
+    kinds: tuple[str, ...] = KINDS,
+    seeds: tuple[int, ...] = SEEDS,
+    leads: tuple[int, ...] = LEADS,
+    snrs_db: tuple[int, ...] = SNRS_DB,
+    attack_samples: int = 0,
+) -> list[Result]:
+    """Score each method on the same grid, defaulting to the 336 baseline clips."""
+
     errors: dict[str, list[float | None]] = {name: [] for name in METHODS}
-    for kind, seed, lead, snr in product(KINDS, SEEDS, LEADS, SNRS_DB):
-        clip = make_clip(kind, seed=seed, leading_samples=lead, snr_db=snr)
+    for kind, seed, lead, snr in product(kinds, seeds, leads, snrs_db):
+        clip = make_clip(
+            kind, seed=seed, leading_samples=lead, snr_db=snr, attack_samples=attack_samples
+        )
         for method in METHODS:
             time = detect(clip.samples, method).first_transient_s
             error = None if time is None else time * TARGET_RATE - clip.onset_sample
@@ -64,12 +75,18 @@ def _units(samples: float) -> str:
     return f"{samples:.2f} / {samples * 1000 / TARGET_RATE:.3f}"
 
 
-if __name__ == "__main__":
-    print("method | missed / total | bias | SD | p95 abs | max abs | 174 BPM | 120 BPM")
-    print("Times in samples / ms. Last two columns are within one tick.")
-    for row in validate():
+def _print_rows(group: str, rows: list[Result]) -> None:
+    for row in rows:
         print(
-            f"{row.method} | {row.misses} / {row.total} | {_units(row.bias)} | "
+            f"| {group} | {row.method} | {row.misses} / {row.total} | {_units(row.bias)} | "
             f"{_units(row.spread)} | {_units(row.p95_absolute)} | "
-            f"{_units(row.worst_absolute)} | {row.within_174:.1%} | {row.within_120:.1%}"
+            f"{_units(row.worst_absolute)} | {row.within_174:.1%} | {row.within_120:.1%} |"
         )
+
+
+if __name__ == "__main__":
+    print("Times in samples / ms. Last two columns are within one tick.")
+    print("| Set | Method | Misses / total | Bias | SD | P95 abs | Max abs | 174 BPM | 120 BPM |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    _print_rows("Baseline", validate())
+    _print_rows("Soft snare", validate(kinds=("snare",), attack_samples=TARGET_RATE // 100))
