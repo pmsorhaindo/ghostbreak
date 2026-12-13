@@ -11,8 +11,12 @@ listening starting points. None of the presets were measured.
 | house | +3 | 0 | +1 | 0 | 0 | ±1 |
 | groovier techno | +4 | 0 | 0 | −1 | +1 | ±1 |
 
-Swing delays even sixteenths (2, 4, …, 16 in each bar). The second hit of
-a pair falls at `(24 + swing) / 48` before instrument adjustments, about
+Swing delays every instrument on even sixteenths (2, 4, …, 16 in each bar).
+The instrument columns give only the extra push/pull. A DnB kick on step 8
+gets +2 ticks of swing and zero extra ticks at full intensity.
+
+The second sixteenth falls at `(24 + swing) / 48` of the pair before
+instrument adjustments, about
 54–60% here. [groove_resources.md](research/groove_resources.md) describes
 MPC swing from 50–75% and cites 54–62% for house hats and percussion.
 Its Frane section describes uneven sixteenths in classic breaks.
@@ -37,17 +41,18 @@ destination pattern index. It leaves rhythm, velocities and samples alone.
 
 Pass `groove=0.5` and optionally `groove_seed=37` to
 [`write_bank`](bank-writer.md) or [`write_existing`](existing-project.md).
-Both default to `groove=0.0` (on grid) and use the bank's rhythm seed
-unless overridden. For existing fills this is `seed + bank number - 1`.
-Only picked patterns receive groove. The fixed `write_bank(count=1)`
-milestone always stays on the grid.
+Both default to `groove=0.0` (on grid) and use `seed` when `groove_seed`
+is omitted. `write_existing` adds `bank number - 1` to the chosen seed.
+With `groove_seed=37`, bank 3 uses 39 whether filled alone
+or alongside other banks. Only picked patterns receive groove. The fixed
+`write_bank(count=1)` milestone validates both options and stays on the grid.
 
 ## Hardware listening check (Michael, pending)
 
 The [#19 capture](https://github.com/pmsorhaindo/ghostbreak/issues/19#issuecomment-7680485490)
 confirmed the [encoding](research/microtiming-encoding.md) for −23, −12,
 −1, +1, +2, +12 and +23 ticks at 1X on 16-step patterns on MKII OS 1.40C
-(Modwerk 0.8.5 build, Blank01 baseline `OS_VERSION=R0178  MW 0.8.5`).
+(Modwerk 0.8.5 build). The capture did not record the project's OS stamp.
 
 Still unknown on 1.40C are playback beyond 16 steps, a negative offset on
 step 1, a positive offset crossing the pattern end, and offsets combined

@@ -21,6 +21,7 @@ from ghostbreak.project.bank import (
     seal_bank,
     set_amp_volume_plock,
     set_four_bar_scale,
+    set_normal_pair_scale,
     set_sample_trig,
     velocity_to_amp_vol,
 )
@@ -185,11 +186,15 @@ def _write_set(
 
 def _break_bank(
     bpm: int, patterns: Iterable[tuple[Hit, ...]], track_slots: Mapping[int, int],
-    *, micro: Sequence[Mapping[tuple[int, int], int]] | None = None,
+    *, bars: int = 4,
+    micro: Sequence[Mapping[tuple[int, int], int]] | None = None,
 ) -> bytes:
     bank = new_bank(bpm, sealed=False)
     for pattern, hits in enumerate(patterns):
-        set_four_bar_scale(bank, pattern)
+        if bars == 4:
+            set_four_bar_scale(bank, pattern)
+        else:
+            set_normal_pair_scale(bank, pattern, bars=bars)
         offsets = micro[pattern] if micro is not None else {}
         for hit in hits:
             if hit.track not in track_slots:
