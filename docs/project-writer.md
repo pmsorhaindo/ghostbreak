@@ -42,6 +42,12 @@ These match the 1.40 files surveyed for this milestone (empty bank, Jam01 projec
 
 Tempo is written into all sixteen patterns of every bank. 165 BPM is `3960` / `0x0F78`.
 
+## Checking the 1.40 references
+
+`python -m pytest -vv tests/test_project.py::test_defaults_match_reference_digests` checks the four generated outputs against [the recorded SHA-256 hashes](../tests/reference_hashes.json) on every run, including CI. These hashes cover the surveyed 1.40 files. Byte equivalence for 1.40C is unknown.
+
+For local checks, set `GHOSTBREAK_REFERENCE_DIR=<card-folder>` to a directory outside the repository containing symbolic links to the private files. Name each link exactly as its key in the JSON file, without an extension. The tests read each available reference, verify its hash and compare its bytes directly with the generated output. Missing links leave the generated hash check in place.
+
 ## Assumptions still open for hardware check #8
 
 - A 1.40C unit accepts `OS_VERSION=R0173      1.40` and the unchanged file version bytes. `--os-version` is there so a captured 1.40C string can be stamped without another code change.
