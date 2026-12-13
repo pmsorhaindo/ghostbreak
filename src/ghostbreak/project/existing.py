@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ghostbreak.generator import generate_bank, generate_phrase_bank
-from ghostbreak.project.bankwrite import _check_groove, _representative
+from ghostbreak.project.bankwrite import _representative, _timing_seed
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
 from ghostbreak.project.existing_format import (
@@ -115,7 +115,7 @@ def write_existing(
     groove_seed: int | None = None,
 ) -> WrittenSet:
     """Copy the source project's whole set and fill one-based banks and patterns."""
-    _check_groove(bars, groove)
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
     selected = _numbers(banks, "banks")
     picked = _numbers(patterns, "patterns")
     if Path(card_folder).is_symlink():
@@ -133,13 +133,14 @@ def write_existing(
 
     rhythms = {
         project / f"bank{n:02}.work": (
+            n,
             generate_bank(seed + n - 1, count=len(picked))
             if type(bars) is int and bars == 4
-            else generate_phrase_bank(seed + n - 1, count=len(picked), bars=bars)
+            else generate_phrase_bank(seed + n - 1, count=len(picked), bars=bars),
         )
         for n in selected
     }
-    representatives = [_representative(group) for group in rhythms.values()]
+    representatives = [_representative(group) for _, group in rhythms.values()]
     kits = select_samples(representatives, rows, seed=seed)
     defaults = {}
     needed = {}
@@ -150,11 +151,11 @@ def write_existing(
     sources = list(assign_slots(tuple(tracks.values()) for tracks in needed.values()))
     slots = info.allocate(len(sources))
     assigned = dict(zip(sources, slots, strict=True))
-    for n, (path, group) in zip(selected, rhythms.items(), strict=True):
+    for path, (n, group) in rhythms.items():
         new = {i: assigned[sample] for i, sample in needed[path].items()}
         files[path] = fill_bank(
             files[path], picked, group, defaults[path] | new, bars=bars, groove=groove,
-            groove_seed=seed + n - 1 if groove_seed is None else groove_seed,
+            groove_seed=timing_seed + n - 1,
         )
 
     root = Path(source_pool).resolve()

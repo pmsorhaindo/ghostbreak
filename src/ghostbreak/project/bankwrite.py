@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ghostbreak.generator import Break, generate_bank, generate_phrase_bank, groove_offsets
+from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
@@ -19,6 +20,13 @@ MODWERK_OS_VERSION = "R0178  MW 0.8.5"
 def _check_groove(bars: int, groove: float) -> None:
     if bars != 4 and groove != 0:
         raise ValueError("groove requires bars=4 (sixteenth-note grid)")
+
+
+def _timing_seed(seed: int, groove_seed: int | None, bars: int, groove: float) -> int:
+    _check_groove(bars, groove)
+    timing_seed = seed if groove_seed is None else groove_seed
+    _validate_groove(timing_seed, groove)
+    return timing_seed
 
 
 def _representative(patterns: Sequence[Break]) -> Break:
@@ -77,7 +85,7 @@ def write_bank(
     Four-bar groove defaults to the bank seed. The milestone break stays on the grid.
     """
 
-    _check_groove(bars, groove)
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
     if type(bars) is int and bars == 4:
         patterns = generate_bank(seed, count=count, styles=styles)
     else:
@@ -87,7 +95,6 @@ def write_bank(
     if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
     elif bars == 4:
-        timing_seed = seed if groove_seed is None else groove_seed
         micro = [
             groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=i)
             for i, p in enumerate(patterns)
