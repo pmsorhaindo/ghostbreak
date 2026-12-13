@@ -19,6 +19,7 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.scripts]
+ghostbreak-index = "ghostbreak.samples.index:main"
 ghostbreak-project = "ghostbreak.project.cli:main"
 
 [tool.setuptools.packages.find]
