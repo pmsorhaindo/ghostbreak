@@ -1,6 +1,6 @@
 """Read-only checks on a generated set, plus a separate parent snapshot mode.
 
-Layout and sums follow docs/research/octatrack_file_format.md (§§1–7, 9)
+Layout and sums follow docs/research/octatrack_file_format.md (§§1–7, 9, 11–13)
 and docs/project-writer.md. Keep this reader independent of the writer.
 """
 
@@ -23,14 +23,33 @@ _BINARY = {
 }
 
 
+@dataclass(frozen=True)
+class _Track:
+    """One sounding audio track, with one-based numbers for the run sheet."""
+
+    pattern: int
+    track: int
+    slot: int
+    mask: int
+
+    def led_row(self) -> str:
+        pages = []
+        for start in range(0, 64, 16):
+            keys = [str(i + 1) for i in range(16) if self.mask & (1 << (start + i))]
+            pages.append(",".join(keys) or "-")
+        return f"A{self.pattern:02}  T{self.track}  {self.slot:03}  " + " | ".join(pages)
+
+
 @dataclass
 class Report:
-    """Failures by acceptance point and SHA-256 digests by set-relative name."""
+    """Failures, set-relative SHA-256 digests and the multi-pattern run sheet."""
 
     listing: list[str] = field(default_factory=list)
     project: list[str] = field(default_factory=list)
     parent: list[str] = field(default_factory=list)
     hashes: dict[str, str] = field(default_factory=dict)
+    slots: dict[int, str] = field(default_factory=dict)
+    trigs: list[_Track] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
@@ -147,7 +166,9 @@ def _sections(data: bytes) -> dict[str, list[dict[str, str]]]:
             key, value = line.split("=", 1)
             if section is None or (key == "PATH" and section != "SAMPLE"):
                 raise ValueError(f"misplaced {key}")
-            if key in fields and key in {"TYPE", "VERSION", "TEMPOx24", "SLOT", "PATH"}:
+            if key in fields and key in {
+                "TYPE", "VERSION", "TEMPOx24", "PATTERN_TEMPO_ENABLED", "SLOT", "PATH"
+            }:
                 raise ValueError(f"duplicate {key}")
             fields[key] = value
     if section is not None or any(len(sections.get(key, [])) != 1 for key in ("META", "SETTINGS")):
@@ -155,8 +176,8 @@ def _sections(data: bytes) -> dict[str, list[dict[str, str]]]:
     return sections
 
 
-def _project_text(data: bytes, bpm: int, audio: dict[str, int]) -> dict[int, int]:
-    """Return Flex slot to frame count, allowing empty paths only for recorders."""
+def _project_text(data: bytes, expect: Expectations) -> dict[int, str]:
+    """Collect Flex paths for comparison with the verified AUDIO inventory."""
 
     sections = _sections(data)
     meta = sections["META"][0]
@@ -164,8 +185,11 @@ def _project_text(data: bytes, bpm: int, audio: dict[str, int]) -> dict[int, int
         raise ValueError("invalid project header")
     if meta.get("VERSION") != "19":
         raise ValueError("expected VERSION=19")
-    if sections["SETTINGS"][0].get("TEMPOx24") != str(bpm * 24):
-        raise ValueError(f"expected TEMPOx24={bpm * 24}")
+    settings = sections["SETTINGS"][0]
+    if settings.get("TEMPOx24") != str(expect.bpm * 24):
+        raise ValueError(f"expected TEMPOx24={expect.bpm * 24}")
+    if expect.patterns > 1 and settings.get("PATTERN_TEMPO_ENABLED") != "0":
+        raise ValueError("expected PATTERN_TEMPO_ENABLED=0")
 
     slots = {}
     for sample in sections.get("SAMPLE", []):
@@ -178,11 +202,7 @@ def _project_text(data: bytes, bpm: int, audio: dict[str, int]) -> dict[int, int
             continue
         if slot in slots or not 1 <= slot <= 128:
             raise ValueError(f"invalid or duplicate slot {number}")
-        if path and "\\" in path:
-            raise ValueError(f"slot {number} PATH contains a backslash")
-        if path not in audio:
-            raise ValueError(f"slot {number} PATH missing or not a 44100 Hz WAV in AUDIO")
-        slots[slot] = audio[path]
+        slots[slot] = path or ""
     if not slots:
         raise ValueError("missing sample assignments")
     return slots
@@ -221,59 +241,81 @@ def _flex_slot(data: bytes, part: int, track: int, where: str) -> int:
     return slots[0]
 
 
-def _bank(data: bytes, first: bool, expect: Expectations, slots: dict[int, int]) -> None:
-    for index in range(16):
-        label = f"pattern {index + 1}"
-        start = 22 + index * 36_588
-        pattern = data[start : start + 36_588]
-        active = first and index < expect.patterns
-        length = expect.steps if active else 16
-        pair = bytes((length, 2))
-        tail = pattern[-12:]
-        if pattern[:8] != b"PTRN" + bytes(4):
-            raise ValueError(f"{label} bad header")
-        if tail[:6] != b"\x00" + pair * 2 + b"\x00":
-            raise ValueError(f"{label} expected length {length}, scale 0x02, Normal mode")
-        if int.from_bytes(tail[-2:], "big") != expect.bpm * 24:
-            raise ValueError(f"{label} expected {expect.bpm} BPM")
-        part = tail[7]
-        if part > 3:
-            raise ValueError(f"{label} invalid part")
+def _check_locks(track: bytes, mask: int, where: str) -> None:
+    """The bank writer leaves both extra masks clear and locks only amp VOL."""
 
-        sounding = set()
-        for track in range(8):
-            where = f"{label} track {track + 1}"
-            audio = 8 + track * 2_338
-            midi = 18_712 + track * 2_233
-            if pattern[audio : audio + 4] != b"TRAC" or pattern[midi : midi + 4] != b"MTRA":
-                raise ValueError(f"{where} bad track header")
-            if pattern[audio + 89 : audio + 91] != pair or pattern[midi + 49 : midi + 51] != pair:
-                raise ValueError(f"{where} expected length {length} and scale 0x02")
+    if any(track[17:33]):
+        raise ValueError(f"{where} unexpected trigless or lock mask")
+    locks = track[98 : 98 + 64 * 32]
+    if not mask and locks == b"\xff" * (64 * 32):
+        return
+    for index in range(64):
+        record = locks[index * 32 : (index + 1) * 32]
+        step = f"{where} step {index + 1}"
+        if mask & (1 << index):
+            if record[15] == 255:
+                raise ValueError(f"{step} missing amp VOL lock on sample trig")
+            if record[15] > 64:
+                raise ValueError(f"{step} amp VOL lock {record[15]} outside 0–64")
+            if record.count(255) != 31:
+                raise ValueError(f"{step} unexpected additional p-lock")
+        elif record != b"\xff" * 32:
+            raise ValueError(f"{step} p-lock without a sample trig")
 
-            # The last mask byte holds steps 1–8, starting at its low bit.
-            trigs = pattern[audio + 9 : audio + 17]
-            mask = int.from_bytes(trigs, "big")
-            if active and expect.milestone and track < 3:
-                page = sum(1 << (step - 1) for step in _PAGES[track])
-                if trigs != page.to_bytes(2, "big") * 4:
-                    raise ValueError(f"{where} trigs differ from the four-bar break")
-            if not mask:
-                continue
+
+def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report: Report) -> None:
+    label = f"pattern {index + 1}"
+    start = 22 + index * 36_588
+    pattern = data[start : start + 36_588]
+    length = expect.steps if active else 16
+    pair = bytes((length, 2))
+    tail = pattern[-12:]
+    if pattern[:8] != b"PTRN" + bytes(4):
+        raise ValueError(f"{label} bad header")
+    if tail[:6] != b"\x00" + pair * 2 + b"\x00":
+        raise ValueError(f"{label} expected length {length}, scale 0x02, Normal mode")
+    if int.from_bytes(tail[-2:], "big") != expect.bpm * 24:
+        raise ValueError(f"{label} expected {expect.bpm} BPM")
+    part = tail[7]
+    if part > 3:
+        raise ValueError(f"{label} invalid part")
+
+    sounding = set()
+    for track in range(8):
+        where = f"{label} track {track + 1}"
+        audio = 8 + track * 2_338
+        midi = 18_712 + track * 2_233
+        if pattern[audio : audio + 4] != b"TRAC" or pattern[midi : midi + 4] != b"MTRA":
+            raise ValueError(f"{where} bad track header")
+        if pattern[audio + 89 : audio + 91] != pair or pattern[midi + 49 : midi + 51] != pair:
+            raise ValueError(f"{where} expected length {length} and scale 0x02")
+
+        # The last mask byte holds steps 1–8, starting at its low bit.
+        trigs = pattern[audio + 9 : audio + 17]
+        mask = int.from_bytes(trigs, "big")
+        if active and expect.milestone and track < 3:
+            page = sum(1 << (step - 1) for step in _PAGES[track])
+            if trigs != page.to_bytes(2, "big") * 4:
+                raise ValueError(f"{where} trigs differ from the four-bar break")
+        if mask:
             if not active or mask >> length or (expect.milestone and track >= 3):
                 raise ValueError(f"{where} unexpected sample trig")
             sounding.add(track)
             slot = _flex_slot(data, part, track, where)
-            if slots and slot not in slots:
+            if report.slots and slot not in report.slots:
                 raise ValueError(f"{where} unassigned Flex slot {slot:03}")
             if expect.milestone and slot != track + 1:
                 raise ValueError(f"{where} wrong Flex slot {slot:03}")
-        if active and not {0, 1, 2} <= sounding:
-            raise ValueError(f"{label} needs kick, snare and hat trigs")
+            if expect.patterns > 1:
+                report.trigs.append(_Track(index + 1, track + 1, slot, mask))
+        if expect.patterns > 1:
+            _check_locks(pattern[audio : audio + 2_338], mask, where)
+    if active and not {0, 1, 2} <= sounding:
+        raise ValueError(f"{label} needs kick, snare and hat trigs")
 
 
-def _binary(
-    name: str, data: bytes, expect: Expectations, slots: dict[int, int], errors: list[str]
-) -> None:
+def _binary(name: str, data: bytes, expect: Expectations, report: Report) -> None:
+    errors = report.project
     tag, size, version, start = _BINARY[name]
     if len(data) != size:
         raise ValueError(f"expected {size} bytes, got {len(data)}")
@@ -286,12 +328,34 @@ def _binary(
     if stored != computed:
         errors.append(f"{name} checksum stored {stored:04X}, computed {computed:04X}")
     if tag == b"BANK":
-        _bank(data, name == "bank01.work", expect, slots)
-    elif tag == b"SAMP":
-        for slot, frames in slots.items():
+        for index in range(16):
+            active = name == "bank01.work" and index < expect.patterns
+            try:
+                _pattern(data, index, active, expect, report)
+            except ValueError as exc:
+                errors.append(f"{name} - {exc}")
+
+
+def _check_samples(report: Report, audio: dict[str, int], markers: bytes | None) -> None:
+    """Check each assignment once and identify the patterns that use it."""
+
+    for slot, path in report.slots.items():
+        patterns = sorted({row.pattern for row in report.trigs if row.slot == slot})
+        names = ", ".join(f"A{i:02}" for i in patterns)
+        used = f" (used by {names})" if names else ""
+        if "\\" in path:
+            report.project.append(f"project.work - slot {slot:03} PATH contains a backslash{used}")
+        elif path not in audio:
+            report.project.append(
+                f"project.work - slot {slot:03} PATH missing or not a 44100 Hz WAV in AUDIO{used}"
+            )
+        elif markers is not None:
+            frames = audio[path]
             offset = 22 + (slot - 1) * 784
-            if data[offset : offset + 8] != bytes(4) + frames.to_bytes(4, "big"):
-                raise ValueError(f"slot {slot:03} expected trim from 0 to {frames} frames")
+            if markers[offset : offset + 8] != bytes(4) + frames.to_bytes(4, "big"):
+                report.project.append(
+                    f"markers.work - slot {slot:03} expected trim from 0 to {frames} frames{used}"
+                )
 
 
 def _inspect(root: Path, expect: Expectations, report: Report) -> None:
@@ -310,7 +374,7 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     for path in sorted(actual - expected):
         report.listing.append(f"unexpected {path}")
 
-    slots = {}
+    markers = None
     for name in ("project.work", *_BINARY):
         relative = project / name
         if relative not in files:
@@ -319,11 +383,14 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
         try:
             data = (root / relative).read_bytes()
             if name == "project.work":
-                slots = _project_text(data, expect.bpm, audio)
+                report.slots = _project_text(data, expect)
             else:
-                _binary(name, data, expect, slots, report.project)
+                _binary(name, data, expect, report)
+                if name == "markers.work":
+                    markers = data
         except (OSError, ValueError) as exc:
             report.project.append(f"{name} - {exc}")
+    _check_samples(report, audio, markers)
 
 
 def check_set(
@@ -383,6 +450,15 @@ def main(argv: list[str] | None = None) -> int:
         print("FAIL" if errors else "PASS", point)
         for error in errors:
             print(f"  {error}")
+    if args.patterns > 1:
+        print("Flex  WAV in AUDIO")
+        for slot, path in sorted(report.slots.items()):
+            if path.startswith("../AUDIO/") and path.removeprefix("../") in report.hashes:
+                print(f"{slot:03}   {path.removeprefix('../AUDIO/')}")
+        print("Trig LEDs by pattern, track and Flex slot")
+        print("Pat  Tr  Flex Page 1 | Page 2 | Page 3 | Page 4")
+        for row in report.trigs:
+            print(row.led_row())
     print("SHA-256  File")
     for path, digest in sorted(report.hashes.items()):
         print(f"{digest}  {path}")
