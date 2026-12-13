@@ -1,0 +1,187 @@
+"""Micro-timing on generated patterns and synthetic temporary sets."""
+
+from __future__ import annotations
+
+import random
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from audio_factory import write_pcm_wav
+from ghostbreak.generator import Break, generate_bank, groove_offsets
+from ghostbreak.project import bank, preflight
+from ghostbreak.project.bankwrite import write_bank
+from ghostbreak.project.breakbeat import Hit
+from ghostbreak.project.existing import write_existing
+from ghostbreak.project.microtiming import get_micro_offset
+from ghostbreak.project.roundtrip import diff_projects
+
+
+def test_groove_leaves_rhythm_and_global_random_untouched() -> None:
+    state = random.getstate()
+    patterns = generate_bank(37)
+    for index, pattern in enumerate(patterns):
+        assert groove_offsets(pattern, seed=37, intensity=0) == {}
+        offsets = groove_offsets(pattern, seed=37, pattern_index=index)
+        assert offsets == groove_offsets(pattern, seed=37, pattern_index=index)
+        assert offsets.keys() <= {(h.track, h.step) for h in pattern.hits}
+        assert offsets and all(type(t) is int and 0 < abs(t) <= 23 for t in offsets.values())
+        assert all(step != 1 or t > 0 for (_, step), t in offsets.items())
+        assert all(step != 64 or t < 0 for (_, step), t in offsets.items())
+        half = groove_offsets(pattern, seed=37, pattern_index=index, intensity=0.5)
+        assert half == {key: round(t / 2) for key, t in offsets.items() if round(t / 2)}
+    assert patterns == generate_bank(37)
+    assert patterns[1].hits[2:5] == (Hit(2, 2, 44), Hit(2, 3, 92), Hit(3, 3, 74))
+    assert random.getstate() == state
+
+
+@pytest.mark.parametrize(("style", "swing", "snare", "hat", "perc"), [
+    ("DnB", 2, 1, -1, 0),
+    ("jungle", 5, 2, -1, 0),
+    ("house", 3, 1, 0, 0),
+    ("groovier techno", 4, 0, -1, 1),
+])
+def test_style_and_jitter(style, swing, snare, hat, perc) -> None:
+    hits = tuple(Hit(track, step, 80) for step in range(2, 64) for track in range(4))
+    pattern = Break(style, 165, hits)
+    first = groove_offsets(pattern, seed=1)
+    second = groove_offsets(pattern, seed=2)
+    other_index = groove_offsets(pattern, seed=1, pattern_index=1)
+    assert first != second and first != other_index
+    for hit in hits:
+        key = hit.track, hit.step
+        base = (0, snare, hat, perc)[hit.track] + (swing if hit.step % 2 == 0 else 0)
+        for offsets in (first, second, other_index):
+            jitter = offsets.get(key, 0) - base
+            if hit.track in (0, 1):
+                assert jitter == 0
+            else:
+                assert -1 <= jitter <= 1
+
+
+def test_edges_clamp_only_outward_offsets_at_pattern_boundaries() -> None:
+    def at(step: int, seed: int) -> dict:
+        return groove_offsets(Break("DnB", 172, (Hit(1, step, 80), Hit(2, step, 80))), seed=seed)
+
+    # Same jitter at the start of page 2 would push the first hat before step 1.
+    assert any(at(17, seed).get((2, 17), 0) < 0 for seed in range(8))
+    for seed in range(8):
+        assert at(1, seed) == {(1, 1): 1}
+        assert at(16, seed)[1, 16] == 3
+        assert at(64, seed) == {}
+
+
+@pytest.mark.parametrize("value", [-0.01, 1.01, float("nan"), float("inf"), -float("inf")])
+def test_invalid_intensity(value) -> None:
+    with pytest.raises(ValueError, match="intensity"):
+        groove_offsets(Break("house", 124, ()), seed=1, intensity=value)
+
+
+@pytest.mark.parametrize("field", ["seed", "intensity", "pattern_index"])
+@pytest.mark.parametrize("value", [True, "1", None])
+def test_invalid_types(field, value) -> None:
+    with pytest.raises(TypeError, match=field):
+        groove_offsets(Break("house", 124, ()), **{"seed": 1, field: value})
+
+
+@pytest.fixture
+def library(tmp_path: Path):
+    card, pool = tmp_path / "card", tmp_path / "pool"
+    card.mkdir()
+    pool.mkdir()
+    rows = []
+    for i, label in enumerate(("kick", "snare", "hat", "perc")):
+        name = f"{label}.wav"
+        write_pcm_wav(pool / name, np.arange(240 + i, dtype=np.int16), 44100)
+        rows.append({"class": label, "path": name})
+    return card, pool, rows
+
+
+def _read_offsets(data: bytearray, index: int) -> dict[tuple[int, int], int]:
+    return {
+        (track, step): ticks
+        for track in range(8) for step in range(1, 65)
+        if (ticks := get_micro_offset(data, index, track, step))
+    }
+
+
+@pytest.mark.parametrize(("count", "groove"), [(16, 0.0), (1, 1.0)])
+def test_zero_groove_and_milestone_are_byte_identical(library, count, groove) -> None:
+    card, pool, rows = library
+    plain = write_bank(card, "PLAIN", "TEST", rows, pool, seed=37, count=count)
+    other = write_bank(
+        card, "OTHER", "TEST", rows, pool, seed=37, count=count, groove=groove, groove_seed=0
+    )
+
+    def tree(root):
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    assert tree(plain.set_dir) == tree(other.set_dir)
+    data = bytearray((plain.project_dir / "bank01.work").read_bytes())
+    assert all(not _read_offsets(data, i) for i in range(count))
+
+
+@pytest.mark.parametrize(("tracks", "groove_seed"), [(3, 0), (4, None)])
+def test_written_offsets_and_preflight(library, tracks, groove_seed) -> None:
+    card, pool, rows = library
+    plain = write_bank(card, "PLAIN", "TEST", rows[:tracks], pool, seed=37)
+    before, after = card / "before.json", card / "after.json"
+    preflight.snapshot(card, before)
+    written = write_bank(
+        card, "GROOVE", "TEST", rows[:tracks], pool, seed=37, groove=1.0, groove_seed=groove_seed
+    )
+    preflight.snapshot(card, after)
+    report = preflight.check_set(
+        written.set_dir, expect=preflight.Expectations(patterns=16),
+        parent_listing_before=before, parent_listing_after=after,
+    )
+    assert report.passed, report
+    data = bytearray((written.project_dir / "bank01.work").read_bytes())
+    timing_seed = 37 if groove_seed is None else groove_seed
+    for i, pattern in enumerate(generate_bank(37)):
+        offsets = groove_offsets(pattern, seed=timing_seed, pattern_index=i)
+        assert _read_offsets(data, i) == {k: v for k, v in offsets.items() if k[0] < tracks}
+
+    diff = diff_projects(plain.project_dir, written.project_dir)
+    for run in diff["files"]["bank01.work"]["runs"]:
+        assert "micro-timing" in run["field"] or run["field"] == "checksum"
+
+
+def test_fill_only_changes_picked_patterns_and_checksum(library) -> None:
+    card, pool, rows = library
+    source = write_bank(card, "SOURCE", "TEST", rows, pool, seed=37)
+    picked = [2, 7]
+    filled = write_existing(
+        card, source.project_dir, "FILLED", rows, pool, banks=[1], patterns=picked,
+        seed=51, groove=0.5, groove_seed=0,
+    )
+    diff = diff_projects(source.project_dir, filled.project_dir)
+    assert {name for name, f in diff["files"].items() if f["status"] != "identical"} == {
+        "bank01.work"
+    }
+    assert diff["facts"]["bank01.work"]["saved"]["checksum"]["match"]
+    original = (source.project_dir / "bank01.work").read_bytes()
+    data = bytearray((filled.project_dir / "bank01.work").read_bytes())
+    expected = bytearray(original)
+    for number, pattern in zip(picked, generate_bank(51, count=2), strict=True):
+        index = number - 1
+        offsets = groove_offsets(pattern, seed=0, intensity=0.5, pattern_index=index)
+        assert offsets and _read_offsets(data, index) == offsets
+        start = bank.PATTERN_BASE + index * bank.PATTERN_SIZE
+        region = slice(start, start + bank.PATTERN_SIZE)
+        expected[region] = data[region]
+    bank.seal_bank(expected)
+    assert data == expected
+
+
+def test_single_pattern_fill_uses_bank_seed_by_default(library) -> None:
+    card, pool, rows = library
+    source = write_bank(card, "SOURCE", "TEST", rows, pool, seed=37)
+    filled = write_existing(
+        card, source.project_dir, "FILLED", rows, pool, banks=[3], patterns=[5],
+        seed=51, groove=1.0,
+    )
+    data = bytearray((filled.project_dir / "bank03.work").read_bytes())
+    (pattern,) = generate_bank(53, count=1)
+    assert _read_offsets(data, 4) == groove_offsets(pattern, seed=53, pattern_index=4)

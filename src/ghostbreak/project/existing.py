@@ -110,6 +110,8 @@ def write_existing(
     banks: Iterable[int],
     patterns: Iterable[int] = range(1, 17),
     seed: int,
+    groove: float = 0.0,
+    groove_seed: int | None = None,
 ) -> WrittenSet:
     """Copy the source project's whole set and fill one-based banks and patterns."""
     selected = _numbers(banks, "banks")
@@ -142,9 +144,12 @@ def write_existing(
     sources = list(assign_slots(tuple(tracks.values()) for tracks in needed.values()))
     slots = info.allocate(len(sources))
     assigned = dict(zip(sources, slots, strict=True))
-    for path, group in rhythms.items():
+    for n, (path, group) in zip(selected, rhythms.items(), strict=True):
         new = {i: assigned[sample] for i, sample in needed[path].items()}
-        files[path] = fill_bank(files[path], picked, group, defaults[path] | new)
+        files[path] = fill_bank(
+            files[path], picked, group, defaults[path] | new, groove=groove,
+            groove_seed=seed + n - 1 if groove_seed is None else groove_seed,
+        )
 
     root = Path(source_pool).resolve()
     if dest.is_relative_to(root):

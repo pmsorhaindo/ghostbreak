@@ -9,7 +9,7 @@ nothing else.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from ghostbreak.project.bank import (
 )
 from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.checksum import stored_checksum
+from ghostbreak.project.microtiming import set_micro_offset
 from ghostbreak.project.project_text import (
     DEFAULT_OS_VERSION,
     FlexSlot,
@@ -183,15 +184,19 @@ def _write_set(
 
 
 def _break_bank(
-    bpm: int, patterns: Iterable[tuple[Hit, ...]], track_slots: Mapping[int, int]
+    bpm: int, patterns: Iterable[tuple[Hit, ...]], track_slots: Mapping[int, int],
+    *, micro: Sequence[Mapping[tuple[int, int], int]] | None = None,
 ) -> bytes:
     bank = new_bank(bpm, sealed=False)
     for pattern, hits in enumerate(patterns):
         set_four_bar_scale(bank, pattern)
+        offsets = micro[pattern] if micro is not None else {}
         for hit in hits:
             if hit.track not in track_slots:
                 continue
             set_sample_trig(bank, pattern, hit.track, hit.step)
+            if ticks := offsets.get((hit.track, hit.step)):
+                set_micro_offset(bank, pattern, hit.track, hit.step, ticks)
             set_amp_volume_plock(
                 bank, pattern, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
             )
