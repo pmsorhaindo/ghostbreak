@@ -48,11 +48,14 @@ Use zero-based pattern and track numbers and one-based steps and slots.
 
 ## Slot budget
 
-One kit plus N distinct extra paths uses 3 + N slots, or 5 with a ghost
-snare and alternate hat. Add one for percussion. Sixteen independent kits
-use at most 16 × 3 = 48 slots, or 16 × 4 = 64 with percussion, leaving
-64 of 128 free in the latter case. Reused paths count once. A 129th path
-raises `ValueError` before import. Check Flex RAM separately on the unit.
+A shared kit uses 3 slots, or 4 with percussion. A ghost snare and an
+alternate hat each add at most one slot. With both variants, the shared
+kit uses at most 5 slots, or 6 with percussion.
+
+Sixteen independent kits use at most 16 × 3 = 48 slots without percussion
+or 16 × 4 = 64 with percussion. Even at 64 slots, half of the project's
+128 Flex slots remain free. Each distinct source path counts once. A 129th
+path raises `ValueError` before import. Check Flex RAM separately on the unit.
 
 ## Hardware check needed (#8, #16)
 
