@@ -1,5 +1,7 @@
 # MKII run sheet for milestone 1
 
+For a generated bank, use the [A01–A16 run sheet](full-bank-run-sheet.md).
+
 Michael runs steps 4–8 on a spare test card. Use a fresh set for each run.
 Keep the set, listings, hashes and completed sheet private.
 
@@ -51,7 +53,7 @@ line. Repeat on 1.40C to verify that target separately.
 | Step | What to check | Date | OS shown | PASS / FAIL |
 | --- | --- | --- | --- | --- |
 | 4 | Use PROJECT → CHANGE PROJECT to load the new project. No file, checksum or sample error appears. Select A01. | ______ | ______ | ______ |
-| 5a | Flex 001 shows the kick filename from the table. Preview it and listen for the full kick. | ______ | ______ | ______ |
+| 5a | Flex 001 shows the kick filename in the AUDIO listing under SHA-256. Preview it and listen for the full kick. | ______ | ______ | ______ |
 | 5b | Flex 002 shows the snare filename. Preview the full snare. | ______ | ______ | ______ |
 | 5c | Flex 003 shows the hat filename. Preview the full hat. A click or silence on any slot is a failure. | ______ | ______ | ______ |
 | 6a | Check A01 length 64 at 1×. Check each track on all four pages. Count keys from 1 on each page. | ______ | ______ | ______ |
