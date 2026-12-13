@@ -109,11 +109,11 @@ def import_samples(
     pool = Path(audio_pool)
     if pool.exists() and not pool.is_dir():
         raise NotADirectoryError(pool)
-    pool.mkdir(parents=True, exist_ok=True)
     if _audio_tail(pool) is None and _audio_tail(pool.resolve()) is None:
         raise ValueError(
             "audio pool must be the set's AUDIO folder, or a folder inside it"
         )
+    pool.mkdir(parents=True, exist_ok=True)
 
     source_paths = [Path(source) for source in sources]
     manifest = build_manifest(source_paths)

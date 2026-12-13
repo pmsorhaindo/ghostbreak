@@ -20,9 +20,9 @@ The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves 
 
 - Never modify, move or delete source samples. Work from copies only.
 - Convert everything to 44.1 kHz. Conversions are copies only, using band-limited resampling, with dither when bit depth drops. The importer uses SciPy (`resample_poly`, BSD-3-Clause). python-soxr and libsoxr are not used. See the licence table in [`docs/sample-import.md`](docs/sample-import.md).
-- The Octatrack writer will be a clean-room MIT implementation. No GPL or AGPL dependencies, and no bundled Elektron or octapy factory templates.
+- The Octatrack writer is a clean-room MIT implementation. No GPL or AGPL dependencies, and no bundled Elektron or octapy factory templates.
 - Hardware testing only on a spare CompactFlash (CF) card or a separate set, never on a live working card.
-- The ot-tools / ot-tools-io author's policy forbids AI tools scanning that source. Only its published docs.rs documentation may be used.
+- Follow the source policy in [Decisions](#decisions) and #17. Never scan or read ot-tools / ot-tools-io source. For those crates, use only published docs.rs documentation pages (never `/src/`).
 - Commercial break recordings are used only privately. They are never committed here and never used to train anything public.
 - Product names are "inspired by" only. This project makes no brand claims.
 
@@ -35,15 +35,15 @@ Implementer: Grok Build on Grok 4.7. Reviewer: Google Neon / Antigravity. The im
 Recorded 8 Dec 2026 (Europe/Amsterdam), from Michael's answers.
 
 - **Hardware target:** Elektron Octatrack MKII, OS 1.40C. Format facts are written for 1.40C. Facts documented only for other versions (for example the 1.40B file versions and `OS_VERSION` string in the format notes) are marked **unknown for 1.40C** until a hardware capture confirms them. See #15.
-- **Test card (for now):** `<card-folder>`, a local folder on Michael's Mac under `<card-folder>`. Ghostbreak writes **only** there. The other folders under `<card-folder>` hold real backups and OS files and are never read, written, moved or renamed by Ghostbreak or its tooling.
-- **Format reference:** the writer copies `OS_VERSION` and file version bytes from a blank project that Michael creates on his own MKII. No Elektron or octapy template is bundled.
+- **Test card (for now)** — Ghostbreak writes test projects **only** to `<card-folder>`, a dedicated local folder. Its sibling folders hold real backups and OS files. Ghostbreak and its tooling never read, write, move or rename them.
+- **Format reference** — The writer defaults to the surveyed 1.40 string `OS_VERSION=R0173      1.40` (#15). The exact string and file version bytes are unknown for 1.40C. Check them with a SAVE PROJECT round trip on the MKII by comparing the saved files with the generated originals (#16).
 - **Source policy:** only Elektron manuals, docs.rs documentation pages (never `/src/`), public writeups whose licence allows it, and hardware captures from Michael's unit. Details in #17.
 - **Resampler:** sample-rate conversion to 44.1 kHz uses SciPy (BSD-3-Clause) or libsamplerate (BSD-2-Clause) only. python-soxr / libsoxr (LGPL-2.1-or-later) is excluded. See #27.
-- **First milestone:** one generated 4-bar break (one 64-step pattern, three tracks, track default samples, no sample locks, no micro-timing) that loads and plays from the card on the MKII. See #18 for the ordered plan and the exact acceptance check.
+- **First milestone** — One 4-bar break at 165 BPM must load and play from the card on the MKII. The 64-step pattern uses the approved kick, snare and hat as the default samples on three Flex tracks, with no sample locks or micro-timing. See #18 for the acceptance check.
 - **v0.1 is done when** Ghostbreak can generate a bank of breaks from Michael's Splice and Loopmasters one-shot samples, and the project loads and plays on the MKII (1.40C). Criteria are being made measurable in #28.
 - **Samples and licences:** Splice and Loopmasters licence terms are not yet checked. Samples, generated audio and generated projects stay private and are never committed.
 - **Timing facts used so far:** the micro-timing grid is 1/384 note (manual), so one 16th step is 24 ticks and a tick is 60 / (BPM x 96) seconds. The ±23-tick offset byte encoding is only partly published and stays unverified until captured on hardware (#19).
-- **Open (unanswered):** will Michael create the blank 1.40C reference project; how `<card-folder>` reaches the MKII; tempo and which three one-shots for the first break; whether a three-track break with default samples is acceptable as the first proof; where pattern ratings happen; style-accuracy check for v0.1.
+- **Open (unanswered)** — How will projects get from `<card-folder>` to the MKII? Where will pattern ratings happen? How will Michael check style accuracy for v0.1?
 
 ## Milestone 1
 
@@ -62,12 +62,11 @@ After it loads, save the project on the MKII and copy it back. That save is the 
 
 ## Status
 
-Research notes are in [`docs/research/`](docs/research/). Sample import is implemented (`ghostbreak.samples`). The milestone-1 writer is implemented (`ghostbreak-project`, `ghostbreak.project.write_break`): one 64-step break at 165 BPM, velocity mapped onto an amp-volume p-lock that stays at or below 0 dB, micro-timing left at zero. It creates a new set folder in the card folder you pass and refuses a set folder that already exists.
+- [`ghostbreak-index`](docs/sample-index.md) builds a private one-shot index from folder and file names, with optional label overrides (#34).
+- [`generate_bank(seed)`](docs/break-generator.md) returns 16 distinct 4-bar breaks in memory by default (#37).
+- The [milestone-1 writer](docs/project-writer.md) (`ghostbreak-project`) uses the [sample importer](docs/sample-import.md) to copy three one-shots at 44.1 kHz and writes one 64-step break in a new set. Playback on the MKII with the updated Flex trim ends still needs confirmation.
 
-Open questions before a generated project is written to a card:
-
-- How does `<card-folder>` reach the MKII (a spare CompactFlash card, or another route)?
-- Where will pattern ratings happen?
+See the [research notes](docs/research/) for background.
 
 ## Licence
 
