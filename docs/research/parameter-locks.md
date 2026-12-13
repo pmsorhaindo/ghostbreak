@@ -147,10 +147,10 @@ every lock. One SAVE PROJECT at the end, then USB mode.
 
 ### Run sheet
 
-1. The owner sets T1 FX1 to Multi Mode Filter and records the type when
-   staging. Keep the original private under `<card-folder>`. Michael loads a
-   spare-card copy and logs both FX types, OS, T1 defaults, SRC and AMP SETUP
-   and LFO1 target. Leave the Part unchanged. SETUP controls cannot be locked.
+1. The staged project cannot preselect the FX1 type, because its Part byte
+   is not decoded. Michael records both FX types at load. Keep the original
+   private under `<card-folder>`. Michael loads a spare-card copy and logs
+   the OS, T1 defaults, SRC and AMP SETUP and LFO1 target. Leave the Part unchanged. SETUP controls cannot be locked.
 2. Select T1 in GRID RECORDING. To lock a value, hold its [TRIG] and
    turn the relevant DATA ENTRY knob. Verify the inverted display (§12.5).
    Log pattern, step, label and exact text, including signs and special values.
@@ -161,8 +161,9 @@ every lock. One SAVE PROJECT at the end, then USB mode.
    default while holding [TRIG]. Check whether the display still shows a lock.
    Leave step 13 alone elsewhere.
 4. For A10 use **BASE** with WIDTH unchanged. For A11 use **Q** on MAIN.
-   Only if FX1 differs from the staged filter at load, log the mismatch
-   and skip A10–A11 to preserve the shared Part.
+   If FX1 is not the Multi Mode Filter at load, log the mismatch and
+   skip A10–A11 to preserve the shared Part, or switch FX1 to it before
+   starting and log that as the one Part edit.
    Complete A12 and A13 as listed.
 5. On A14 hold [TRIG], select the slot with LEVEL and confirm with [YES]
    (§12.6). Add the indicated parameter lock on that same trig. Check both.
