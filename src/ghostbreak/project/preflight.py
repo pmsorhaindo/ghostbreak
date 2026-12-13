@@ -256,8 +256,8 @@ def _flex_slot(data: bytes, part: int, track: int, where: str) -> int:
     return slots[0]
 
 
-def _check_locks(track: bytes, mask: int, where: str) -> None:
-    """The bank writer leaves both extra masks clear and locks only amp VOL."""
+def _check_locks(track: bytes, mask: int, where: str, slots: dict[int, str]) -> None:
+    """Require amp VOL and allow an optional Flex sample lock on each trig."""
 
     if any(track[17:33]):
         raise ValueError(f"{where} unexpected trigless or lock mask")
@@ -272,8 +272,14 @@ def _check_locks(track: bytes, mask: int, where: str) -> None:
                 raise ValueError(f"{step} missing amp VOL lock on sample trig")
             if record[15] > 64:
                 raise ValueError(f"{step} amp VOL lock {record[15]} outside 0–64")
-            if record.count(255) != 31:
+            if record[:15] + record[16:31] != b"\xff" * 30:
                 raise ValueError(f"{step} unexpected additional p-lock")
+            if record[31] != 255:
+                slot = record[31] + 1
+                if slot > 128:
+                    raise ValueError(f"{step} sample lock outside Flex slots 1–128")
+                if slots and slot not in slots:
+                    raise ValueError(f"{step} unassigned Flex slot {slot:03}")
         elif record != b"\xff" * 32:
             raise ValueError(f"{step} p-lock without a sample trig")
 
@@ -327,7 +333,7 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
             if expect.generated:
                 report.trigs.append(_Track(index + 1, track + 1, slot, mask))
         if expect.generated:
-            _check_locks(pattern[audio : audio + 2_338], mask, where)
+            _check_locks(pattern[audio : audio + 2_338], mask, where, report.slots)
     if active and not {0, 1, 2} <= sounding:
         raise ValueError(f"{label} needs kick, snare and hat trigs")
 

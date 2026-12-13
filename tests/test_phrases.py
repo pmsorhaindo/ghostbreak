@@ -109,7 +109,9 @@ def _write(tmp_path: Path, bars: int, count: int):
         write_pcm_wav(path, np.arange(240 + i, dtype=np.int16), 44100)
         rows.append({"class": label, "path": path.name})
     preflight.snapshot(card, card / "before.json")
-    written = write_bank(card, "NEW", "BREAKS", rows, pool, seed=66, count=count, bars=bars)
+    written = write_bank(
+        card, "NEW", "BREAKS", rows, pool, seed=66, count=count, bars=bars, groove=0.0,
+    )
     preflight.snapshot(card, card / "after.json")
     return written
 
@@ -127,6 +129,7 @@ def test_all_trigs_locks_and_scale_bytes(tmp_path, bars, scale, count, capsys) -
             audio = base + 8 + track * 2338
             midi = base + 18712 + track * 2233
             assert data[audio + 89 : audio + 91] == bytes((16, 2))
+            assert data[audio + 2210 : audio + 2338] == bytes(128)
             assert data[midi + 49 : midi + 51] == bytes((16, 2))
             hits = {h.step: h.velocity for h in pattern.hits if h.track == track}
             mask = sum(1 << (step - 1) for step in hits)

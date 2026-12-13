@@ -25,6 +25,12 @@ and `PhraseBreak` objects with a `bars` field for longer patterns. A fresh
 A single longer break uses the seeded rhythm and the same Modwerk default
 as a full bank.
 
+[Groove](groove.md) and [per-hit Flex sample locks](sample-locks.md) are
+four-bar only for now. Their timing and sample variation rules target
+the 1X sixteenth-note grid. For 8 or 16 bars, keep `groove=0`. The writers
+reject nonzero groove and leave micro-timing at zero on generated hits.
+The separate `write_lock_bank` writer always generates four bars.
+
 ## Rhythm
 
 Steps restart at 1 in this table. K is kick, S is snare. At 1X the table

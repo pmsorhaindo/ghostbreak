@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ghostbreak.generator import Break, generate_bank, generate_phrase_bank
+from ghostbreak.generator import Break, generate_bank, generate_phrase_bank, groove_offsets
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
@@ -14,6 +14,11 @@ from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.selection import assign_slots, import_break_samples, select_samples
 
 MODWERK_OS_VERSION = "R0178  MW 0.8.5"
+
+
+def _check_groove(bars: int, groove: float) -> None:
+    if bars != 4 and groove != 0:
+        raise ValueError("groove requires bars=4 (sixteenth-note grid)")
 
 
 def _representative(patterns: Sequence[Break]) -> Break:
@@ -62,20 +67,31 @@ def write_bank(
     bpm: int = 165,
     os_version: str | None = None,
     bars: int = 4,
+    groove: float = 0.0,
+    groove_seed: int | None = None,
 ) -> WrittenSet:
     """Write 1–16 breaks. A single four-bar pattern uses the milestone-1 break.
 
     All patterns share one kit until Part switching is verified on hardware.
     The same seed drives rhythm generation and indexed sample selection.
+    Four-bar groove defaults to the bank seed. The milestone break stays on the grid.
     """
 
+    _check_groove(bars, groove)
     if type(bars) is int and bars == 4:
         patterns = generate_bank(seed, count=count, styles=styles)
     else:
         patterns = generate_phrase_bank(seed, count=count, styles=styles, bars=bars)
     milestone = count == 1 and bars == 4
+    micro = None
     if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
+    elif bars == 4:
+        timing_seed = seed if groove_seed is None else groove_seed
+        micro = [
+            groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=i)
+            for i, p in enumerate(patterns)
+        ]
     if os_version is None:
         os_version = DEFAULT_OS_VERSION if milestone else MODWERK_OS_VERSION
 
@@ -84,7 +100,7 @@ def write_bank(
             [_representative(patterns)], rows, source_pool, audio_dir, seed=seed
         )
         track_slots = {item.track: item.slot for item in plan.breaks[0].tracks}
-        bank = _break_bank(bpm, (pattern.hits for pattern in patterns), track_slots, bars=bars)
+        bank = _break_bank(bpm, (p.hits for p in patterns), track_slots, bars=bars, micro=micro)
         return plan.slots, bank
 
     return _write_set(card_folder, set_name, project_name, bpm, os_version, prepare)
