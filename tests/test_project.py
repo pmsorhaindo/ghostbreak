@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 import wave
 from pathlib import Path
@@ -28,11 +27,7 @@ from ghostbreak.project.cli import main
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION, FlexSlot, project_text
 
 from audio_factory import sha256, sine, write_float32_wav, write_pcm_wav
-
-BANK_SHA = "5e073a5435039df19d77249b42f80de6704b532febec008c34f96c05ce9e6312"
-PROJECT_SHA = "3d27478a8d02417d71120121ae2055fa92a28f0f7c6ec2fa6332a794c39771b4"
-MARKERS_SHA = "b7e0bba96b79c7851653891fa64fb1cea9746df47a5dbfc0ecc0397a5f4e7bf3"
-ARRANGEMENT_SHA = "e21ee32c5571a9c0b8c89cf3877fc1fae20dce25c158e0d6dfc6cb90a165a80c"
+from project_reference import assert_matches_reference
 
 PATTERN_SIZE = 36_588
 PATTERN_BASE = 22
@@ -294,17 +289,17 @@ def test_written_break_bank_has_those_trigs_and_nothing_else() -> None:
     assert bank[second + 9 : second + 17] == bytes(8)
 
 
-@pytest.mark.parametrize(
-    ("build", "digest"),
-    [
-        (lambda: bytes(new_bank(120)), BANK_SHA),
-        (lambda: project_text(bpm=120, selected_track=5), PROJECT_SHA),
-        (blank_markers, MARKERS_SHA),
-        (blank_arrangement, ARRANGEMENT_SHA),
-    ],
-)
-def test_defaults_match_reference_digests(build, digest: str) -> None:
-    assert hashlib.sha256(build()).hexdigest() == digest
+_REFERENCE_BUILDERS = {
+    "blank-project-bank": lambda: bytes(new_bank(120)),
+    "blank-project-text": lambda: project_text(bpm=120, selected_track=5),
+    "blank-project-markers": blank_markers,
+    "blank-project-arrangement": blank_arrangement,
+}
+
+
+@pytest.mark.parametrize("name", _REFERENCE_BUILDERS)
+def test_defaults_match_reference_digests(name: str) -> None:
+    assert_matches_reference(name, _REFERENCE_BUILDERS[name]())
 
 
 def test_writer_source_does_not_embed_a_golden_checksum() -> None:
