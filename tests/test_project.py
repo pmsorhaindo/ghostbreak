@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import wave
 from pathlib import Path
 
@@ -436,12 +437,14 @@ def test_two_milestone_writes_are_byte_identical(tmp_path: Path, rate: int) -> N
     """Check full-length Flex playback ranges for copied and resampled WAVs."""
 
     names = ("Low tone.wav", "Mid_tone.wav", "High - tone.wav")
+    # At 48 kHz, 959 * 147 / 160 is just over 881, so only rounding up gives 882.
+    input_frames = (959, 1440, 1920)
     pool = tmp_path / "pool" / "AUDIO"
     pool.mkdir(parents=True)
     sources = []
     for index, name in enumerate(names):
         path = pool / name
-        tone = sine(rate, 55 + index * 30, 0.02 + index * 0.01, 0.25, channels=2)
+        tone = sine(rate, 55 + index * 30, input_frames[index] / rate, 0.25, channels=2)
         if rate == 44100:
             write_pcm_wav(path, (tone * 8_388_607).astype(np.int32), rate)
         else:
@@ -473,8 +476,13 @@ def test_two_milestone_writes_are_byte_identical(tmp_path: Path, rate: int) -> N
         with wave.open(str(written / "AUDIO" / source.name), "rb") as wav:
             assert wav.getframerate() == 44100
             assert wav.getnchannels() == 2
-            offset = 22 + 784 * index + 4
-            assert int.from_bytes(markers[offset : offset + 4], "big") == wav.getnframes()
+            frames = wav.getnframes()
+        assert frames == math.ceil(input_frames[index] * 44100 / rate)
+        offset = 22 + 784 * index
+        record = markers[offset : offset + 784]
+        assert record[:4] == bytes(4)
+        assert int.from_bytes(record[4:8], "big") == frames
+        assert record[8:] == bytes(784 - 8)
     assert not any(markers[22 + 784 * 3 : -2])
     assert markers[-2:] == _sum16(markers, 16).to_bytes(2, "big")
 
