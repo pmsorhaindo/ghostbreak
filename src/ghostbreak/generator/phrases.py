@@ -13,7 +13,7 @@ from ghostbreak.generator.patterns import (
 from ghostbreak.project.breakbeat import Hit
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PhraseBreak(Break):
     """A break whose step duration depends on its bar count."""
 
@@ -28,16 +28,13 @@ _QUARTER_HATS = ((1, 3), (2, 4), (1, 4), (2, 3))
 
 def generate_phrase_bank(
     seed: int, count: int = 16, styles: Sequence[str] | None = None, *, bars: int = 4,
-) -> list[PhraseBreak]:
-    """Generate 1–16 distinct breaks, with one grid for the bank."""
+) -> list[Break]:
+    """Return original Break objects for four bars and PhraseBreak objects for 8 or 16."""
 
     if type(bars) is not int or bars not in (4, 8, 16):
         raise ValueError("bars must be 4, 8 or 16")
     if bars == 4:
-        return [
-            PhraseBreak(p.style, p.bpm_hint, p.hits, bars)
-            for p in generate_bank(seed, count, styles)
-        ]
+        return generate_bank(seed, count, styles)
 
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an integer")
@@ -53,7 +50,7 @@ def generate_phrase_bank(
         raise ValueError(f"choose at least one style from {STYLES}")
 
     rng = random.Random(seed)
-    bank = []
+    bank: list[Break] = []
     for index, pair in enumerate(rng.sample(_HAT_PAIRS, count)):
         style = styles[index % len(styles)]
         hits = []
@@ -61,7 +58,9 @@ def generate_phrase_bank(
             phrase, position = divmod(bar, 4)
             motif = (pair[position % 2] + phrase + position // 2) % 4
             hits.extend(_bar(rng, style, bars, bar, motif))
-        bank.append(PhraseBreak(style, _GROOVES[style].bpm, tuple(hits), bars))
+        bank.append(
+            PhraseBreak(style=style, bpm_hint=_GROOVES[style].bpm, hits=tuple(hits), bars=bars)
+        )
     return bank
 
 
@@ -118,6 +117,9 @@ def _bar(rng: random.Random, style: str, bars: int, bar: int, motif: int) -> lis
         velocities[rng.choice((2, 4, 6, 8) if eighths else beats), _PERC] = rng.randint(60, 84)
 
     if fill:
+        if eighths:
+            # Accent the pickup even if the groove already put a quiet kick here.
+            velocities[8, _KICK] = 112 if final else 100
         roll = (84, 104, 120) if eighths else (96, 120)
         if final:
             roll = (76, 94, 110, 127)

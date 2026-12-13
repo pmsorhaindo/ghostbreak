@@ -374,7 +374,7 @@ def test_cli(source: WrittenSet, tmp_path: Path, options: list[str], scale: int)
 
 
 def test_four_bar_defaults(source: WrittenSet) -> None:
-    # Entire synthetic sets from before the bars option (e3c2a4f).
+    # Pin all file paths and bytes for a two-pattern set and its bank 2 fill (B01, B16).
     def digest(written: WrittenSet) -> str:
         result = hashlib.sha256()
         for path, data in sorted(_tree(written.set_dir).items()):

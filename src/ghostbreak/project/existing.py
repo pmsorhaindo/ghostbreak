@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ghostbreak.generator import generate_phrase_bank
+from ghostbreak.generator import generate_bank, generate_phrase_bank
 from ghostbreak.project.bankwrite import _representative
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
@@ -129,8 +129,10 @@ def write_existing(
     info = validate_project(files, project)
 
     rhythms = {
-        project / f"bank{n:02}.work": generate_phrase_bank(
-            seed + n - 1, count=len(picked), bars=bars
+        project / f"bank{n:02}.work": (
+            generate_bank(seed + n - 1, count=len(picked))
+            if type(bars) is int and bars == 4
+            else generate_phrase_bank(seed + n - 1, count=len(picked), bars=bars)
         )
         for n in selected
     }

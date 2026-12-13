@@ -1,7 +1,7 @@
 """Read-only checks on a generated set, plus a separate parent snapshot mode.
 
 Layout and sums follow docs/research/octatrack_file_format.md (§§1–7, 9, 11–13)
-and docs/project-writer.md. Keep this reader independent of the writer.
+and docs/project-writer.md. Only the scale codes are shared with the writer.
 """
 
 from __future__ import annotations
@@ -12,8 +12,11 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ghostbreak.project.bank import SCALE_1X, SCALE_HALF, SCALE_QUARTER
 from ghostbreak.samples.audio import probe
 from ghostbreak.samples.manifest import sha256_file
+
+_NORMAL_SCALE = {4: SCALE_1X, 8: SCALE_HALF, 16: SCALE_QUARTER}
 
 # File tag, total bytes, version at byte 21, first byte included in the sum.
 _BINARY = {
@@ -218,7 +221,7 @@ class Expectations:
     bars: int = 4
 
     def __post_init__(self) -> None:
-        if type(self.bars) is not int or self.bars not in (4, 8, 16):
+        if type(self.bars) is not int or self.bars not in _NORMAL_SCALE:
             raise ValueError("bars must be 4, 8 or 16")
         if self.bars != 4 and self.steps != 64:
             raise ValueError("8- and 16-bar breaks require 64 steps")
@@ -280,10 +283,10 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
     start = 22 + index * 36_588
     pattern = data[start : start + 36_588]
     length = expect.steps if active else 16
-    scale = {4: 2, 8: 4, 16: 5}[expect.bars] if active else 2
+    scale = _NORMAL_SCALE[expect.bars] if active else SCALE_1X
     normal = bytes((length, scale))
-    track_length = length if scale == 2 else 16
-    pair = bytes((track_length, 2))
+    track_length = length if scale == SCALE_1X else 16
+    pair = bytes((track_length, SCALE_1X))
     tail = pattern[-12:]
     if pattern[:8] != b"PTRN" + bytes(4):
         raise ValueError(f"{label} bad header")

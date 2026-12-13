@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ghostbreak.generator import Break, generate_phrase_bank
+from ghostbreak.generator import Break, generate_bank, generate_phrase_bank
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
@@ -69,7 +69,10 @@ def write_bank(
     The same seed drives rhythm generation and indexed sample selection.
     """
 
-    patterns = generate_phrase_bank(seed, count=count, styles=styles, bars=bars)
+    if type(bars) is int and bars == 4:
+        patterns = generate_bank(seed, count=count, styles=styles)
+    else:
+        patterns = generate_phrase_bank(seed, count=count, styles=styles, bars=bars)
     milestone = count == 1 and bars == 4
     if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())

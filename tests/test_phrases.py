@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from audio_factory import write_pcm_wav
-from ghostbreak.generator import STYLES, generate_bank, generate_phrase_bank
+from ghostbreak.generator import STYLES, PhraseBreak, generate_bank, generate_phrase_bank
 from ghostbreak.project import preflight
 from ghostbreak.project.bank import seal_bank
 from ghostbreak.project.bankwrite import write_bank
@@ -15,12 +15,7 @@ from ghostbreak.project.breakbeat import Hit
 
 
 def test_default_uses_original_generator() -> None:
-    patterns = generate_phrase_bank(66)
-    assert patterns == generate_phrase_bank(66, bars=4)
-    for pattern, original in zip(patterns, generate_bank(66), strict=True):
-        assert pattern.bars == 4
-        assert pattern.hits == original.hits
-        assert pattern.style == original.style
+    assert generate_phrase_bank(66) == generate_phrase_bank(66, bars=4) == generate_bank(66)
 
 
 @pytest.mark.parametrize("bars", [8, 16])
@@ -33,6 +28,7 @@ def test_distinct_seeded_rhythms(bars, styles) -> None:
     assert random.getstate() == state
     rhythms = set()
     for i, pattern in enumerate(patterns):
+        assert isinstance(pattern, PhraseBreak)
         assert pattern.style == (styles[0] if styles else STYLES[i % 4])
         assert pattern.bars == bars and pattern.steps == 64
         positions = [(h.step, h.track) for h in pattern.hits]
@@ -75,6 +71,10 @@ def test_bar_grid_variation_and_turnarounds(bars, width) -> None:
                 assert set(beats) <= kick.keys()
             if bars == 8:
                 assert {2, 4, 6, 8} <= hat.keys()
+                if bar % 4 == 0:
+                    assert kick[8] == (112 if bar == 8 else 100)
+                else:
+                    assert kick.get(8, 0) < 100
             elif bar == 9:
                 assert not hat
             elif bar < 15:

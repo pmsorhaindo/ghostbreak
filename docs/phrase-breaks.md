@@ -17,8 +17,10 @@ Both the existing-project CLI and [preflight](full-bank-run-sheet.md)
 take `--bars 4`, `--bars 8` or `--bars 16`. Keep `--steps 64` for long
 breaks. Preflight expects the populated patterns at the start of bank A.
 
-The default stays four bars, byte for byte. The original
-[generator](break-generator.md) and its fills are unchanged. A fresh
+The default stays four bars, byte for byte. Both writers call the original
+[generator](break-generator.md) directly for four bars. In memory,
+`generate_phrase_bank` returns the original `Break` objects for four bars
+and `PhraseBreak` objects with a `bars` field for longer patterns. A fresh
 `count=1, bars=4` still writes the [milestone break](project-writer.md).
 A single longer break uses the seeded rhythm and the same Modwerk default
 as a full bank.
@@ -36,9 +38,16 @@ shows the main groove before pickups and variations.
 | groovier techno | K every beat and S 13 | K every beat with optional 8 and S 7 | K every beat and S 4 |
 
 At 1/2X, hats cover the offbeats and three beats per bar, or one beat
-for house. A quiet snare can fall on 2, 4 or 6 outside fills. At 1/4X,
-hats play one of four pairs (1,3 or 2,4 or 1,4 or 2,3) and ghost snares
-drop out. DnB accents odd steps and the other styles accent even steps.
+for house. A quiet snare can fall on 2, 4 or 6 outside fills.
+
+**At 1/4X, sixteen-bar breaks are coarse sketches of each style.** DnB
+becomes a generic backbeat because the kick on the “and” of beat 3
+falls between steps. Jungle varies the beat of its one extra kick.
+Ghost snares and offbeat eighth-note hats disappear, including the
+characteristic house hat. Hats play one of four beat pairs (1,3 or 2,4
+or 1,4 or 2,3).
+
+DnB accents odd hat steps and the other styles accent even steps.
 Optional percussion lands on an offbeat at 1/2X or a beat at 1/4X.
 
 The first two bars draw a pair of hat rhythms without replacement across
@@ -46,10 +55,12 @@ the bank. The pair shifts in bars 3–4 and again each four-bar phrase.
 Hats drop out in bar 9 of a sixteen-bar break and play every step in the
 last two bars of either length.
 
-Every fourth bar ends with a rising snare fill on steps 6–8 at 1/2X or
-3–4 at 1/4X. The final fill takes the last four steps at either scale,
-replacing overlapping backbeats and reaching the only velocity 127 in
-the pattern on step 64.
+At 1/2X, bar 4 ends with a rising snare fill on steps 6–8. A kick pickup
+on step 8 leads into the next phrase. Bar 8 has a stronger pickup.
+At 1/4X, the fills in bars 4, 8 and 12 add just one snare on beat 3
+and accent the existing snare on beat 4. At either scale the final fill
+takes the last four steps, replacing overlapping backbeats and reaching
+the only velocity 127 in the pattern on step 64.
 
 ## What goes on disk
 
@@ -80,6 +91,9 @@ Loop times have yet to be independently measured on the unit.
 - [ ] Keep private copies under `<card-folder>`. On a spare card, load
       each length with CHANGE PROJECT and record the firmware and BPM.
 - [ ] Confirm 64 steps at 1/2X and 1/4X respectively on the pattern screen.
+- [ ] With the per-track pair still at 16/2, check pages 2–4 on every
+      track against the preflight LED rows. Confirm each expected trig
+      lights up and sounds. Tracks without trigs should stay silent.
 - [ ] Time step 1 to the next step 1 at the set tempo. Expect 8 bars
       (32 beats) and 16 bars (64 beats), or `beats × 60 / BPM` seconds.
 - [ ] Listen for fills at bars 4 and 8, also 12 and 16 on the longer loop.
