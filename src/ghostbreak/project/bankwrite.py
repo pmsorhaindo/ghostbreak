@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ghostbreak.generator import Break, generate_bank
+from ghostbreak.generator import Break, generate_bank, groove_offsets
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
@@ -61,16 +61,26 @@ def write_bank(
     styles: Sequence[str] | None = None,
     bpm: int = 165,
     os_version: str | None = None,
+    groove: float = 0.0,
+    groove_seed: int | None = None,
 ) -> WrittenSet:
     """Write 2–16 generated breaks, or the milestone-1 break for count=1.
 
     All patterns share one kit until Part switching is verified on hardware.
     The same seed drives rhythm generation and indexed sample selection.
+    Groove defaults to the bank seed. The milestone break stays on the grid.
     """
 
     patterns = generate_bank(seed, count=count, styles=styles)
+    micro = None
     if count == 1:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
+    else:
+        timing_seed = seed if groove_seed is None else groove_seed
+        micro = [
+            groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=i)
+            for i, p in enumerate(patterns)
+        ]
     if os_version is None:
         os_version = DEFAULT_OS_VERSION if count == 1 else MODWERK_OS_VERSION
 
@@ -79,7 +89,7 @@ def write_bank(
             [_representative(patterns)], rows, source_pool, audio_dir, seed=seed
         )
         track_slots = {item.track: item.slot for item in plan.breaks[0].tracks}
-        bank = _break_bank(bpm, (pattern.hits for pattern in patterns), track_slots)
+        bank = _break_bank(bpm, (p.hits for p in patterns), track_slots, micro=micro)
         return plan.slots, bank
 
     return _write_set(card_folder, set_name, project_name, bpm, os_version, prepare)

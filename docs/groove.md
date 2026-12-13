@@ -1,0 +1,61 @@
+# Per-style micro-timing
+
+One tick is 1/384 of a whole note. At 1X a sixteenth takes 24 ticks at any
+tempo. Positive ticks play late and negative ticks play early. These are
+listening starting points. None of the presets were measured.
+
+| Style | Swing | Kick | Snare | Hat | Perc | Hat/perc jitter |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DnB | +2 | 0 | +1 | −1 | 0 | ±1 |
+| jungle | +5 | 0 | +2 | −1 | 0 | ±1 |
+| house | +3 | 0 | +1 | 0 | 0 | ±1 |
+| groovier techno | +4 | 0 | 0 | −1 | +1 | ±1 |
+
+Swing delays even sixteenths (2, 4, …, 16 in each bar). The second hit of
+a pair falls at `(24 + swing) / 48` before instrument adjustments, about
+54–60% here. [groove_resources.md](research/groove_resources.md) describes
+MPC swing from 50–75% and cites 54–62% for house hats and percussion.
+Its Frane section describes uneven sixteenths in classic breaks.
+
+Add the track's push/pull to swing and draw −1, 0 or +1 tick for each hat
+and percussion hit. Multiply the sum by intensity (0–1), round once to the
+nearest tick (ties to even) and clamp to ±23. Clamp early hits on step 1
+and late hits on step 64 to zero. Interior page boundaries are unrestricted.
+
+## Python
+
+```python
+from ghostbreak.generator import generate_bank, groove_offsets
+
+pattern = generate_bank(seed=37)[1]
+offsets = groove_offsets(pattern, seed=37, intensity=0.5, pattern_index=1)
+```
+
+Only existing hits with non-zero offsets appear, keyed by zero-based track
+and one-based step. The groove RNG uses its own seed and the zero-based
+destination pattern index. It leaves rhythm, velocities and samples alone.
+
+Pass `groove=0.5` and optionally `groove_seed=37` to
+[`write_bank`](bank-writer.md) or [`write_existing`](existing-project.md).
+Both default to `groove=0.0` (on grid) and use the bank's rhythm seed
+unless overridden. For existing fills this is `seed + bank number - 1`.
+Only picked patterns receive groove. The fixed `write_bank(count=1)`
+milestone always stays on the grid.
+
+## Hardware listening check (Michael, pending)
+
+The [#19 capture](https://github.com/pmsorhaindo/ghostbreak/issues/19#issuecomment-7680485490)
+confirmed the [encoding](research/microtiming-encoding.md) for −23, −12,
+−1, +1, +2, +12 and +23 ticks at 1X on 16-step patterns on MKII OS 1.40C
+(Modwerk 0.8.5 build, Blank01 baseline `OS_VERSION=R0178  MW 0.8.5`).
+
+Still unknown on 1.40C are playback beyond 16 steps, a negative offset on
+step 1, a positive offset crossing the pattern end, and offsets combined
+with amp VOL locks, trig counts or conditions. The writers put an amp VOL
+lock on every hit.
+
+Under `<card-folder>`, write three fresh sets with the same seed, kit and
+tempo at intensities 0, 0.5 and 1. Follow the [bank run sheet](full-bank-run-sheet.md)
+on the spare card. Compare the same patterns by ear. Check the loop from
+step 64 to step 1, verify offsets on pages 2–4 of each 64-step pattern
+and listen for the same accents and quiet hits from the velocity locks.
