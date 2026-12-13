@@ -1,0 +1,393 @@
+"""Read-only checks on a generated set, plus a separate parent snapshot mode.
+
+Layout and sums follow docs/research/octatrack_file_format.md (§§1–7, 9)
+and docs/project-writer.md. Keep this reader independent of the writer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ghostbreak.samples.audio import probe
+from ghostbreak.samples.manifest import sha256_file
+
+# File tag, total bytes, version at byte 21, first byte included in the sum.
+_BINARY = {
+    **{f"bank{i:02}.work": (b"BANK", 636_113, 23, 20) for i in range(1, 17)},
+    **{f"arr{i:02}.work": (b"ARRA", 11_336, 6, 16) for i in range(1, 9)},
+    "markers.work": (b"SAMP", 207_000, 4, 16),
+}
+
+
+@dataclass
+class Report:
+    """Failures by acceptance point and SHA-256 digests by set-relative name."""
+
+    listing: list[str] = field(default_factory=list)
+    project: list[str] = field(default_factory=list)
+    parent: list[str] = field(default_factory=list)
+    hashes: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def passed(self) -> bool:
+        return not (self.listing or self.project or self.parent)
+
+
+def _identity(card: Path) -> list[int]:
+    info = card.stat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError("expected a card folder")
+    return [info.st_dev, info.st_ino]
+
+
+def snapshot(card: Path, output: Path) -> None:
+    """List immediate siblings only. Never open their files or descend into them."""
+
+    card = card.resolve(strict=True)
+    identity = _identity(card)
+    siblings = {}
+    for entry in sorted(card.parent.iterdir()):
+        if entry != card:
+            info = entry.lstat()
+            siblings[entry.name] = [info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns]
+    with output.open("x", encoding="utf-8") as handle:
+        json.dump({"card": identity, "siblings": siblings}, handle, indent=2)
+        handle.write("\n")
+
+
+def _compare(card: Path, before: Path | None, after: Path | None) -> None:
+    if before is None or after is None:
+        raise ValueError("need both --parent-listing-before and --parent-listing-after")
+    if before.samefile(after):
+        raise ValueError("need two separate snapshots")
+    identity = _identity(card)
+    listings = []
+    for path in (before, after):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("card") != identity:
+            raise ValueError("snapshot does not match this card folder")
+        if not isinstance(data.get("siblings"), dict):
+            raise ValueError("invalid parent listing")
+        listings.append(data["siblings"])
+    if listings[0] != listings[1]:
+        raise ValueError("parent listing changed outside <card-folder>")
+
+
+def _inventory(root: Path, report: Report) -> tuple[set[Path], set[Path]]:
+    files, folders = set(), set()
+
+    def visit(folder: Path) -> None:
+        for path in sorted(folder.iterdir()):
+            relative = path.relative_to(root)
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                folders.add(relative)
+                visit(path)
+            elif stat.S_ISREG(mode):
+                files.add(relative)
+                report.hashes[relative.as_posix()] = sha256_file(path)
+            else:
+                report.listing.append(f"{relative} is a link or special file")
+
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("expected a set folder")
+    visit(root)
+    return files, folders
+
+
+def _audio(root: Path, files: set[Path], errors: list[str]) -> dict[str, int]:
+    """Index only verified files, so no PATH from project text is ever opened."""
+
+    frames = {}
+    for path in sorted(files):
+        if path.parts[0] != "AUDIO":
+            continue
+        try:
+            info = probe(root / path)
+            if info.sample_rate != 44_100:
+                raise ValueError(f"{info.sample_rate} Hz, expected 44100 Hz")
+            if (
+                path.suffix.lower() not in {".wav", ".wave"}
+                or info.container != "wav" or not info.plain_pcm
+                or info.sample_format != "pcm" or info.bits not in (16, 24)
+                or info.channels not in (1, 2) or not info.frames
+            ):
+                raise ValueError("expected a nonempty mono/stereo 16/24-bit PCM WAV")
+            frames["../" + path.as_posix()] = info.frames
+        except (ValueError, OSError) as exc:
+            errors.append(f"{path} - {exc}")
+    if not frames:
+        errors.append("AUDIO has no valid WAV copies")
+    return frames
+
+
+def _sections(data: bytes) -> dict[str, list[dict[str, str]]]:
+    lines = data.decode("ascii").split("\r\n")
+    if lines[-1] or any("\r" in line or "\n" in line for line in lines):
+        raise ValueError("expected CRLF line endings")
+
+    sections = {}
+    section = None
+    for line in lines:
+        if line.startswith("[/"):
+            if section is None or line != f"[/{section}]":
+                raise ValueError("unmatched section boundary")
+            section = None
+        elif line.startswith("[") and line.endswith("]"):
+            if section is not None:
+                raise ValueError("nested section")
+            section = line[1:-1]
+            fields = {}
+            sections.setdefault(section, []).append(fields)
+        elif "=" in line:
+            key, value = line.split("=", 1)
+            if section is None or (key == "PATH" and section != "SAMPLE"):
+                raise ValueError(f"misplaced {key}")
+            if key in fields and key in {"TYPE", "VERSION", "TEMPOx24", "SLOT", "PATH"}:
+                raise ValueError(f"duplicate {key}")
+            fields[key] = value
+    if section is not None or any(len(sections.get(key, [])) != 1 for key in ("META", "SETTINGS")):
+        raise ValueError("missing or incomplete project section")
+    return sections
+
+
+def _project_text(data: bytes, bpm: int, audio: dict[str, int]) -> dict[int, int]:
+    """Return Flex slot to frame count, allowing empty paths only for recorders."""
+
+    sections = _sections(data)
+    meta = sections["META"][0]
+    if meta.get("TYPE") != "OCTATRACK DPS-1 PROJECT" or not meta.get("OS_VERSION"):
+        raise ValueError("invalid project header")
+    if meta.get("VERSION") != "19":
+        raise ValueError("expected VERSION=19")
+    if sections["SETTINGS"][0].get("TEMPOx24") != str(bpm * 24):
+        raise ValueError(f"expected TEMPOx24={bpm * 24}")
+
+    slots = {}
+    for sample in sections.get("SAMPLE", []):
+        number = sample.get("SLOT", "")
+        if len(number) != 3 or not number.isdigit() or sample.get("TYPE") != "FLEX":
+            raise ValueError("invalid Flex slot")
+        slot = int(number)
+        path = sample.get("PATH")
+        if 129 <= slot <= 136 and path == "":
+            continue
+        if slot in slots or not 1 <= slot <= 128:
+            raise ValueError(f"invalid or duplicate slot {number}")
+        if path and "\\" in path:
+            raise ValueError(f"slot {number} PATH contains a backslash")
+        if path not in audio:
+            raise ValueError(f"slot {number} PATH missing or not a 44100 Hz WAV in AUDIO")
+        slots[slot] = audio[path]
+    if not slots:
+        raise ValueError("missing sample assignments")
+    return slots
+
+
+@dataclass(frozen=True)
+class Expectations:
+    """Number of populated patterns at the start of bank 1 and their length."""
+
+    patterns: int = 1
+    steps: int = 64
+    bpm: int = 165
+
+    @property
+    def milestone(self) -> bool:
+        return self.patterns == 1 and self.steps == 64
+
+
+# Page-local LEDs from the milestone break table in docs/project-writer.md.
+_PAGES = ((1, 3, 8, 11, 14), (5, 13, 15), (1, 3, 5, 7, 9, 11, 13, 15))
+
+
+def _flex_slot(data: bytes, part: int, track: int, where: str) -> int:
+    """Compare the active part's working and saved track defaults."""
+
+    slots = []
+    for copy in (part, part + 4):
+        base = 585_430 + copy * 6_331
+        if data[base : base + 4] != b"PART":
+            raise ValueError(f"{where} bad part header")
+        if data[base + 0x2B + track] != 1:
+            raise ValueError(f"{where} missing Flex assignment")
+        slots.append(data[base + 0x2D3 + track * 5 + 1] + 1)
+    if slots[0] != slots[1]:
+        raise ValueError(f"{where} working and saved Flex slots differ")
+    return slots[0]
+
+
+def _bank(data: bytes, first: bool, expect: Expectations, slots: dict[int, int]) -> None:
+    for index in range(16):
+        label = f"pattern {index + 1}"
+        start = 22 + index * 36_588
+        pattern = data[start : start + 36_588]
+        active = first and index < expect.patterns
+        length = expect.steps if active else 16
+        pair = bytes((length, 2))
+        tail = pattern[-12:]
+        if pattern[:8] != b"PTRN" + bytes(4):
+            raise ValueError(f"{label} bad header")
+        if tail[:6] != b"\x00" + pair * 2 + b"\x00":
+            raise ValueError(f"{label} expected length {length}, scale 0x02, Normal mode")
+        if int.from_bytes(tail[-2:], "big") != expect.bpm * 24:
+            raise ValueError(f"{label} expected {expect.bpm} BPM")
+        part = tail[7]
+        if part > 3:
+            raise ValueError(f"{label} invalid part")
+
+        sounding = set()
+        for track in range(8):
+            where = f"{label} track {track + 1}"
+            audio = 8 + track * 2_338
+            midi = 18_712 + track * 2_233
+            if pattern[audio : audio + 4] != b"TRAC" or pattern[midi : midi + 4] != b"MTRA":
+                raise ValueError(f"{where} bad track header")
+            if pattern[audio + 89 : audio + 91] != pair or pattern[midi + 49 : midi + 51] != pair:
+                raise ValueError(f"{where} expected length {length} and scale 0x02")
+
+            # The last mask byte holds steps 1–8, starting at its low bit.
+            trigs = pattern[audio + 9 : audio + 17]
+            mask = int.from_bytes(trigs, "big")
+            if active and expect.milestone and track < 3:
+                page = sum(1 << (step - 1) for step in _PAGES[track])
+                if trigs != page.to_bytes(2, "big") * 4:
+                    raise ValueError(f"{where} trigs differ from the four-bar break")
+            if not mask:
+                continue
+            if not active or mask >> length or (expect.milestone and track >= 3):
+                raise ValueError(f"{where} unexpected sample trig")
+            sounding.add(track)
+            slot = _flex_slot(data, part, track, where)
+            if slots and slot not in slots:
+                raise ValueError(f"{where} unassigned Flex slot {slot:03}")
+            if expect.milestone and slot != track + 1:
+                raise ValueError(f"{where} wrong Flex slot {slot:03}")
+        if active and not {0, 1, 2} <= sounding:
+            raise ValueError(f"{label} needs kick, snare and hat trigs")
+
+
+def _binary(
+    name: str, data: bytes, expect: Expectations, slots: dict[int, int], errors: list[str]
+) -> None:
+    tag, size, version, start = _BINARY[name]
+    if len(data) != size:
+        raise ValueError(f"expected {size} bytes, got {len(data)}")
+    if data[:21] != b"FORM" + bytes(4) + b"DPS1" + tag + bytes(5):
+        errors.append(f"{name} bad header")
+    if data[21] != version:
+        errors.append(f"{name} expected version {version}")
+    stored = int.from_bytes(data[-2:], "big")
+    computed = sum(data[start:-2]) % 65536
+    if stored != computed:
+        errors.append(f"{name} checksum stored {stored:04X}, computed {computed:04X}")
+    if tag == b"BANK":
+        _bank(data, name == "bank01.work", expect, slots)
+    elif tag == b"SAMP":
+        for slot, frames in slots.items():
+            offset = 22 + (slot - 1) * 784
+            if data[offset : offset + 8] != bytes(4) + frames.to_bytes(4, "big"):
+                raise ValueError(f"slot {slot:03} expected trim from 0 to {frames} frames")
+
+
+def _inspect(root: Path, expect: Expectations, report: Report) -> None:
+    files, folders = _inventory(root, report)
+    audio = _audio(root, files, report.listing)
+    if expect.milestone and len(audio) != 3:
+        report.listing.append("expected three milestone WAV copies in AUDIO")
+    projects = [p for p in folders if len(p.parts) == 1 and p.name != "AUDIO"]
+    if len(projects) != 1:
+        raise ValueError("expected one project directory beside AUDIO")
+    project = projects[0]
+    expected = {project / name for name in (*_BINARY, "project.work")}
+    actual = {p for p in files | folders if p.parts[0] != "AUDIO" and p != project}
+    for path in sorted(expected - files):
+        report.listing.append(f"missing {path}")
+    for path in sorted(actual - expected):
+        report.listing.append(f"unexpected {path}")
+
+    slots = {}
+    for name in ("project.work", *_BINARY):
+        relative = project / name
+        if relative not in files:
+            report.project.append(f"cannot check missing {name}")
+            continue
+        try:
+            data = (root / relative).read_bytes()
+            if name == "project.work":
+                slots = _project_text(data, expect.bpm, audio)
+            else:
+                _binary(name, data, expect, slots, report.project)
+        except (OSError, ValueError) as exc:
+            report.project.append(f"{name} - {exc}")
+
+
+def check_set(
+    folder: Path,
+    *,
+    parent_listing_before: Path | None = None,
+    parent_listing_after: Path | None = None,
+    expect: Expectations = Expectations(),
+) -> Report:
+    """Check all three points. A missing comparison cannot pass point 3."""
+
+    report = Report()
+    try:
+        _inspect(folder, expect, report)
+    except (OSError, ValueError) as exc:
+        report.listing.append(str(exc))
+        report.project.append("cannot inspect project")
+    try:
+        _compare(folder.resolve().parent, parent_listing_before, parent_listing_after)
+    except (OSError, ValueError) as exc:
+        report.parent.append(str(exc))
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path, help="set folder (card folder for --snapshot)")
+    parser.add_argument("--snapshot", type=Path, metavar="FILE", help="save parent listing")
+    parser.add_argument("--parent-listing-before", type=Path, metavar="FILE")
+    parser.add_argument("--parent-listing-after", type=Path, metavar="FILE")
+    parser.add_argument("--patterns", type=int, default=1, help="patterns in bank 1 (1–16)")
+    parser.add_argument("--steps", type=int, default=64, help="steps per break (default 64)")
+    parser.add_argument("--bpm", type=int, default=165, help="expected BPM (default 165)")
+    args = parser.parse_args(argv)
+    if args.snapshot:
+        if args.parent_listing_before or args.parent_listing_after:
+            parser.error("take snapshots separately from checking the set")
+        try:
+            snapshot(args.folder, args.snapshot)
+        except (OSError, ValueError) as exc:
+            print(f"FAIL snapshot - {exc}")
+            return 1
+        return 0
+    if not (1 <= args.patterns <= 16 and 1 <= args.steps <= 64 and 30 <= args.bpm <= 300):
+        parser.error("expected 1–16 patterns, 1–64 steps and 30–300 BPM")
+    report = check_set(
+        args.folder,
+        parent_listing_before=args.parent_listing_before,
+        parent_listing_after=args.parent_listing_after,
+        expect=Expectations(args.patterns, args.steps, args.bpm),
+    )
+    for point, errors in (
+        ("1 Folder listing (AUDIO, 26 .work files, no .strd)", report.listing),
+        ("2 Project files and sample paths", report.project),
+        ("3 Parent listing outside <card-folder>", report.parent),
+    ):
+        print("FAIL" if errors else "PASS", point)
+        for error in errors:
+            print(f"  {error}")
+    print("SHA-256  File")
+    for path, digest in sorted(report.hashes.items()):
+        print(f"{digest}  {path}")
+    return 0 if report.passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
