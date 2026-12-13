@@ -31,6 +31,7 @@ def write_lock_bank(
 ) -> WrittenSet:
     """Write 2–16 breaks with Flex sample locks alongside amp VOL (hardware pending).
 
+    Warn about the unverified combination only when a hit needs a sample lock.
     As in write_bank, count=1 always writes the unchanged milestone kit and rhythm.
     """
 

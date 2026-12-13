@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ghostbreak.generator import Break, groove_offsets
 from ghostbreak.project import bank
+from ghostbreak.project.bankwrite import _check_groove
 from ghostbreak.project.card import _break_bank
 from ghostbreak.project.checksum import store_checksum, stored_checksum
 from ghostbreak.project.project_text import FlexSlot, _check_slots, _sample
@@ -249,16 +250,22 @@ def shared_defaults(
 
 def fill_bank(
     original: bytes, patterns: Sequence[int], breaks: Sequence[Break],
-    track_slots: Mapping[int, int], *, groove: float = 0.0, groove_seed: int | None = None,
+    track_slots: Mapping[int, int], *, bars: int = 4,
+    groove: float = 0.0, groove_seed: int | None = None,
 ) -> bytes:
-    # write_existing supplies the bank seed. Standalone breaks carry no seed.
-    timing_seed = 0 if groove_seed is None else groove_seed
-    micro = [
-        groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=number - 1)
-        for number, p in zip(patterns, breaks, strict=True)
-    ]
+    _check_groove(bars, groove)
+    if len(patterns) != len(breaks):
+        raise ValueError("expected one break per selected pattern")
+    micro = None
+    if bars == 4:
+        # write_existing supplies the bank seed. Standalone breaks carry no seed.
+        timing_seed = 0 if groove_seed is None else groove_seed
+        micro = [
+            groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=number - 1)
+            for number, p in zip(patterns, breaks, strict=True)
+        ]
     # The scratch bank's tempo is never copied.
-    generated = _break_bank(120, (p.hits for p in breaks), track_slots, micro=micro)
+    generated = _break_bank(120, (p.hits for p in breaks), track_slots, bars=bars, micro=micro)
     result = bytearray(original)
     for index, number in enumerate(patterns, 1):
         start, source = _pattern(number), _pattern(index)
