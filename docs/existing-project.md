@@ -43,8 +43,12 @@ Pass `card_folder, source, dest_set, rows, source_pool` followed by
   track's defaults. Generated hits then use its existing sound, which
   may differ from the indexed class. All four working Parts and their
   saved copies must agree on one assigned Flex slot with a Flex machine
-  for that protected kit track. Otherwise the run stops before writing
-  to avoid changing an unpicked pattern's sound on playback or Reload Part.
+  for that protected kit track. If you changed a slot on the MKII without
+  using Save Part, a project that previously filled may now fail this
+  check even after SAVE PROJECT. The writer stops before creating the
+  destination so it won't overwrite the sound Reload Part would restore
+  for an unpicked pattern. When copies disagree, the error shows the machine
+  byte and one-based Flex slot for working Part 1 and the first differing copy.
 - Defaults on other tracks, Part names, all other Part parameters, bank
   flags, unpicked patterns and all other banks keep their bytes.
   Existing slots and audio stay even when no longer used.

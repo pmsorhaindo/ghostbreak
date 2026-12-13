@@ -171,14 +171,20 @@ def test_partial_populated_bank_reuses_kit_and_keeps_all_parts(source: WrittenSe
     assert not (source.card / "UNSAFE").exists()
 
 
-@pytest.mark.parametrize(("field", "value"), [(43, 0), (724, 1)])
-def test_protected_track_refuses_saved_part_mismatch(
-    source: WrittenSet, field: int, value: int,
+@pytest.mark.parametrize(("copy", "field", "value", "detail"), [
+    (2, 724, 1, "working Part 3 (1, 002)"),
+    (7, 43, 0, "saved Part 4 (0, 001)"),
+    (7, 724, 1, "saved Part 4 (1, 002)"),
+])
+def test_protected_track_refuses_part_mismatch(
+    source: WrittenSet, copy: int, field: int, value: int, detail: str,
 ) -> None:
-    # Only the last saved Part differs on track 1. Slot 002 is also assigned.
-    _edit(source.project_dir / "bank01.work", 585430 + 7 * 6331 + field, value)
-    with pytest.raises(ValueError, match="unpicked pattern 1 shares track 1"):
+    # Only one copy differs on track 1. Slot 002 is also assigned.
+    _edit(source.project_dir / "bank01.work", 585430 + copy * 6331 + field, value)
+    with pytest.raises(ValueError, match="unpicked pattern 1 shares track 1") as error:
         _fill(source, banks=[1], patterns=[2])
+    assert "working Part 1 (1, 001)" in str(error.value)
+    assert detail in str(error.value)
     assert not (source.card / "FILLED").exists()
 
 
@@ -218,22 +224,39 @@ def test_full_bank_replaces_rhythms_without_reclaiming_slots(source: WrittenSet)
         assert _pattern(data, n)[-9] == 64
 
 
-def test_preflight_accepts_filled_bank_with_percussion(source: WrittenSet) -> None:
-    pool = source.card.parent / "pool"
-    write_pcm_wav(pool / "perc.wav", np.arange(120, dtype=np.int16), 44100)
-    rows = [*ROWS, {"class": "perc", "path": "perc.wav"}]
-    before, after = source.card / "before.json", source.card / "after.json"
-    preflight.snapshot(source.card, before)
-    filled = write_existing(
-        source.card, source.project_dir, "FILLED", rows, pool,
-        banks=[1], patterns=[1, 2], seed=51,
-    )
-    preflight.snapshot(source.card, after)
+def _check_preflight(filled: WrittenSet, before: Path) -> preflight.Report:
+    after = filled.card / "after.json"
+    preflight.snapshot(filled.card, after)
     report = preflight.check_set(
         filled.set_dir, parent_listing_before=before, parent_listing_after=after,
         expect=preflight.Expectations(patterns=2, bpm=137),
     )
     assert report.passed, (report.listing, report.project, report.parent)
+    return report
+
+
+def test_preflight_accepts_shared_kit(source: WrittenSet) -> None:
+    before = source.card / "before.json"
+    preflight.snapshot(source.card, before)
+    filled = _fill(source, banks=[1], patterns=[2])
+    assert not filled.samples
+    report = _check_preflight(filled, before)
+    for pattern in (1, 2):
+        slots = {row.track: row.slot for row in report.trigs if row.pattern == pattern}
+        assert slots == {1: 1, 2: 2, 3: 3}
+
+
+def test_preflight_accepts_filled_bank_with_percussion(source: WrittenSet) -> None:
+    pool = source.card.parent / "pool"
+    write_pcm_wav(pool / "perc.wav", np.arange(120, dtype=np.int16), 44100)
+    rows = [*ROWS, {"class": "perc", "path": "perc.wav"}]
+    before = source.card / "before.json"
+    preflight.snapshot(source.card, before)
+    filled = write_existing(
+        source.card, source.project_dir, "FILLED", rows, pool,
+        banks=[1], patterns=[1, 2], seed=51,
+    )
+    report = _check_preflight(filled, before)
     assert {(row.track, row.slot) for row in report.trigs} == {(1, 4), (2, 5), (3, 6), (4, 7)}
     data = (filled.project_dir / "bank01.work").read_bytes()
     for part in range(8):

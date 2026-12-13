@@ -226,15 +226,21 @@ def shared_defaults(
                 and audio[bank.TRACK_SCALE + 1:] == empty[bank.TRACK_SCALE + 1:]
             ):
                 continue
-            defaults = {(data[m], data[s] + 1) for m, s in _part_default_offsets(track)}
-            machine, slot = next(iter(defaults))
-            if (
-                len(defaults) != 1 or machine != bank.MACHINE_FLEX
-                or slot > 128 or slot not in project.flex
-            ):
+            where = f"unpicked pattern {number} shares track {track + 1}"
+            defaults = [(data[m], data[s] + 1) for m, s in _part_default_offsets(track)]
+            machine, slot = defaults[0]
+            for copy, (other_machine, other_slot) in enumerate(defaults[1:], 1):
+                if (other_machine, other_slot) != defaults[0]:
+                    saved, part = divmod(copy, bank.PART_COUNT // 2)
+                    kind = "saved" if saved else "working"
+                    raise ValueError(
+                        f"{where} with different (machine, Flex slot) values in "
+                        f"working Part 1 ({machine}, {slot:03}) and "
+                        f"{kind} Part {part + 1} ({other_machine}, {other_slot:03})"
+                    )
+            if machine != bank.MACHINE_FLEX or slot > 128 or slot not in project.flex:
                 raise ValueError(
-                    f"unpicked pattern {number} shares track {track + 1} without "
-                    "one assigned Flex default across working and saved Parts"
+                    f"{where} without one assigned Flex default across working and saved Parts"
                 )
             shared[track] = slot
             break
