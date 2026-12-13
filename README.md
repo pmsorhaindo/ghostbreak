@@ -2,6 +2,8 @@
 
 Ghostbreak generates fresh drum breaks as Elektron Octatrack projects, as a rhythmic basis for tracks.
 
+`ghostbreak-index "<pool>"` builds a [private one-shot index](docs/sample-index.md) from folder and file names, with optional label corrections.
+
 The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves sources untouched. See [`docs/sample-import.md`](docs/sample-import.md). The milestone-1 project writer puts those copies on three Flex tracks in one 4-bar break. See [`docs/project-writer.md`](docs/project-writer.md).
 
 ## What it is meant to do
