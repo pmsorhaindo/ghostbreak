@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ghostbreak.generator import generate_bank
+from ghostbreak.generator import generate_phrase_bank
 from ghostbreak.project.bankwrite import _representative
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
@@ -110,6 +110,7 @@ def write_existing(
     banks: Iterable[int],
     patterns: Iterable[int] = range(1, 17),
     seed: int,
+    bars: int = 4,
 ) -> WrittenSet:
     """Copy the source project's whole set and fill one-based banks and patterns."""
     selected = _numbers(banks, "banks")
@@ -128,7 +129,9 @@ def write_existing(
     info = validate_project(files, project)
 
     rhythms = {
-        project / f"bank{n:02}.work": generate_bank(seed + n - 1, count=len(picked))
+        project / f"bank{n:02}.work": generate_phrase_bank(
+            seed + n - 1, count=len(picked), bars=bars
+        )
         for n in selected
     }
     representatives = [_representative(group) for group in rhythms.values()]
@@ -144,7 +147,7 @@ def write_existing(
     assigned = dict(zip(sources, slots, strict=True))
     for path, group in rhythms.items():
         new = {i: assigned[sample] for i, sample in needed[path].items()}
-        files[path] = fill_bank(files[path], picked, group, defaults[path] | new)
+        files[path] = fill_bank(files[path], picked, group, defaults[path] | new, bars=bars)
 
     root = Path(source_pool).resolve()
     if dest.is_relative_to(root):
@@ -193,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dest-set", required=True, help="new set name")
     parser.add_argument("--banks", type=_ranges, required=True, help="e.g. 2,3,5-8")
     parser.add_argument("--patterns", type=_ranges, default="1-16", help="default 1-16")
+    parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4, help="bars per break")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--pool", type=Path, required=True, help="indexed one-shot folder")
     parser.add_argument("--index", type=Path, default=DEFAULT_INDEX)
@@ -205,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("expected a sample index with class and path fields")
         written = write_existing(
             args.card, args.source, args.dest_set, rows, args.pool,
-            banks=args.banks, patterns=args.patterns, seed=args.seed,
+            banks=args.banks, patterns=args.patterns, seed=args.seed, bars=args.bars,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"existing: {exc}", file=sys.stderr)

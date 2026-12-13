@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ghostbreak.generator import Break, generate_bank
+from ghostbreak.generator import Break, generate_phrase_bank
 from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
@@ -61,25 +61,27 @@ def write_bank(
     styles: Sequence[str] | None = None,
     bpm: int = 165,
     os_version: str | None = None,
+    bars: int = 4,
 ) -> WrittenSet:
-    """Write 2–16 generated breaks, or the milestone-1 break for count=1.
+    """Write 1–16 breaks. A single four-bar pattern uses the milestone-1 break.
 
     All patterns share one kit until Part switching is verified on hardware.
     The same seed drives rhythm generation and indexed sample selection.
     """
 
-    patterns = generate_bank(seed, count=count, styles=styles)
-    if count == 1:
+    patterns = generate_phrase_bank(seed, count=count, styles=styles, bars=bars)
+    milestone = count == 1 and bars == 4
+    if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
     if os_version is None:
-        os_version = DEFAULT_OS_VERSION if count == 1 else MODWERK_OS_VERSION
+        os_version = DEFAULT_OS_VERSION if milestone else MODWERK_OS_VERSION
 
     def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
         plan = import_break_samples(
             [_representative(patterns)], rows, source_pool, audio_dir, seed=seed
         )
         track_slots = {item.track: item.slot for item in plan.breaks[0].tracks}
-        bank = _break_bank(bpm, (pattern.hits for pattern in patterns), track_slots)
+        bank = _break_bank(bpm, (pattern.hits for pattern in patterns), track_slots, bars=bars)
         return plan.slots, bank
 
     return _write_set(card_folder, set_name, project_name, bpm, os_version, prepare)

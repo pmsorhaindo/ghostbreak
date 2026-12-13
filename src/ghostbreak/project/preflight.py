@@ -188,7 +188,7 @@ def _project_text(data: bytes, expect: Expectations) -> dict[int, str]:
     settings = sections["SETTINGS"][0]
     if settings.get("TEMPOx24") != str(expect.bpm * 24):
         raise ValueError(f"expected TEMPOx24={expect.bpm * 24}")
-    if expect.patterns > 1 and settings.get("PATTERN_TEMPO_ENABLED") != "0":
+    if expect.generated and settings.get("PATTERN_TEMPO_ENABLED") != "0":
         raise ValueError("expected PATTERN_TEMPO_ENABLED=0")
 
     slots = {}
@@ -215,10 +215,22 @@ class Expectations:
     patterns: int = 1
     steps: int = 64
     bpm: int = 165
+    bars: int = 4
+
+    def __post_init__(self) -> None:
+        if type(self.bars) is not int or self.bars not in (4, 8, 16):
+            raise ValueError("bars must be 4, 8 or 16")
+        if self.bars != 4 and self.steps != 64:
+            raise ValueError("8- and 16-bar breaks require 64 steps")
 
     @property
     def milestone(self) -> bool:
-        return self.patterns == 1 and self.steps == 64
+        return self.patterns == 1 and self.steps == 64 and self.bars == 4
+
+    @property
+    def generated(self) -> bool:
+        """Include single long breaks, preserving custom step checks at 1X."""
+        return self.patterns > 1 or self.bars != 4
 
 
 # Page-local LEDs from the milestone break table in docs/project-writer.md.
@@ -268,12 +280,15 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
     start = 22 + index * 36_588
     pattern = data[start : start + 36_588]
     length = expect.steps if active else 16
-    pair = bytes((length, 2))
+    scale = {4: 2, 8: 4, 16: 5}[expect.bars] if active else 2
+    normal = bytes((length, scale))
+    track_length = length if scale == 2 else 16
+    pair = bytes((track_length, 2))
     tail = pattern[-12:]
     if pattern[:8] != b"PTRN" + bytes(4):
         raise ValueError(f"{label} bad header")
-    if tail[:6] != b"\x00" + pair * 2 + b"\x00":
-        raise ValueError(f"{label} expected length {length}, scale 0x02, Normal mode")
+    if tail[:6] != b"\x00" + pair + normal + b"\x00":
+        raise ValueError(f"{label} expected length {length}, scale 0x{scale:02X}, Normal mode")
     if int.from_bytes(tail[-2:], "big") != expect.bpm * 24:
         raise ValueError(f"{label} expected {expect.bpm} BPM")
     part = tail[7]
@@ -288,7 +303,7 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
         if pattern[audio : audio + 4] != b"TRAC" or pattern[midi : midi + 4] != b"MTRA":
             raise ValueError(f"{where} bad track header")
         if pattern[audio + 89 : audio + 91] != pair or pattern[midi + 49 : midi + 51] != pair:
-            raise ValueError(f"{where} expected length {length} and scale 0x02")
+            raise ValueError(f"{where} expected length {track_length} and scale 0x02")
 
         # The last mask byte holds steps 1–8, starting at its low bit.
         trigs = pattern[audio + 9 : audio + 17]
@@ -306,9 +321,9 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
                 raise ValueError(f"{where} unassigned Flex slot {slot:03}")
             if expect.milestone and slot != track + 1:
                 raise ValueError(f"{where} wrong Flex slot {slot:03}")
-            if expect.patterns > 1:
+            if expect.generated:
                 report.trigs.append(_Track(index + 1, track + 1, slot, mask))
-        if expect.patterns > 1:
+        if expect.generated:
             _check_locks(pattern[audio : audio + 2_338], mask, where)
     if active and not {0, 1, 2} <= sounding:
         raise ValueError(f"{label} needs kick, snare and hat trigs")
@@ -423,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parent-listing-after", type=Path, metavar="FILE")
     parser.add_argument("--patterns", type=int, default=1, help="patterns in bank 1 (1–16)")
     parser.add_argument("--steps", type=int, default=64, help="steps per break (default 64)")
+    parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4, help="bars per break")
     parser.add_argument("--bpm", type=int, default=165, help="expected BPM (default 165)")
     args = parser.parse_args(argv)
     if args.snapshot:
@@ -436,11 +452,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (1 <= args.patterns <= 16 and 1 <= args.steps <= 64 and 30 <= args.bpm <= 300):
         parser.error("expected 1–16 patterns, 1–64 steps and 30–300 BPM")
+    try:
+        expect = Expectations(args.patterns, args.steps, args.bpm, args.bars)
+    except ValueError as exc:
+        parser.error(str(exc))
     report = check_set(
         args.folder,
         parent_listing_before=args.parent_listing_before,
         parent_listing_after=args.parent_listing_after,
-        expect=Expectations(args.patterns, args.steps, args.bpm),
+        expect=expect,
     )
     for point, errors in (
         ("1 Folder listing (AUDIO, 26 .work files, no .strd)", report.listing),
@@ -450,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         print("FAIL" if errors else "PASS", point)
         for error in errors:
             print(f"  {error}")
-    if args.patterns > 1:
+    if expect.generated:
         print("Flex  WAV in AUDIO")
         for slot, path in sorted(report.slots.items()):
             if path.startswith("../AUDIO/") and path.removeprefix("../") in report.hashes:

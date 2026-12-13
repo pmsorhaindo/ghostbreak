@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -152,8 +153,11 @@ def test_copy_preserves_everything_but_selected_records(source: WrittenSet) -> N
         assert new == expected
 
 
-def test_partial_populated_bank_reuses_kit_and_keeps_all_parts(source: WrittenSet) -> None:
-    first = _fill(source, banks=[1], patterns=[2])
+@pytest.mark.parametrize(("bars", "scale"), [(4, 2), (8, 4), (16, 5)])
+def test_partial_populated_bank_reuses_kit_and_keeps_all_parts(
+    source: WrittenSet, bars: int, scale: int,
+) -> None:
+    first = _fill(source, banks=[1], patterns=[2], bars=bars)
     assert not first.samples
     assert first.project_file.read_bytes() == source.project_file.read_bytes()
     before = _tree(source.set_dir)
@@ -164,6 +168,14 @@ def test_partial_populated_bank_reuses_kit_and_keeps_all_parts(source: WrittenSe
     assert old[:22 + 36588] == new[:22 + 36588]
     assert old[22 + 2 * 36588:-2] == new[22 + 2 * 36588:-2]
     assert _pattern(old, 2) != _pattern(new, 2)
+    assert _pattern(new, 2)[-6:] == _pattern(old, 2)[-6:]
+    report = diff_projects(source.project_dir, first.project_dir, max_diffs=0)
+    assert {p for p, r in report["files"].items() if r["status"] != "identical"} == {path.name}
+    pattern = report["facts"][path.name]["saved"]["patterns"][1]
+    assert pattern["master"] == [64, scale] and pattern["mode"] == 0
+    pair = [64 if bars == 4 else 16, 2]
+    assert pattern["per_track_master"] == pair
+    assert pattern["audio"] == pattern["midi"] == [pair] * 8
 
     _edit(source.project_dir / "bank01.work", 585430 + 43, 0)
     with pytest.raises(ValueError, match="unpicked pattern 1 shares track 1"):
@@ -344,16 +356,32 @@ def test_cleanup_after_write_failure(source: WrittenSet, monkeypatch: pytest.Mon
     assert not (source.card / "FILLED").exists()
 
 
-def test_cli(source: WrittenSet, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("options", "scale"), [([], 2), (["--bars", "8"], 4)])
+def test_cli(source: WrittenSet, tmp_path: Path, options: list[str], scale: int) -> None:
     index = tmp_path / "index.json"
     index.write_text(json.dumps(ROWS))
     args = [
         str(source.card), "--source", str(source.project_dir), "--dest-set", "NEW",
         "--banks", "2,3", "--patterns", "4-5,8", "--seed", "51",
-        "--index", str(index), "--pool", str(tmp_path / "pool"),
+        "--index", str(index), "--pool", str(tmp_path / "pool"), *options,
     ]
     assert main(args) == 0
     assert main(args) == 2
     for name in ("bank02.work", "bank03.work"):
         data = (source.card / "NEW" / "TEST" / name).read_bytes()
         assert [i for i in range(1, 17) if _pattern(data, i)[-9] == 64] == [4, 5, 8]
+        assert all(_pattern(data, i)[-8] == scale for i in (4, 5, 8))
+
+
+def test_four_bar_defaults(source: WrittenSet) -> None:
+    # Entire synthetic sets from before the bars option (e3c2a4f).
+    def digest(written: WrittenSet) -> str:
+        result = hashlib.sha256()
+        for path, data in sorted(_tree(written.set_dir).items()):
+            result.update(path.as_posix().encode())
+            result.update(data)
+        return result.hexdigest()
+
+    filled = _fill(source, banks=[2], patterns=[1, 16])
+    assert digest(source) == "bf990287f31b3dac5ddce3c251f6f43d8b0804f4ffc754eb3f5080a2506bbf1e"
+    assert digest(filled) == "67c796572fe24dfa90fd16b076d8b785157f53bc0dbaeae3c8c16979617de2ec"

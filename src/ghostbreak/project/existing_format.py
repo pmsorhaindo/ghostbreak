@@ -249,10 +249,10 @@ def shared_defaults(
 
 def fill_bank(
     original: bytes, patterns: Sequence[int], breaks: Sequence[Break],
-    track_slots: Mapping[int, int],
+    track_slots: Mapping[int, int], *, bars: int = 4,
 ) -> bytes:
     # The scratch bank's tempo is never copied.
-    generated = _break_bank(120, (p.hits for p in breaks), track_slots)
+    generated = _break_bank(120, (p.hits for p in breaks), track_slots, bars=bars)
     result = bytearray(original)
     for index, number in enumerate(patterns, 1):
         start, source = _pattern(number), _pattern(index)

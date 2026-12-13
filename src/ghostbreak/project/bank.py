@@ -253,6 +253,17 @@ def set_four_bar_scale(bank: bytearray, pattern: int) -> None:
     set_pattern_scale(bank, pattern, length=LENGTH_64, scale=SCALE_1X)
 
 
+def set_normal_pair_scale(bank: bytearray, pattern: int, *, bars: int) -> None:
+    """Set only the Normal pair on a blank pattern, as captured in #20."""
+
+    _require_bank(bank)
+    if type(bars) is not int or bars not in (8, 16):
+        raise ValueError("Normal pair only requires 8 or 16 bars")
+    base = _pattern_offset(pattern)
+    bank[base + PATTERN_MASTER_LEN] = LENGTH_64
+    bank[base + PATTERN_MASTER_SCALE] = 4 if bars == 8 else 5
+
+
 def set_sample_trig(bank: bytearray, pattern: int, track: int, step: int) -> None:
     """Set one sample-trig bit. Step 1 is bit 0 of mask byte 7.
 
