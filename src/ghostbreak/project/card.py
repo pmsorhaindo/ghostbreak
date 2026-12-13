@@ -9,6 +9,7 @@ nothing else.
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from ghostbreak.project.bank import (
     set_sample_trig,
     velocity_to_amp_vol,
 )
-from ghostbreak.project.breakbeat import four_bar_break
+from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.checksum import stored_checksum
 from ghostbreak.project.project_text import (
     DEFAULT_OS_VERSION,
@@ -78,6 +79,32 @@ def write_break(
     1.40C project was surveyed.
     """
 
+    sources = (kick, snare, hat)
+
+    def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
+        imported = import_samples(
+            sources, audio_dir, container="wav", dither_seed=_DITHER_SEED
+        )
+        bank = _break_bank(bpm, [four_bar_break()], {0: 1, 1: 2, 2: 3})
+        return imported.samples, bank
+
+    return _write_set(
+        card_folder, set_name, project_name, bpm, os_version, prepare, sources=sources
+    )
+
+
+def _write_set(
+    card_folder: str | Path,
+    set_name: str,
+    project_name: str,
+    bpm: int,
+    os_version: str,
+    prepare: Callable[[Path], tuple[tuple[ImportedSample, ...], bytes]],
+    *,
+    sources: tuple[str | Path, ...] = (),
+) -> WrittenSet:
+    """Create a new set and write the slot-ordered imports and bank from prepare."""
+
     card = _existing_dir(card_folder)
     set_segment = _segment(set_name, "set name")
     project_segment = _segment(project_name, "project name")
@@ -93,7 +120,7 @@ def write_break(
             )
     if set_dir.resolve().parent != card:
         raise CardWriteError("set path escapes the card folder")
-    for source in (kick, snare, hat):
+    for source in sources:
         if not Path(source).is_file():
             raise CardWriteError(f"sample does not exist: {source}")
     # Validate tempo and OS_VERSION before creating any directory.
@@ -113,26 +140,20 @@ def write_break(
         project_dir = set_dir / project_segment
         audio_dir.mkdir()
         project_dir.mkdir()
-        imported = import_samples(
-            (kick, snare, hat),
-            audio_dir,
-            container="wav",
-            dither_seed=_DITHER_SEED,
-        )
+        samples, break_bank = prepare(audio_dir)
         _assert_inside(audio_dir, card)
         slots = tuple(
             FlexSlot(index, sample.project_path)
-            for index, sample in enumerate(imported.samples, start=1)
+            for index, sample in enumerate(samples, start=1)
         )
         text = project_text(bpm=bpm, os_version=os_version, flex_slots=slots)
         markers = flex_markers(
             (slot.slot, sample.frames)
-            for slot, sample in zip(slots, imported.samples, strict=True)
+            for slot, sample in zip(slots, samples, strict=True)
         )
         project_file = project_dir / "project.work"
         project_file.write_bytes(text)
 
-        break_bank = _break_bank(bpm)
         empty = bytes(new_bank(bpm))
         checksums: list[int] = []
         for number in range(1, 17):
@@ -155,21 +176,26 @@ def write_break(
         set_dir=set_dir,
         audio_dir=audio_dir,
         project_dir=project_dir,
-        samples=imported.samples,
+        samples=samples,
         project_file=project_file,
         bank_checksums=tuple(checksums),
     )
 
 
-def _break_bank(bpm: int) -> bytes:
+def _break_bank(
+    bpm: int, patterns: Iterable[tuple[Hit, ...]], track_slots: Mapping[int, int]
+) -> bytes:
     bank = new_bank(bpm, sealed=False)
-    set_four_bar_scale(bank, 0)
-    for hit in four_bar_break():
-        set_sample_trig(bank, 0, hit.track, hit.step)
-        set_amp_volume_plock(
-            bank, 0, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
-        )
-    for track, slot in ((0, 1), (1, 2), (2, 3)):
+    for pattern, hits in enumerate(patterns):
+        set_four_bar_scale(bank, pattern)
+        for hit in hits:
+            if hit.track not in track_slots:
+                continue
+            set_sample_trig(bank, pattern, hit.track, hit.step)
+            set_amp_volume_plock(
+                bank, pattern, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
+            )
+    for track, slot in track_slots.items():
         assign_flex(bank, track, slot)
     seal_bank(bank)
     return bytes(bank)
