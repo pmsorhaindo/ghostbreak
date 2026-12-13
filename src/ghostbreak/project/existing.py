@@ -11,9 +11,8 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ghostbreak.generator import generate_bank
-from ghostbreak.generator.groove import _validate_groove
-from ghostbreak.project.bankwrite import _representative
+from ghostbreak.generator import generate_bank, generate_phrase_bank
+from ghostbreak.project.bankwrite import _representative, _timing_seed
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
 from ghostbreak.project.existing_format import (
@@ -111,14 +110,14 @@ def write_existing(
     banks: Iterable[int],
     patterns: Iterable[int] = range(1, 17),
     seed: int,
+    bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
 ) -> WrittenSet:
     """Copy the source project's whole set and fill one-based banks and patterns."""
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
     selected = _numbers(banks, "banks")
     picked = _numbers(patterns, "patterns")
-    timing_seed = seed if groove_seed is None else groove_seed
-    _validate_groove(timing_seed, groove)
     if Path(card_folder).is_symlink():
         raise CardWriteError("refusing a symbolic link as the card folder")
     card = _existing_dir(card_folder)
@@ -133,7 +132,12 @@ def write_existing(
     info = validate_project(files, project)
 
     rhythms = {
-        project / f"bank{n:02}.work": (n, generate_bank(seed + n - 1, count=len(picked)))
+        project / f"bank{n:02}.work": (
+            n,
+            generate_bank(seed + n - 1, count=len(picked))
+            if type(bars) is int and bars == 4
+            else generate_phrase_bank(seed + n - 1, count=len(picked), bars=bars),
+        )
         for n in selected
     }
     representatives = [_representative(group) for _, group in rhythms.values()]
@@ -150,7 +154,7 @@ def write_existing(
     for path, (n, group) in rhythms.items():
         new = {i: assigned[sample] for i, sample in needed[path].items()}
         files[path] = fill_bank(
-            files[path], picked, group, defaults[path] | new, groove=groove,
+            files[path], picked, group, defaults[path] | new, bars=bars, groove=groove,
             groove_seed=timing_seed + n - 1,
         )
 
@@ -201,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dest-set", required=True, help="new set name")
     parser.add_argument("--banks", type=_ranges, required=True, help="e.g. 2,3,5-8")
     parser.add_argument("--patterns", type=_ranges, default="1-16", help="default 1-16")
+    parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4, help="bars per break")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--pool", type=Path, required=True, help="indexed one-shot folder")
     parser.add_argument("--index", type=Path, default=DEFAULT_INDEX)
@@ -213,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("expected a sample index with class and path fields")
         written = write_existing(
             args.card, args.source, args.dest_set, rows, args.pool,
-            banks=args.banks, patterns=args.patterns, seed=args.seed,
+            banks=args.banks, patterns=args.patterns, seed=args.seed, bars=args.bars,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"existing: {exc}", file=sys.stderr)

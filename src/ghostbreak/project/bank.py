@@ -67,6 +67,8 @@ PATTERN_TEMPO = 0x8EEA
 LENGTH_16 = 0x10
 LENGTH_64 = 0x40
 SCALE_1X = 0x02
+SCALE_HALF = 0x04
+SCALE_QUARTER = 0x05
 
 # Part payload. Machine type is one byte per track. 0 is Static in the empty
 # bank; milestone 1 writes 1 (Flex) on the tracks it uses. The five-byte slot
@@ -251,6 +253,17 @@ def set_four_bar_scale(bank: bytearray, pattern: int) -> None:
     """Set one pattern to 64 steps at 1X. Four bars of 4/4."""
 
     set_pattern_scale(bank, pattern, length=LENGTH_64, scale=SCALE_1X)
+
+
+def set_normal_pair_scale(bank: bytearray, pattern: int, *, bars: int) -> None:
+    """Set only the Normal length and scale, leaving all per-track values intact."""
+
+    _require_bank(bank)
+    if type(bars) is not int or bars not in (8, 16):
+        raise ValueError("Normal pair only requires 8 or 16 bars")
+    base = _pattern_offset(pattern)
+    bank[base + PATTERN_MASTER_LEN] = LENGTH_64
+    bank[base + PATTERN_MASTER_SCALE] = SCALE_HALF if bars == 8 else SCALE_QUARTER
 
 
 def set_sample_trig(bank: bytearray, pattern: int, track: int, step: int) -> None:

@@ -140,7 +140,7 @@ def _tree(root: Path) -> dict[Path, str]:
         (5, 1, Variants(per_pattern=True)),
     ],
 )
-def test_no_variants_matches_write_bank(tmp_path, count, choices, variants) -> None:
+def test_no_variants_matches_write_bank(tmp_path, count, choices, variants, recwarn) -> None:
     rows = _rows(choices)
     root = tmp_path / "pool"
     _library(root, rows)
@@ -148,6 +148,7 @@ def test_no_variants_matches_write_bank(tmp_path, count, choices, variants) -> N
     new = write_lock_bank(
         tmp_path, "NEW", "BANK", rows, root, seed=103, count=count, variants=variants
     )
+    assert not recwarn.list
     assert _tree(new.set_dir) == _tree(old.set_dir)
 
 
