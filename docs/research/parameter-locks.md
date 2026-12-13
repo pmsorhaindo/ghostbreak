@@ -9,7 +9,7 @@ Ranges below describe the controls. W means writer notes, M the manual, H the #6
 | Index | Page | Parameter (FX examples by type) | Status | Source | Manual range or unit |
 | ---: | --- | --- | --- | --- | --- |
 | 0 | Flex SRC | PTCH | **inferred** | W, M A.2 | ±1 octave, integer steps in semitones |
-| 1 | Flex SRC | STRT | **inferred** | W, M A.2, p. 82 | linear start, range unknown, or SL1–SL64 |
+| 1 | Flex SRC | STRT | **inferred** | W, M A.2, §13.2.2 | linear start, range unknown, or SL1–SL64 |
 | 2 | Flex SRC | LEN | **inferred** | W, M A.2 | slices or time, range unknown |
 | 3 | Flex SRC | RATE | **inferred** | W, M A.2 | negative reverses, zero stops, limits unknown |
 | 4 | Flex SRC | RTRG | **inferred** | W, M A.2 | retrigs, range unknown |
@@ -38,8 +38,8 @@ Ranges below describe the controls. W means writer notes, M the manual, H the #6
 | 27 | FX2 | Delay D · BASE | **unknown** | M B.12, C.7 | unknown |
 | 28 | FX2 | Delay E · WDTH | **unknown** | M B.12, C.7 | unknown |
 | 29 | FX2 | Delay F · SEND | **unknown** | M B.12, C.7 | unknown |
-| 30 | Sample | unknown (stayed `0xFF`) | **unknown** | F §12, H | unknown |
-| 31 | Sample | Flex sample lock | **known** | H, M §12.6, p. 28 | Flex sample slots 001–128 |
+| 30 | Sample | Static slot? (**unconfirmed**, stayed `0xFF` on Flex) | **unknown** | F §12, H | unknown |
+| 31 | Sample | Flex sample lock | **known** | H, M §§8, 12.6 | Flex sample slots 001–128 |
 
 ## How to read the map
 
@@ -54,6 +54,13 @@ Target MKII OS 1.40C with the Blank01 Modwerk 0.8.5 baseline
   A07–A09 would change 6–8, A12 would change 15 and A13 would change 9.
   Check those alternatives in A14 too. AMP slot six is N/A in C.7.
   W calls it XVOL, but §11.4.5 restricts XVOL to scenes. Leave 17 alone.
+- **Part defaults.** At Part +291, [bank.py](../../src/ghostbreak/project/bank.py)
+  records the measured empty-bank bytes in `_LFO_AMP_FX_VALUES_DEFAULT`.
+  The first six look like LFO (`20 20 20 00 00 00`), then AMP (`00 7F 7F 40 40 7F`).
+  This supports LFO 6–11 and AMP 12–17 in the lock record, still **inferred**.
+  The inferred defaults are DEP1 and ATK at 0, HOLD and REL at `0x7F`, and
+  VOL fourth in AMP at `0x40`. Check the display for endpoint defaults before
+  choosing step 9, especially on A07–A09 and A12.
 - **Machine.** The break writer uses Flex only. SRC 0–5 depend on the machine
   (§11.4.3, Appendix A). Static has the same six MAIN labels as Flex, with
   unknown lock encoding. Thru has input selectors and levels, Neighbor has
@@ -76,6 +83,9 @@ Target MKII OS 1.40C with the Blank01 Modwerk 0.8.5 baseline
   clear for ordinary p-locked sample trigs. Check +17 (trigless) and +25
   independently. Static and combined locks remain untested. [Micro-timing](microtiming-encoding.md)
   has separate two-byte records at track +2210, including TRIG COUNT.
+- **Later Static capture.** F §12 reports two **unconfirmed** hypotheses.
+  Compare indices 30 and 31 to distinguish a separate Static slot at 30
+  (octapy) from a shared slot at 31 (Manager).
 
 ## What the capture must settle
 
@@ -108,7 +118,13 @@ other FX controls and alternate SETUP modes remain outside this session.
 
 ## One MKII session for Michael (#67)
 
-Staged blank project, bank A, 120 BPM, 16-step patterns at 1X, Flex 001 kick / 002 snare / 003 hat on T1-T3, T1 sample trigs on steps 1, 5, 9, 13 in A01-A14 (pre-placed), A15 has no trigs, A16 is the untouched control. One parameter per pattern. Per pattern: step 1 = lock to the minimum, step 5 = lock to the maximum, step 9 = lock to a value about halfway between default and maximum (note the exact display), step 13 left unlocked (in-pattern control). Michael notes the displayed text for every lock. One SAVE PROJECT at the end, then USB mode.
+Staged blank project, bank A, 120 BPM, 16-step patterns at 1X, Flex 001 kick / 002 snare / 003 hat on T1-T3, T1 sample trigs on steps 1, 5, 9, 13 in A01-A14 (pre-placed), A15 has no trigs, A16 is the untouched control.
+
+For A01–A13, lock one parameter per pattern. Use minimum on step 1, maximum
+on step 5 and halfway between default and maximum on step 9. **If the default
+is either endpoint, use halfway between minimum and maximum on step 9.**
+Leave step 13 unlocked except on A01. Michael notes the displayed text for
+every lock. One SAVE PROJECT at the end, then USB mode.
 
 | Pattern | One parameter locked on T1 | Page | Expected index (status) |
 | --- | --- | --- | --- |
@@ -125,31 +141,35 @@ Staged blank project, bank A, 120 BPM, 16-step patterns at 1X, Flex 001 kick / 0
 | A11 | FX1 filter resonance (Q) | FX1 | within 18-23 (unknown which) |
 | A12 | LFO depth, DEP1 | LFO | 9 (inferred) |
 | A13 | AMP VOL | AMP | 15 (writer-assumed) |
-| A14 | Lock combined with a sample lock on the same step: step 1 sample lock 002 + PTCH max; step 5 sample lock 003 + VOL min; step 9 sample lock 002 + REL max; step 13 unlocked | SRC+AMP | 0/14/15 plus 31 |
-| A15 | OPTIONAL lock trig with no sample (trigless lock): one parameter lock on an empty step, to see mask +17/+25 | any | masks +17/+25 |
+| A14 | Step 1 sample lock 002 + PTCH max, step 5 sample lock 003 + VOL min, step 9 sample lock 002 + clearly non-default REL from A09 step 9 (log exact value), step 13 unlocked | SRC+AMP | 0/14/15 plus 31 |
+| A15 | OPTIONAL dim green lock trig with one parameter lock on an empty step | any | masks +17/+25 |
 | A16 | untouched control | none | none |
 
 ### Run sheet
 
-1. Keep the staged original private under `<card-folder>`. Load a copy on the
-   spare card. Log the OS, T1 defaults, FX types, SRC and AMP SETUP, and
-   LFO1 target. Leave the Part unchanged. SETUP controls cannot be locked.
+1. The owner sets T1 FX1 to Multi Mode Filter and records the type when
+   staging. Keep the original private under `<card-folder>`. Michael loads a
+   spare-card copy and logs both FX types, OS, T1 defaults, SRC and AMP SETUP
+   and LFO1 target. Leave the Part unchanged. SETUP controls cannot be locked.
 2. Select T1 in GRID RECORDING. To lock a value, hold its [TRIG] and
    turn the relevant DATA ENTRY knob. Verify the inverted display (§12.5).
    Log pattern, step, label and exact text, including signs and special values.
-   If default equals maximum, log the duplicate. Flag any unavailable lock.
+   If the default equals MIN or MAX, set **step 9 halfway between MIN and MAX**.
+   At a default-valued endpoint, turn away and back and log whether the lock
+   indication persists. Flag any unavailable lock.
 3. Apply the table to A01–A09. On A01 step 13 turn PTCH away and back to
    default while holding [TRIG]. Check whether the display still shows a lock.
    Leave step 13 alone elsewhere.
 4. For A10 use **BASE** with WIDTH unchanged. For A11 use **Q** on MAIN.
-   WIDTH sets the gap between cutoffs. If FX1 is not the Multi Mode Filter,
-   log the mismatch and skip these two rows to preserve the shared Part.
+   Only if FX1 differs from the staged filter at load, log the mismatch
+   and skip A10–A11 to preserve the shared Part.
    Complete A12 and A13 as listed.
 5. On A14 hold [TRIG], select the slot with LEVEL and confirm with [YES]
    (§12.6). Add the indicated parameter lock on that same trig. Check both.
-6. Optional A15 only, use [FUNC] + [TRIG] on an empty step, then lock one
-   parameter. Log the step and dim green **lock trig**. A bright green
-   **trigless trig** also triggers LFOs and FX envelopes (§§12.4.3–4).
+6. On optional A15, place a dim green **lock trig** with [FUNC] + [TRIG]
+   on an empty step and lock one parameter. Log the step, colour and trig
+   type actually shown, even if it is a bright green **trigless trig**
+   (§§12.4.3–4).
 7. Leave A16 untouched. Perform **one SAVE PROJECT**, enter USB mode and
    copy the save back separately under `<card-folder>`.
 8. [Diff](../roundtrip-diff.md) staged and saved `bank01.work`. Check the
@@ -157,13 +177,14 @@ Staged blank project, bank A, 120 BPM, 16-step patterns at 1X, Flex 001 kick / 0
    `track = 22 + 36588 × (pattern number − 1) + 8`. Record every changed
    index and hex pair, plus all eight bytes of each mask (+9, +17, +25).
    Treat diff labels as predictions. Compare A14 steps 1/5/9 with A01 step 5,
-   A13 step 1 and A09 step 5 respectively, checking 30 and 31 separately.
+   A13 step 1 and A09 step 9 respectively, checking 30 and 31 separately.
    A15 alone cannot establish both green trig types' mask rules.
 
 ## Sources and provenance
 
 - **M** — Elektron [Octatrack MKII User Manual, OS 1.40C](https://www.elektron.se/wp-content/uploads/2026/08/Octatrack-MKII-User-Manual_ENG_OS1.40C_260827.pdf),
-  §§11.4, 12.4–12.6 (pp. 57–62, 66–68), Appendix A (pp. 117–121),
+  §8 (slot counts, p. 28), §§11.4, 12.4–12.6 (pp. 57–62, 66–68),
+  §13.2.2 (slice labels, p. 82), Appendix A (pp. 117–121),
   B.2–3, B.12 (pp. 123–124, 133) and C.7 (pp. 139–140).
 - **W** — [Project writer](../project-writer.md), including open assumptions,
   [bank writer](../bank-writer.md) and [AMP REL notes](parts-vs-sample-locks.md).
