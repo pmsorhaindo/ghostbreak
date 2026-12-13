@@ -16,5 +16,17 @@ The Modwerk 0.8.5 Blank01 reference is separate from the stock 1.40C check.
    keep their sounds and trigs, and original slots and arrangements remain.
 5. Stop playback and wait for card activity to finish. Power-cycle, load
    the filled copy again with CHANGE PROJECT and repeat steps 2–4.
-   Avoid RELOAD PROJECT or Reload Part during this check. Saved snapshots
-   and saved Parts still hold the previous material.
+   Prefer CHANGE PROJECT to RELOAD PROJECT because the copied `.strd`
+   snapshots still hold the previous material.
+6. **Michael's hardware check for Reload Part.** On a picked pattern,
+   note the new Flex assignments. Temporarily change one filled track's
+   slot without saving, then use Reload Part. Expect the new kit to
+   return, including percussion if used. Check the slots and play the
+   pattern again. Record whether Reload Part was available and whether
+   the expected sounds returned. This is unverified on MKII OS 1.40C.
+
+   For bank 2, Part 1, keep separate private copies of `bank02.work`
+   from before and after Reload Part. Record the before and after values
+   at bank offset `0x9B4B2` and working Part 1 offset `+0x1B`, even if
+   unchanged. Note any sync or save between captures. Both bytes have
+   [unknown meanings](existing-project.md#saved-parts-and-project-snapshots).
