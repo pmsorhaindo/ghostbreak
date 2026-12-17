@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
+from scipy.ndimage import maximum_filter1d
 
 from ghostbreak.envelope import measure_envelope
 from ghostbreak.onset import detect
@@ -22,6 +23,8 @@ from ghostbreak.samples.resample import TARGET_RATE
 from ghostbreak.timbre import measure_timbre
 
 _FADE_S = 0.005
+# Longer than half a cycle at 25 Hz, below any drum fundamental we trim.
+_HOLD_S = 0.020
 _TRIM_FLOOR_MARGIN_DB = 6.0
 _TRIM_PEAK_DB = -60.0
 _TRIM_GUARD_DB = -40.0
@@ -96,8 +99,9 @@ class ProcessingRecord:
 def trim_tail(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> TailTrim:
     """Cut after the last loud frame or at −60 dB, with a 5 ms raised-cosine fade.
 
-    Never trims before the −40 dB crossing after the peak. The noise floor
-    comes from ``measure_envelope``.
+    Never trims before the −40 dB crossing after the peak. Crossings use a
+    20 ms forward-hold envelope so zero crossings in bipolar audio do not
+    count. The noise floor comes from ``measure_envelope``.
     """
 
     audio = _as_framed(samples)
@@ -120,13 +124,19 @@ def trim_tail(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> TailTrim:
     if peak <= 0.0:
         raise ValueError("cannot trim_tail a silent file")
 
+    # Instantaneous |x| touches zero twice per cycle, which would read as
+    # every threshold at once. The hold envelope looks forward over a window
+    # longer than a half cycle of the lowest drum fundamental, so a crossing
+    # is the first point where nothing louder follows within that window.
+    hold = _forward_hold(mono, max(1, int(round(_HOLD_S * sample_rate))))
+
     peak_db = 20.0 * math.log10(peak)
     floor_gate_db = peak_db + floor_db + _TRIM_FLOOR_MARGIN_DB
     floor_gate = 10.0 ** (floor_gate_db / 20.0)
     minus_60 = peak * 10.0 ** (_TRIM_PEAK_DB / 20.0)
     minus_40 = peak * 10.0 ** (_TRIM_GUARD_DB / 20.0)
 
-    after_peak = mono[peak_idx:]
+    after_peak = hold[peak_idx:]
     guard_rel = np.flatnonzero(after_peak <= minus_40)
     if not guard_rel.size:
         raise ValueError("cannot trim_tail before a −40 dB crossing exists")
@@ -159,6 +169,14 @@ def trim_tail(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> TailTrim:
         fade_length_frames=fade_length,
         noise_floor_db=floor_db,
         guard_frame=guard_frame,
+    )
+
+
+def _forward_hold(level: np.ndarray, window: int) -> np.ndarray:
+    """``out[n] = max(level[n : n + window])``, zero past the end."""
+
+    return maximum_filter1d(
+        level, size=window, origin=-(window // 2), mode="constant", cval=0.0
     )
 
 

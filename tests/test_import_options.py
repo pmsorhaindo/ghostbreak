@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ghostbreak.envelope import measure_envelope
 from ghostbreak.samples.audio import read_audio
 from ghostbreak.samples.pool import import_samples
 from ghostbreak.samples.process import (
@@ -137,6 +138,73 @@ def test_trim_tail_never_before_minus_40_with_high_floor(tmp_path: Path) -> None
     assert result.samples[0].processing.trim_frame is not None
     assert result.samples[0].processing.trim_frame >= trimmed.guard_frame
     assert result.samples[0].frames >= trimmed.guard_frame
+
+
+def _decaying_sine(
+    seconds: float, tau: float, freq: float, peak: float = 0.5, phase: float = 0.0
+) -> np.ndarray:
+    t = np.arange(int(round(seconds * TARGET_RATE))) / TARGET_RATE
+    return peak * np.exp(-t / tau) * np.sin(2 * np.pi * freq * t + phase)
+
+
+def _kick_chirp(seconds: float, tau: float, peak: float = 0.5) -> np.ndarray:
+    """Pitch drop from 150 Hz to 45 Hz under an exponential amplitude decay."""
+
+    t = np.arange(int(round(seconds * TARGET_RATE))) / TARGET_RATE
+    phase = 2 * np.pi * (45.0 * t + 105.0 * 0.03 * (1.0 - np.exp(-t / 0.03)))
+    return peak * np.exp(-t / tau) * np.sin(phase)
+
+
+@pytest.mark.parametrize(
+    ("name", "signal", "tau", "tolerance_ms"),
+    [
+        ("sine_100hz", _decaying_sine(1.2, 0.08, 100.0), 0.08, 6.0),
+        ("sine_100hz_cosine_phase", _decaying_sine(1.2, 0.08, 100.0, phase=np.pi / 2), 0.08, 6.0),
+        ("sine_50hz", _decaying_sine(1.5, 0.08, 50.0), 0.08, 11.0),
+        ("kick_chirp", _kick_chirp(1.0, 0.06), 0.06, 12.0),
+    ],
+)
+def test_trim_tail_bipolar_follows_envelope_not_zero_crossings(
+    tmp_path: Path, name: str, signal: np.ndarray, tau: float, tolerance_ms: float
+) -> None:
+    sr = TARGET_RATE
+    expected_40 = tau * np.log(10.0 ** (40.0 / 20.0))
+    expected_60 = tau * np.log(10.0 ** (60.0 / 20.0))
+    tolerance = int(round(tolerance_ms / 1000.0 * sr))
+
+    trimmed = trim_tail(signal, sr)
+
+    # The bug cut at the first zero crossing after the peak, a few ms in.
+    assert trimmed.trim_frame / sr > 0.5 * expected_40
+    # The cut sits on the -60 dB envelope point, within half a cycle.
+    assert abs(trimmed.trim_frame - round(expected_60 * sr)) <= tolerance
+    # And never before the -40 dB envelope crossing.
+    assert trimmed.guard_frame >= round(expected_40 * sr) - tolerance
+    assert trimmed.trim_frame >= trimmed.guard_frame
+    assert trimmed.fade_length_frames == int(round(0.005 * sr))
+    # The tail energy past the cut is below -60 dB of the peak (pre-fade).
+    peak = float(np.max(np.abs(signal)))
+    assert float(np.max(np.abs(signal[trimmed.trim_frame :]))) <= peak * 10 ** (-60 / 20) * 1.01
+
+    source = tmp_path / f"{name}.wav"
+    _write_mono(source, signal)
+    result = import_samples([source], _pool(tmp_path), trim_tail=True)
+    proc = result.samples[0].processing
+    assert proc.trim_frame is not None
+    assert abs(proc.trim_frame - round(expected_60 * sr)) <= tolerance
+    assert result.samples[0].frames == proc.trim_frame
+
+
+def test_trim_tail_bipolar_matches_measure_envelope_minus_40() -> None:
+    signal = _decaying_sine(1.2, 0.08, 100.0)
+    envelope = measure_envelope(signal, TARGET_RATE)
+    assert envelope.decay_40db_s is not None
+    trimmed = trim_tail(signal, TARGET_RATE)
+    # Agrees with measure_envelope's -40 dB time to within one half cycle.
+    assert trimmed.guard_frame / TARGET_RATE == pytest.approx(
+        envelope.decay_40db_s, abs=0.006
+    )
+    assert trimmed.trim_frame / TARGET_RATE > envelope.decay_40db_s
 
 
 def test_fold_mono_l_equals_r_folds(tmp_path: Path) -> None:
