@@ -572,6 +572,120 @@ def test_forced_reuse_reported_with_single_kick() -> None:
     assert _sha("only-kick") in result.forced_reuse["kick"]
 
 
+def test_independent_snare_freshness_when_kick_exhausted() -> None:
+    """1 kick + 2 snares + 2 hats: snares stay distinct; only kick is forced."""
+
+    rows = [
+        _row(
+            digest=_sha("only-kick"),
+            path="pool/kick.wav",
+            sample_class="kick",
+            family="bright-clean",
+        ),
+        _row(
+            digest=_sha("snare-best"),
+            path="pool/snare_best.wav",
+            sample_class="snare",
+            family="bright-clean",
+            spectral_centroid_hz=3400.0,
+            early_crest_db=15.0,
+        ),
+        _row(
+            digest=_sha("snare-other"),
+            path="pool/snare_other.wav",
+            sample_class="snare",
+            family="bright-clean",
+            spectral_centroid_hz=2800.0,
+            early_crest_db=11.0,
+        ),
+        _row(
+            digest=_sha("hat-a"),
+            path="pool/hat_a.wav",
+            sample_class="hat",
+            family="bright-clean",
+        ),
+        _row(
+            digest=_sha("hat-b"),
+            path="pool/hat_b.wav",
+            sample_class="hat",
+            family="bright-clean",
+            spectral_centroid_hz=9500.0,
+        ),
+        _row(
+            digest=_sha("perc-a"),
+            path="pool/perc_a.wav",
+            sample_class="perc",
+            family="bright-clean",
+        ),
+    ]
+    cal = _calibration_for(rows)
+    breaks = _wide_breaks()
+    preset = load_preset("DnB")
+    result = build_kits(breaks, rows, preset, n=2, seed=17, calibration=cal)
+    assert len(result.kits) == 2
+    snares = {built.kit.core["snare"].sha256 for built in result}
+    assert snares == {_sha("snare-best"), _sha("snare-other")}
+    assert "snare" not in result.forced_reuse
+    assert "kick" in result.forced_reuse
+    assert result.forced_reuse["kick"] == (_sha("only-kick"),)
+
+
+def test_empty_perc_pool_raises_value_error_naming_perc() -> None:
+    rows = [
+        _row(
+            digest=_sha("k"),
+            path="x/kick.wav",
+            sample_class="kick",
+            family="bright-clean",
+        ),
+        _row(
+            digest=_sha("s"),
+            path="x/snare.wav",
+            sample_class="snare",
+            family="bright-clean",
+        ),
+        _row(
+            digest=_sha("h"),
+            path="x/hat.wav",
+            sample_class="hat",
+            family="bright-clean",
+        ),
+        # Perc exists but fails the tight decay gate.
+        _row(
+            digest=_sha("p-long"),
+            path="x/perc.wav",
+            sample_class="perc",
+            family="bright-clean",
+            decay_20db_s=0.40,
+        ),
+    ]
+    cal = _calibration_for(rows)
+    # 2-step perc gaps at 172 BPM → k*gap ≈ 0.26 s; 400 ms perc fails.
+    breaks = [
+        Break(
+            style="DnB",
+            bpm_hint=172,
+            hits=(
+                Hit(0, 1, 120),
+                Hit(0, 17, 110),
+                Hit(1, 5, 120),
+                Hit(1, 21, 110),
+                Hit(2, 1, 90),
+                Hit(2, 9, 80),
+                Hit(3, 3, 70),
+                Hit(3, 5, 70),
+            ),
+        )
+    ]
+    preset = load_preset("DnB")
+    with pytest.raises(ValueError, match=r"role 'perc'.*decay_rejected") as exc:
+        build_kits(breaks, rows, preset, n=1, seed=1, calibration=cal)
+    message = str(exc.value)
+    assert "pool=" in message
+    assert "one_shot_rejected=" in message
+    assert "decay_rejected=" in message
+
+
 def test_empty_hat_pool_raises_value_error_naming_hat() -> None:
     rows = [
         _row(

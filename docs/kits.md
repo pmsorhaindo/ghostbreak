@@ -110,9 +110,9 @@ forced = result.forced_reuse  # kick/snare sha256s reused only when the pool for
    The gap comes from the actual breaks. Step length is `15/BPM` seconds at
    1X. 1/2X and 1/4X apply once #66 pattern scales exist; until then, 1X only.
 
-An empty surviving **core** role (`kick`, `snare`, `hat`) raises `ValueError`
-naming the role and the gate counts. Missing variant candidates leave a
-core-only kit with no error. Default ghost-snare policy
+An empty surviving **core** role (`kick`, `snare`, `hat`, `perc`) raises
+`ValueError` naming the role and the gate counts. Missing variant candidates
+leave a core-only kit with no error. Default ghost-snare policy
 `same_snare_low_vol` needs no extra Flex slot.
 
 ### Order and search

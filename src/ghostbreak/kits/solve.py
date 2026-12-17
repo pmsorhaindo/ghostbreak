@@ -489,12 +489,19 @@ def mmr_select(
     forced: dict[str, list[str]] = {"kick": [], "snare": []}
 
     while len(selected) < n and remaining:
-        prefer_fresh = any(_reuse_allowed(candidate, used) for candidate in remaining)
+        # Prefer candidates that avoid reusing a kick or snare while that role
+        # still has an unused hash in the remaining pool. Roles are independent:
+        # exhausting kicks must not drop the snare-freshness constraint.
+        preferred = [
+            index
+            for index, candidate in enumerate(remaining)
+            if _avoids_unnecessary_reuse(candidate, used, remaining)
+        ]
+        pool_indexes = preferred or list(range(len(remaining)))
         best_index = None
         best_key: tuple[float, str] | None = None
-        for index, candidate in enumerate(remaining):
-            if prefer_fresh and not _reuse_allowed(candidate, used):
-                continue
+        for index in pool_indexes:
+            candidate = remaining[index]
             relevance = candidate.scores.total
             if not selected:
                 diversity_pen = 0.0
@@ -535,7 +542,8 @@ def build_kits(
     Candidates are filtered to ``one_shot`` rows and the per-pattern decay
     gate. Core roles are filled in order kick → snare → hat → perc; variant
     roles are attempted last and omitted when none survive. An empty surviving
-    core role raises ``ValueError`` naming the role and gate counts.
+    core role (including perc) raises ``ValueError`` naming the role and gate
+    counts; only missing variant candidates leave a core-only kit.
     """
 
     if isinstance(seed, bool) or not isinstance(seed, int):
@@ -558,7 +566,8 @@ def build_kits(
     index_hash = _index_hash(features)
 
     pools, gate_counts = _gated_pools(features, breaks, preset.k)
-    for role in ("kick", "snare", "hat"):
+    # Core roles (including perc) must have survivors; only variants may be absent.
+    for role in _CORE_ORDER:
         if not pools.get(role):
             counts = gate_counts[role]
             raise ValueError(
@@ -567,19 +576,9 @@ def build_kits(
                 f"decay_rejected={counts.decay}"
             )
 
-    # Optional perc: kits may omit it when the pool is empty after gates.
     beam: list[dict[str, Mapping[str, Any]]] = [{}]
     for role in _CORE_ORDER:
-        candidates = pools.get(role, [])
-        if role == "perc" and not candidates:
-            continue
-        if not candidates:
-            counts = gate_counts[role]
-            raise ValueError(
-                f"no surviving candidates for role {role!r}: "
-                f"pool={counts.pool}, one_shot_rejected={counts.one_shot}, "
-                f"decay_rejected={counts.decay}"
-            )
+        candidates = pools[role]
         beam = _expand_beam(
             beam,
             role,
@@ -840,10 +839,20 @@ def _assignment_to_kit(
     )
 
 
-def _reuse_allowed(candidate: BuiltKit, used: Mapping[str, set[str]]) -> bool:
-    kick = candidate.kit.core["kick"].sha256
-    snare = candidate.kit.core["snare"].sha256
-    return kick not in used["kick"] and snare not in used["snare"]
+def _avoids_unnecessary_reuse(
+    candidate: BuiltKit,
+    used: Mapping[str, set[str]],
+    remaining: Sequence[BuiltKit],
+) -> bool:
+    """False when ``candidate`` reuses a kick/snare that still has a fresh option."""
+
+    for role in ("kick", "snare"):
+        digest = candidate.kit.core[role].sha256
+        if digest not in used[role]:
+            continue
+        if any(other.kit.core[role].sha256 not in used[role] for other in remaining):
+            return False
+    return True
 
 
 def _signature_similarity(a: Sequence[float], b: Sequence[float]) -> float:
