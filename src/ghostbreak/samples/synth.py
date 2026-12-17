@@ -24,6 +24,8 @@ BIT_DEPTH = 24
 # Acceptance ceiling for written and in-memory hits.
 PEAK_CEILING_DBTP = -0.5
 PEAK_CEILING = 10 ** (PEAK_CEILING_DBTP / 20.0)
+# Headroom for 24-bit rounding, so decoded WAVs stay under the ceiling too.
+PEAK_TARGET = PEAK_CEILING - 1e-5
 
 VOICES = (
     "kick",
@@ -81,6 +83,7 @@ def render_voice(role: str, seed: int, family: str | FamilyParams) -> np.ndarray
 
     if role not in _ROLE_IDS:
         raise ValueError(f"unknown role {role!r}; choose from {', '.join(VOICES)}")
+    _check_seed(seed)
     params = family if isinstance(family, FamilyParams) else family_params(family)
     rng = _voice_rng(seed, role)
     mono = _dry_voice(role, rng)
@@ -91,6 +94,7 @@ def render_voice(role: str, seed: int, family: str | FamilyParams) -> np.ndarray
 def render_kit(family: str, seed: int) -> dict[str, np.ndarray]:
     """Render every voice for ``family`` at ``seed``."""
 
+    _check_seed(seed)
     params = family_params(family)
     return {role: render_voice(role, seed, params) for role in VOICES}
 
@@ -102,6 +106,7 @@ def write_kit(folder: str | Path, family: str, seed: int) -> Path:
     with no dither, so the same seed reproduces byte-identical files.
     """
 
+    _check_seed(seed)
     params = family_params(family)
     out = Path(folder)
     out.mkdir(parents=True, exist_ok=True)
@@ -133,6 +138,11 @@ def write_kit(folder: str | Path, family: str, seed: int) -> Path:
     return manifest
 
 
+def _check_seed(seed: int) -> None:
+    if int(seed) < 0:
+        raise ValueError("seed must be a non-negative integer")
+
+
 def _voice_rng(seed: int, role: str) -> np.random.Generator:
     sequence = np.random.SeedSequence([int(seed), _ROLE_IDS[role]])
     return np.random.default_rng(sequence)
@@ -154,7 +164,16 @@ def _normalize(signal: np.ndarray, peak: float = 0.9) -> np.ndarray:
     return signal * (peak / max_abs)
 
 
+# Every dry voice ends in a raised-cosine fade, so none is cut off mid-decay.
+_FADE_OUT_S = {"clap": 0.06, "rim": 0.02}
+_DEFAULT_FADE_OUT_S = 0.04
+
+
 def _dry_voice(role: str, rng: np.random.Generator) -> np.ndarray:
+    return _fade_out(_raw_voice(role, rng), _FADE_OUT_S.get(role, _DEFAULT_FADE_OUT_S))
+
+
+def _raw_voice(role: str, rng: np.random.Generator) -> np.ndarray:
     if role == "kick":
         return _kick(rng)
     if role == "snare":
@@ -185,7 +204,7 @@ def _kick(rng: np.random.Generator) -> np.ndarray:
     click = rng.standard_normal(click_t.size) * _exp_decay(click_t, 0.0018)
     click = _highpass(click, 2500.0)
     out = body
-    out[: click.size] += 0.35 * click
+    out[: click.size] += 0.12 * click
     return _normalize(out)
 
 
@@ -202,7 +221,7 @@ def _snare(
     body = np.sin(2 * np.pi * tone_hz * t) * _exp_decay(t, body_tau)
     noise = rng.standard_normal(t.size) * _exp_decay(t, noise_tau)
     noise = _bandpass(noise, 800.0, 6500.0)
-    return _normalize(level * (0.45 * body + 0.9 * noise))
+    return level * _normalize(0.45 * body + 0.9 * noise)
 
 
 def _hat(rng: np.random.Generator, *, tau: float, metallic: bool) -> np.ndarray:
@@ -217,7 +236,7 @@ def _hat(rng: np.random.Generator, *, tau: float, metallic: bool) -> np.ndarray:
             square = np.sign(np.sin(2 * np.pi * freq * t))
             partials += square * (0.55**index)
         noise = rng.standard_normal(t.size)
-        signal = 0.65 * partials + 0.45 * noise
+        signal = 0.3 * partials + 1.0 * noise
     else:
         signal = rng.standard_normal(t.size)
     signal = _highpass(signal, 4500.0) * _exp_decay(t, tau)
@@ -225,16 +244,16 @@ def _hat(rng: np.random.Generator, *, tau: float, metallic: bool) -> np.ndarray:
 
 
 def _rim(rng: np.random.Generator) -> np.ndarray:
-    t = _seconds(0.12)
+    t = _seconds(0.06)
     tone_hz = float(rng.uniform(780.0, 980.0))
-    tone = np.sin(2 * np.pi * tone_hz * t) * _exp_decay(t, 0.012)
+    tone = np.sin(2 * np.pi * tone_hz * t) * _exp_decay(t, 0.01)
     click = rng.standard_normal(t.size) * _exp_decay(t, 0.004)
     click = _bandpass(click, 1200.0, 7000.0)
     return _normalize(0.55 * tone + 0.8 * click)
 
 
 def _clap(rng: np.random.Generator) -> np.ndarray:
-    duration = 0.35
+    duration = 0.14
     frames = int(round(duration * SAMPLE_RATE))
     out = np.zeros(frames, dtype=np.float64)
     bursts = int(rng.integers(3, 5))
@@ -248,13 +267,13 @@ def _clap(rng: np.random.Generator) -> np.ndarray:
         end = min(frames, start + length)
         out[start:end] += burst[: end - start]
     tail_t = np.arange(frames) / SAMPLE_RATE
-    tail = rng.standard_normal(frames) * _exp_decay(tail_t, 0.055)
+    tail = rng.standard_normal(frames) * _exp_decay(tail_t, 0.03)
     tail = _bandpass(tail, 500.0, 4500.0)
-    # Delay the sustained noise so the bursts remain the attack.
-    delay = int(round(0.035 * SAMPLE_RATE))
+    # Start the tail inside the bursts so there is no valley to decay through.
+    delay = int(round(0.01 * SAMPLE_RATE))
     delayed = np.zeros_like(out)
     delayed[delay:] = tail[:-delay]
-    return _normalize(out + 0.35 * delayed)
+    return _normalize(out + 0.7 * delayed)
 
 
 def _shaker(rng: np.random.Generator) -> np.ndarray:
@@ -271,26 +290,52 @@ def _shaker(rng: np.random.Generator) -> np.ndarray:
 def _apply_family(
     mono: np.ndarray, params: FamilyParams, rng: np.random.Generator
 ) -> np.ndarray:
-    signal = np.asarray(mono, dtype=np.float64)
+    signal = _fade_in(np.asarray(mono, dtype=np.float64))
     if params.saturation > 0:
-        drive = 1.0 + params.saturation
-        signal = np.tanh(signal * drive) / np.tanh(drive)
-    nyquist = SAMPLE_RATE / 2.0
-    cutoff = min(params.bandwidth_hz, 0.95 * nyquist)
-    if cutoff < nyquist:
-        signal = _lowpass(signal, cutoff)
+        # Saturate relative to the voice's own peak, so a ghost snare stays
+        # quieter than a snare instead of being driven back to full scale.
+        peak = float(np.max(np.abs(signal)))
+        if peak > 0:
+            drive = 1.0 + params.saturation
+            signal = peak * np.tanh(signal / peak * drive) / np.tanh(drive)
+    if params.room_tail_s > 0:
+        signal = _add_room(signal, params.room_tail_s, rng)
     if params.noise_floor_db > -120:
         floor = 10 ** (params.noise_floor_db / 20.0)
         noise = rng.standard_normal(signal.size) * floor
         # Keep the floor under the decay so envelope gating still finishes.
-        gate = _exp_decay(np.arange(signal.size) / SAMPLE_RATE, 0.08)
+        gate = _exp_decay(np.arange(signal.size) / SAMPLE_RATE, 0.02)
         signal = signal + noise * gate
-    if params.room_tail_s > 0:
-        signal = _add_room(signal, params.room_tail_s, rng)
     # Pad silence so measure_envelope sees a finished tail.
     pad = int(round(0.08 * SAMPLE_RATE))
     signal = np.pad(signal, (0, pad))
-    return _to_channels(signal, params.stereo_width, rng)
+    stereo = _to_channels(signal, params.stereo_width, rng)
+    # Last stage, per channel, so noise, room and widening all respect the
+    # family's bandwidth ceiling.
+    nyquist = SAMPLE_RATE / 2.0
+    cutoff = min(params.bandwidth_hz, 0.95 * nyquist)
+    return np.column_stack(
+        [_ceiling(stereo[:, c], cutoff) for c in range(stereo.shape[1])]
+    )
+
+
+def _fade_out(signal: np.ndarray, seconds: float) -> np.ndarray:
+    length = min(signal.size, max(1, int(round(seconds * SAMPLE_RATE))))
+    ramp = 0.5 + 0.5 * np.cos(np.pi * np.arange(length) / length)
+    out = signal.copy()
+    out[-length:] *= ramp
+    return out
+
+
+def _fade_in(signal: np.ndarray, seconds: float = 0.0005) -> np.ndarray:
+    """Raised-cosine onset. A non-zero first sample is a step that no
+    low-pass can remove, and it would show up as broadband energy."""
+
+    length = min(signal.size, max(1, int(round(seconds * SAMPLE_RATE))))
+    ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(length) / length)
+    out = signal.copy()
+    out[:length] *= ramp
+    return out
 
 
 def _add_room(
@@ -299,8 +344,10 @@ def _add_room(
     ir_len = max(8, int(round(room_s * SAMPLE_RATE)))
     t = np.arange(ir_len) / SAMPLE_RATE
     ir = rng.standard_normal(ir_len) * _exp_decay(t, room_s / 2.5)
-    ir[0] = 1.0
-    ir *= 0.18 / max(float(np.max(np.abs(ir))), 1e-12)
+    # Wet energy a quarter of the direct sound. Normalising by peak instead
+    # let the summed tail outweigh the hit and cancel its low end at random.
+    ir *= 0.25 / max(float(np.sqrt(np.sum(ir**2))), 1e-12)
+    ir[0] = 0.0
     wet = np.convolve(signal, ir)[: signal.size + ir_len // 2]
     dry = np.pad(signal, (0, max(0, wet.size - signal.size)))
     return dry + wet[: dry.size]
@@ -309,28 +356,33 @@ def _add_room(
 def _to_channels(
     mono: np.ndarray, width: float, rng: np.random.Generator
 ) -> np.ndarray:
+    """Widen with a short-delayed copy, so each channel decays with the hit.
+
+    ``(L + R) / 2`` stays equal to the mono signal.
+    """
+
     if width <= 0:
         return mono.reshape(-1, 1)
     width = float(np.clip(width, 0.0, 1.0))
-    side = _bandpass(rng.standard_normal(mono.size), 300.0, 8000.0)
-    side *= 0.15 * width * float(np.max(np.abs(mono)) + 1e-12)
-    left = mono + side
-    right = mono - side
-    return np.column_stack((left, right))
+    delay = int(rng.integers(17, 41))
+    delayed = np.zeros_like(mono)
+    delayed[delay:] = mono[:-delay]
+    side = 0.5 * width * (delayed - mono)
+    return np.column_stack((mono + side, mono - side))
 
 
 def _limit_peak(samples: np.ndarray) -> np.ndarray:
     peak = max(float(np.max(np.abs(samples))), true_peak(samples))
-    if peak <= PEAK_CEILING or peak == 0.0:
+    if peak <= PEAK_TARGET or peak == 0.0:
         return samples
-    return samples * (PEAK_CEILING / peak)
+    return samples * (PEAK_TARGET / peak)
 
 
-def _lowpass(signal: np.ndarray, cutoff: float) -> np.ndarray:
-    return sosfiltfilt(
-        butter(2, float(cutoff), btype="low", fs=SAMPLE_RATE, output="sos"),
-        signal,
-    )
+def _ceiling(signal: np.ndarray, cutoff: float) -> np.ndarray:
+    """Steep zero-phase low-pass that takes the stopband well below -60 dB."""
+
+    sos = butter(8, float(cutoff), btype="low", fs=SAMPLE_RATE, output="sos")
+    return sosfiltfilt(sos, signal)
 
 
 def _highpass(signal: np.ndarray, cutoff: float) -> np.ndarray:
