@@ -1,0 +1,38 @@
+{
+  "style": "jungle",
+  "k": 1.5,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {
+    "style_fit": 1.0,
+    "cohesion": 1.2,
+    "pack_bonus": 0.7,
+    "masking": 1.0
+  },
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 25.0, "hi": 55.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 15.0, "hi": 50.0, "source": "folklore"},
+      "early_crest_db": {"lo": 30.0, "hi": 65.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 20.0, "hi": 60.0, "source": "folklore"},
+      "band_sub": {"lo": 45.0, "hi": 85.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 20.0, "hi": 55.0, "source": "folklore"},
+      "early_crest_db": {"lo": 35.0, "hi": 70.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 15.0, "hi": 55.0, "source": "folklore"},
+      "band_mid": {"lo": 40.0, "hi": 80.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 40.0, "hi": 75.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 20.0, "hi": 55.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 15.0, "hi": 55.0, "source": "folklore"},
+      "flatness_body": {"lo": 45.0, "hi": 85.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 35.0, "hi": 70.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 15.0, "hi": 60.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 15.0, "hi": 55.0, "source": "folklore"}
+    }
+  }
+}
