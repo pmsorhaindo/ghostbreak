@@ -22,6 +22,7 @@ dev = ["pytest>=8"]
 ghostbreak-index = "ghostbreak.samples.index:main"
 ghostbreak-features = "ghostbreak.samples.features:main"
 ghostbreak-project = "ghostbreak.project.cli:main"
+ghostbreak-banks = "ghostbreak.project.kitbanks:main"
 ghostbreak-swap = "ghostbreak.project.swap_cli:main"
 ghostbreak-audition = "ghostbreak.audition.cli:main"
 

@@ -26,6 +26,9 @@ _BINARY = {
 }
 
 
+_BANK_LETTERS = "ABCDEFGHIJKLMNOP"
+
+
 @dataclass(frozen=True)
 class _Track:
     """One sounding audio track, with one-based numbers for the run sheet."""
@@ -35,6 +38,7 @@ class _Track:
     slot: int
     mask: int
     project: str = ""
+    bank: str = "A"
 
     def led_row(self) -> str:
         pages = []
@@ -42,7 +46,10 @@ class _Track:
             keys = [str(i + 1) for i in range(16) if self.mask & (1 << (start + i))]
             pages.append(",".join(keys) or "-")
         label = f"{self.project}  " if self.project else ""
-        return f"{label}A{self.pattern:02}  T{self.track}  {self.slot:03}  " + " | ".join(pages)
+        return (
+            f"{label}{self.bank}{self.pattern:02}  T{self.track}  "
+            f"{self.slot:03}  " + " | ".join(pages)
+        )
 
 
 @dataclass
@@ -56,6 +63,7 @@ class Report:
     slots: dict[int, str] = field(default_factory=dict)
     trigs: list[_Track] = field(default_factory=list)
     project_slots: dict[str, dict[int, str]] = field(default_factory=dict)
+    bank_ranges: dict[int, set[int]] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -222,21 +230,29 @@ class Expectations:
     steps: int = 64
     bpm: int = 165
     bars: int = 4
+    banks: int = 1
 
     def __post_init__(self) -> None:
         if type(self.bars) is not int or self.bars not in _NORMAL_SCALE:
             raise ValueError("bars must be 4, 8 or 16")
         if self.bars != 4 and self.steps != 64:
             raise ValueError("8- and 16-bar breaks require 64 steps")
+        if type(self.banks) is not int or not 1 <= self.banks <= 16:
+            raise ValueError("banks must be 1 to 16")
 
     @property
     def milestone(self) -> bool:
-        return self.patterns == 1 and self.steps == 64 and self.bars == 4
+        return (
+            self.patterns == 1
+            and self.steps == 64
+            and self.bars == 4
+            and self.banks == 1
+        )
 
     @property
     def generated(self) -> bool:
         """Include single long breaks, preserving custom step checks at 1X."""
-        return self.patterns > 1 or self.bars != 4
+        return self.patterns > 1 or self.bars != 4 or self.banks > 1
 
 
 # Page-local LEDs from the milestone break table in docs/project-writer.md.
@@ -287,7 +303,15 @@ def _check_locks(track: bytes, mask: int, where: str, slots: dict[int, str]) -> 
             raise ValueError(f"{step} p-lock without a sample trig")
 
 
-def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report: Report) -> None:
+def _pattern(
+    data: bytes,
+    index: int,
+    active: bool,
+    expect: Expectations,
+    report: Report,
+    *,
+    bank_letter: str = "A",
+) -> None:
     label = f"pattern {index + 1}"
     start = 22 + index * 36_588
     pattern = data[start : start + 36_588]
@@ -334,11 +358,22 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
             if expect.milestone and slot != track + 1:
                 raise ValueError(f"{where} wrong Flex slot {slot:03}")
             if expect.generated:
-                report.trigs.append(_Track(index + 1, track + 1, slot, mask))
+                report.trigs.append(
+                    _Track(index + 1, track + 1, slot, mask, bank=bank_letter)
+                )
         if expect.generated:
             _check_locks(pattern[audio : audio + 2_338], mask, where, report.slots)
     if active and not {0, 1, 2} <= sounding:
         raise ValueError(f"{label} needs kick, snare and hat trigs")
+
+
+def _bank_number(name: str) -> int | None:
+    # bank01.work … bank16.work are 11 characters.
+    if len(name) == 11 and name.startswith("bank") and name.endswith(".work"):
+        number = name[4:6]
+        if number.isdigit():
+            return int(number)
+    return None
 
 
 def _binary(name: str, data: bytes, expect: Expectations, report: Report) -> None:
@@ -355,12 +390,93 @@ def _binary(name: str, data: bytes, expect: Expectations, report: Report) -> Non
     if stored != computed:
         errors.append(f"{name} checksum stored {stored:04X}, computed {computed:04X}")
     if tag == b"BANK":
+        number = _bank_number(name) or 0
+        populated = 1 <= number <= expect.banks
+        letter = _BANK_LETTERS[number - 1] if populated else "A"
         for index in range(16):
-            active = name == "bank01.work" and index < expect.patterns
+            active = populated and index < expect.patterns
             try:
-                _pattern(data, index, active, expect, report)
+                _pattern(
+                    data, index, active, expect, report, bank_letter=letter
+                )
             except ValueError as exc:
                 errors.append(f"{name} - {exc}")
+        if populated and expect.banks > 1:
+            try:
+                _check_working_saved_parts(data, name)
+                report.bank_ranges[number] = _part_default_slots(data)
+            except ValueError as exc:
+                errors.append(f"{name} - {exc}")
+
+
+def _part_default_slots(data: bytes) -> set[int]:
+    """Flex slots used as Part defaults in this bank (working + saved)."""
+
+    slots: set[int] = set()
+    for part in range(8):
+        base = 585_430 + part * 6_331
+        for track in range(8):
+            if data[base + 0x2B + track] != 1:
+                continue
+            slots.add(data[base + 0x2D3 + track * 5 + 1] + 1)
+    return slots
+
+
+def _kit_folder_slots(project_slots: dict[int, str]) -> dict[int, set[int]]:
+    """Map bank number → Flex slots whose PATH lives under ``AUDIO/kitNN/``."""
+
+    ranges: dict[int, set[int]] = {}
+    for slot, path in project_slots.items():
+        relative = path[3:] if path.startswith("../") else path
+        parts = relative.split("/")
+        if len(parts) < 2 or parts[0] != "AUDIO":
+            continue
+        folder = parts[1]
+        if len(folder) == 5 and folder.startswith("kit") and folder[3:].isdigit():
+            bank = int(folder[3:])
+            if 1 <= bank <= 16:
+                ranges.setdefault(bank, set()).add(slot)
+    return ranges
+
+
+def _check_working_saved_parts(data: bytes, where: str) -> None:
+    """Require working Parts to match their saved copies byte-for-byte."""
+
+    for part in range(4):
+        working = 585_430 + part * 6_331
+        saved = working + 4 * 6_331
+        if data[working : working + 6_331] != data[saved : saved + 6_331]:
+            raise ValueError(f"{where} working and saved Part {part + 1} differ")
+
+
+def _check_bank_lock_range(
+    data: bytes, patterns: int, allowed: set[int], where: str
+) -> None:
+    """Every sample lock must land in this bank's allowed kit-folder slot set."""
+
+    if not allowed:
+        return
+    low = min(allowed)
+    high = max(allowed)
+    for index in range(patterns):
+        start = 22 + index * 36_588
+        for track in range(8):
+            audio = start + 8 + track * 2_338
+            mask = int.from_bytes(data[audio + 9 : audio + 17], "big")
+            locks = data[audio + 98 : audio + 98 + 64 * 32]
+            for step in range(64):
+                if not mask & (1 << step):
+                    continue
+                raw = locks[step * 32 + 31]
+                if raw == 255:
+                    continue
+                slot = raw + 1
+                if slot not in allowed:
+                    raise ValueError(
+                        f"{where} pattern {index + 1} track {track + 1} "
+                        f"step {step + 1} sample lock {slot:03} outside "
+                        f"bank slot range {low:03}-{high:03}"
+                    )
 
 
 def _check_samples(
@@ -411,6 +527,8 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     for project in projects:
         markers = None
         report.slots = {}
+        report.bank_ranges = {}
+        bank_payloads: dict[int, bytes] = {}
         first_trig = len(report.trigs)
         for name in ("project.work", *_BINARY):
             relative = project / name
@@ -425,6 +543,9 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
                     _binary(name, data, expect, report)
                     if name == "markers.work":
                         markers = data
+                    number = _bank_number(name)
+                    if number is not None and 1 <= number <= expect.banks:
+                        bank_payloads[number] = data
             except (OSError, ValueError) as exc:
                 report.project.append(f"{relative} - {exc}")
         label = project.name if len(projects) > 1 else ""
@@ -433,6 +554,50 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
         ]
         report.project_slots[project.name] = report.slots
         _check_samples(report, audio, markers, report.trigs[first_trig:])
+        if expect.banks > 1:
+            _check_multi_bank_slot_ownership(
+                report, bank_payloads, expect.patterns
+            )
+
+
+def _check_multi_bank_slot_ownership(
+    report: Report, bank_payloads: dict[int, bytes], patterns: int
+) -> None:
+    """Reject cross-bank locks and overlapping kit-folder slot intervals."""
+
+    folder_ranges = _kit_folder_slots(report.slots)
+    if not folder_ranges:
+        report.project.append(
+            "multi-bank set is missing AUDIO/kitNN/ Flex PATH assignments"
+        )
+        return
+
+    # Contiguous [low, high] intervals must not overlap across banks.
+    intervals: list[tuple[int, int, int]] = []
+    for bank, slots in sorted(folder_ranges.items()):
+        low, high = min(slots), max(slots)
+        intervals.append((bank, low, high))
+        report.bank_ranges[bank] = set(range(low, high + 1))
+    for index, (bank, low, high) in enumerate(intervals):
+        for other, olow, ohigh in intervals[index + 1 :]:
+            if low <= ohigh and olow <= high:
+                report.project.append(
+                    f"bank{bank:02d} slot range {low:03}-{high:03} overlaps "
+                    f"bank{other:02d} range {olow:03}-{ohigh:03}"
+                )
+
+    for bank, data in sorted(bank_payloads.items()):
+        allowed = folder_ranges.get(bank, set())
+        where = f"bank{bank:02d}.work"
+        for slot in _part_default_slots(data):
+            if slot not in allowed:
+                report.project.append(
+                    f"{where} Part Flex slot {slot:03} is outside AUDIO/kit{bank:02d}/"
+                )
+        try:
+            _check_bank_lock_range(data, patterns, allowed, where)
+        except ValueError as exc:
+            report.project.append(str(exc))
 
 
 def check_set(
@@ -464,6 +629,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parent-listing-before", type=Path, metavar="FILE")
     parser.add_argument("--parent-listing-after", type=Path, metavar="FILE")
     parser.add_argument("--patterns", type=int, default=1, help="patterns in bank 1 (1–16)")
+    parser.add_argument(
+        "--banks",
+        type=int,
+        default=1,
+        help="populated kit banks at the start of the project (1–16)",
+    )
     parser.add_argument("--steps", type=int, default=64, help="steps per break (default 64)")
     parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4, help="bars per break")
     parser.add_argument("--bpm", type=int, default=165, help="expected BPM (default 165)")
@@ -477,10 +648,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL snapshot - {exc}")
             return 1
         return 0
-    if not (1 <= args.patterns <= 16 and 1 <= args.steps <= 64 and 30 <= args.bpm <= 300):
-        parser.error("expected 1–16 patterns, 1–64 steps and 30–300 BPM")
+    if not (
+        1 <= args.patterns <= 16
+        and 1 <= args.banks <= 16
+        and 1 <= args.steps <= 64
+        and 30 <= args.bpm <= 300
+    ):
+        parser.error("expected 1–16 patterns, 1–16 banks, 1–64 steps and 30–300 BPM")
     try:
-        expect = Expectations(args.patterns, args.steps, args.bpm, args.bars)
+        expect = Expectations(args.patterns, args.steps, args.bpm, args.bars, args.banks)
     except ValueError as exc:
         parser.error(str(exc))
     report = check_set(
