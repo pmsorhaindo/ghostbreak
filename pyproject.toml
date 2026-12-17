@@ -23,6 +23,7 @@ ghostbreak-index = "ghostbreak.samples.index:main"
 ghostbreak-features = "ghostbreak.samples.features:main"
 ghostbreak-project = "ghostbreak.project.cli:main"
 ghostbreak-swap = "ghostbreak.project.swap_cli:main"
+ghostbreak-audition = "ghostbreak.audition.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
