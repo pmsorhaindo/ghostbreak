@@ -9,11 +9,10 @@ import numpy as np
 import pytest
 
 from ghostbreak.generator import generate_bank
-from ghostbreak.project.bank import PART_BASE, PART_SIZE, new_bank
+from ghostbreak.project.bank import PART_BASE, PART_SIZE, new_bank, seal_bank
 from ghostbreak.project.bankwrite import write_bank
 from ghostbreak.project.checksum import stored_checksum
 from ghostbreak.project.kitbanks import (
-    POOL_FOLDER_LIMIT,
     check_pre_import_budgets,
     estimate_flex_ram,
     plan_kit_banks,
@@ -21,7 +20,7 @@ from ghostbreak.project.kitbanks import (
 )
 from ghostbreak.project.microtiming import get_micro_offset
 from ghostbreak.project.preflight import Expectations, check_set
-from ghostbreak.project.samplelocks import get_sample_lock
+from ghostbreak.project.samplelocks import get_sample_lock, set_sample_lock
 from ghostbreak.samples.process import display_key, short_names
 from audio_factory import write_pcm_wav
 from synth_fixtures import DEFAULT_FAMILY, synth_kit_dir
@@ -280,8 +279,6 @@ def test_audio_sharding_above_folder_limit(tmp_path: Path, monkeypatch: pytest.M
         assert len(files) + len(folders) <= 3
         for shard in folders:
             assert len(list(shard.iterdir())) <= 3
-    # Restore constant used by other imports.
-    assert POOL_FOLDER_LIMIT == 1024 or True
 
 
 def test_microtiming_identical_across_banks(tmp_path: Path) -> None:
@@ -333,3 +330,124 @@ def test_synth_kit_pool_smoke(tmp_path: Path) -> None:
     )
     assert len(written.samples) >= 3
     assert (written.project_dir / "bank01.work").is_file()
+
+
+def test_preflight_rejects_cross_bank_lock(tmp_path: Path) -> None:
+    root = tmp_path / "pool"
+    rows = _rows(4)
+    _library(root, rows)
+    with pytest.warns(UserWarning, match="hardware pending"):
+        written = write_kit_banks(
+            tmp_path,
+            "CROSS",
+            "BREAKS",
+            rows,
+            root,
+            seed=103,
+            count=4,
+            kits=2,
+            variants=True,
+        )
+    path = written.project_dir / "bank01.work"
+    data = bytearray(path.read_bytes())
+    # Lock a bank-1 hit to an unused slot that belongs to bank 2's kit folder.
+    foreign = max(check_set(written.set_dir, expect=Expectations(patterns=4, banks=2)).bank_ranges[2])
+    # Find any sample trig on track 0 and force a foreign lock.
+    set_sample_lock(data, 0, 0, 1, foreign)
+    seal_bank(data)
+    path.write_bytes(data)
+    report = check_set(written.set_dir, expect=Expectations(patterns=4, banks=2))
+    assert any("outside bank slot range" in err for err in report.project), report.project
+
+
+def test_preflight_rejects_mismatched_working_saved_part(tmp_path: Path) -> None:
+    root = tmp_path / "pool"
+    rows = _rows(2)
+    _library(root, rows)
+    written = write_kit_banks(
+        tmp_path, "PARTS", "BREAKS", rows, root, seed=39, count=2, kits=2
+    )
+    path = written.project_dir / "bank01.work"
+    data = bytearray(path.read_bytes())
+    saved = PART_BASE + 4 * PART_SIZE
+    data[saved + 0x2D3 + 1] ^= 0x01
+    seal_bank(data)
+    path.write_bytes(data)
+    report = check_set(written.set_dir, expect=Expectations(patterns=2, banks=2))
+    assert any("working and saved Part" in err for err in report.project), report.project
+
+
+@pytest.mark.parametrize("kits", [9, 16])
+def test_variants_plan_supports_nine_to_sixteen_kits(kits: int) -> None:
+    rows = _rows(4)
+    patterns = generate_bank(7, count=4)
+    plan = plan_kit_banks(patterns, rows, seed=7, kits=kits, variants=True)
+    assert len(plan) == kits
+    assert plan[0].slot_end < plan[1].slot_start
+    assert plan[-1].slot_end <= 128
+
+
+def test_second_perc_locks_on_track_three(tmp_path: Path) -> None:
+    root = tmp_path / "pool"
+    rows = _rows(4)
+    _library(root, rows)
+    with pytest.warns(UserWarning, match="hardware pending"):
+        written = write_kit_banks(
+            tmp_path,
+            "PERC",
+            "BREAKS",
+            rows,
+            root,
+            seed=103,
+            count=4,
+            kits=2,
+            variants=True,
+        )
+    plan = plan_kit_banks(
+        generate_bank(103, count=4), rows, seed=103, kits=2, variants=True
+    )
+    assert any("second_perc" in kit.variant_sources for kit in plan)
+    data = bytearray((written.project_dir / "bank01.work").read_bytes())
+    locked_perc = {
+        get_sample_lock(data, pattern, 3, step)
+        for pattern in range(4)
+        for step in range(1, 65)
+        if _has_trig(data, pattern, 3, step)
+    }
+    locked_perc.discard(None)
+    assert locked_perc
+    assert locked_perc <= set(range(plan[0].slot_start, plan[0].slot_end + 1))
+
+
+def test_kits_one_enforces_flex_ram_budget(tmp_path: Path) -> None:
+    root = tmp_path / "pool"
+    rows = _rows(1)
+    _library(root, rows, frames=44_100)
+    with pytest.raises(ValueError, match="Flex RAM"):
+        write_kit_banks(
+            tmp_path,
+            "TINY",
+            "BREAKS",
+            rows,
+            root,
+            seed=1,
+            count=2,
+            kits=1,
+            flex_ram_budget_mb=0.0001,
+        )
+    assert not (tmp_path / "TINY").exists()
+
+
+def test_bool_kits_rejected() -> None:
+    with pytest.raises(ValueError, match="kits must be an integer"):
+        plan_kit_banks(generate_bank(1, count=2), _rows(1), seed=1, kits=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="kits must be an integer"):
+        write_bank(
+            Path("/tmp"), "X", "Y", _rows(1), Path("/tmp"), seed=1, kits=True  # type: ignore[arg-type]
+        )
+
+
+def _has_trig(data: bytes, pattern: int, track: int, step: int) -> bool:
+    audio = 22 + pattern * 36_588 + 8 + track * 2_338
+    mask = int.from_bytes(data[audio + 9 : audio + 17], "big")
+    return bool(mask & (1 << (step - 1)))

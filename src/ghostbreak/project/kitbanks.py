@@ -169,6 +169,9 @@ def plan_kit_banks(
     if kit_manifests is not None:
         if len(kit_manifests) != kits:
             raise ValueError(f"expected {kits} kit manifests, got {len(kit_manifests)}")
+        role_sets = {frozenset(kit.core) for kit in kit_manifests}
+        if len(role_sets) != 1:
+            raise ValueError("kit manifests must share the same core roles")
         planned = [_plan_from_manifest(kit, variants=variants) for kit in kit_manifests]
     else:
         if rows is None:
@@ -206,9 +209,19 @@ def write_kit_banks(
 
     if isinstance(kits, bool) or not isinstance(kits, int) or not 1 <= kits <= MAX_KITS:
         raise ValueError(f"kits must be an integer from 1 to {MAX_KITS}")
+
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
+    patterns, micro = _patterns(
+        seed, count, styles, bars, groove, timing_seed
+    )
+
+    # ``kits=1`` lock-free without manifests stays byte-identical to write_bank,
+    # but still runs the pre-import Flex RAM / slot budget checks first.
     if not variants and kit_manifests is None and kits == 1:
         if rows is None:
             raise ValueError("rows or kit_manifests are required")
+        selections = select_samples([_representative(patterns)], rows, seed=seed)
+        _check_budgets_for_pool(selections[0], source_pool, budget_mb=flex_ram_budget_mb)
         return write_bank(
             card_folder,
             set_name,
@@ -225,10 +238,6 @@ def write_kit_banks(
             groove_seed=groove_seed,
         )
 
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
-    patterns, micro = _patterns(
-        seed, count, styles, bars, groove, timing_seed
-    )
     plan = plan_kit_banks(
         patterns,
         rows,
@@ -246,7 +255,7 @@ def write_kit_banks(
         milestone = count == 1 and bars == 4 and kits == 1 and not variants
         os_version = DEFAULT_OS_VERSION if milestone else MODWERK_OS_VERSION
 
-    if variants and any(kit.variant_sources for kit in plan):
+    if variants and _count_variant_locks(patterns, plan):
         warnings.warn(HARDWARE_PENDING_LOCKS, stacklevel=2)
 
     def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], Sequence[bytes]]:
@@ -327,18 +336,17 @@ def _plan_from_rows(
     variants: bool,
 ) -> list[tuple[tuple[Path, ...], dict[str, Path]]]:
     row_list = list(rows)
-    # Ask for enough selections so each bank can take a distinct kit, and when
-    # variants are on, a second selection supplies ghost/alt paths without
-    # calling plan_variants (which would re-shuffle inputs.rows by seed).
-    need = kits * (2 if variants else 1)
-    reps = [_representative(breaks)] * max(need, 1)
+    # ``select_samples`` caps at 16 representatives. Use one selection per kit
+    # (≤ 16) and, when variants are on, take the next kit's paths as the alt
+    # sources so kits=9..16 never ask for 18–32 breaks.
+    reps = [_representative(breaks)] * kits
     selections = select_samples(reps, row_list, seed=seed)
     planned: list[tuple[tuple[Path, ...], dict[str, Path]]] = []
     for index in range(kits):
         defaults = selections[index]
         variant_sources: dict[str, Path] = {}
         if variants:
-            alt = selections[index + kits]
+            alt = selections[(index + 1) % kits]
             if len(alt) > 1 and alt[1] != defaults[1]:
                 variant_sources["ghost_snare"] = alt[1]
             if len(alt) > 2 and alt[2] != defaults[2]:
@@ -515,7 +523,7 @@ def _import_named_batch(
                 raise ValueError("short name stems must cover the whole batch")
             link = Path(tmp) / f"{stem}{source.suffix}"
             try:
-                os.link(source, link)
+                os.link(source.resolve(), link)
             except OSError:
                 link.write_bytes(source.read_bytes())
             staged.append(link)
@@ -526,6 +534,69 @@ def _import_named_batch(
         return _import_sources(relative, staged_root, dest_dir)
 
 
+def _variant_path_for_hit(
+    hit,
+    *,
+    hats: int,
+    percs: int,
+    defaults: Sequence[Path],
+    variant_sources: Mapping[str, Path],
+) -> Path:
+    """Return the pool path this hit should play, including opt-in variants."""
+
+    track = hit.track
+    path = defaults[track]
+    ghost = (
+        track == 1 and hit.velocity <= 54 and "ghost_snare" in variant_sources
+    )
+    alternate = (
+        track == 2
+        and hats % 2 == 0
+        and ("alt_hat" in variant_sources or "open_hat" in variant_sources)
+    )
+    second_perc = (
+        track == 3 and percs % 2 == 0 and "second_perc" in variant_sources
+    )
+    if ghost:
+        return variant_sources["ghost_snare"]
+    if alternate:
+        return variant_sources.get("alt_hat") or variant_sources["open_hat"]
+    if second_perc:
+        return variant_sources["second_perc"]
+    return path
+
+
+def _count_variant_locks(
+    patterns: Sequence[Break], plan: Sequence[KitBankPlan]
+) -> int:
+    """Count hits that would receive a sample lock under the variant rules."""
+
+    total = 0
+    for kit in plan:
+        if not kit.variant_sources:
+            continue
+        for pattern in patterns:
+            hats = 0
+            percs = 0
+            for hit in pattern.hits:
+                if hit.track >= len(kit.defaults):
+                    continue
+                if hit.track == 2:
+                    hats += 1
+                if hit.track == 3:
+                    percs += 1
+                path = _variant_path_for_hit(
+                    hit,
+                    hats=hats,
+                    percs=percs,
+                    defaults=kit.defaults,
+                    variant_sources=kit.variant_sources,
+                )
+                if path != kit.defaults[hit.track]:
+                    total += 1
+    return total
+
+
 def _apply_variant_locks(
     bank: bytearray,
     patterns: Sequence[Break],
@@ -533,40 +604,36 @@ def _apply_variant_locks(
     slot_of: Mapping[tuple[int, Path], int],
     bank_index: int,
     track_slots: Mapping[int, int],
-) -> None:
-    """Lock ghost snares / alternate hats into this bank's disjoint slots."""
+) -> int:
+    """Lock ghost snares, alternate hats and second perc into this bank's slots.
 
+    Returns the number of sample-lock bytes written.
+    """
+
+    written = 0
     for pattern_index, pattern in enumerate(patterns):
         hats = 0
+        percs = 0
         for hit in pattern.hits:
             track = hit.track
             if track >= len(kit.defaults):
                 continue
-            path = kit.defaults[track]
             if track == 2:
                 hats += 1
-            ghost = (
-                track == 1
-                and hit.velocity <= 54
-                and "ghost_snare" in kit.variant_sources
+            if track == 3:
+                percs += 1
+            path = _variant_path_for_hit(
+                hit,
+                hats=hats,
+                percs=percs,
+                defaults=kit.defaults,
+                variant_sources=kit.variant_sources,
             )
-            alternate = (
-                track == 2
-                and hats % 2 == 0
-                and (
-                    "alt_hat" in kit.variant_sources
-                    or "open_hat" in kit.variant_sources
-                )
-            )
-            if ghost:
-                path = kit.variant_sources["ghost_snare"]
-            elif alternate:
-                path = kit.variant_sources.get("alt_hat") or kit.variant_sources[
-                    "open_hat"
-                ]
             locked = slot_of[(bank_index, path)]
             if locked != track_slots[track]:
                 set_sample_lock(bank, pattern_index, track, hit.step, locked)
+                written += 1
+    return written
 
 
 def main(argv: list[str] | None = None) -> int:

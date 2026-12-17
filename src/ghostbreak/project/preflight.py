@@ -26,6 +26,9 @@ _BINARY = {
 }
 
 
+_BANK_LETTERS = "ABCDEFGHIJKLMNOP"
+
+
 @dataclass(frozen=True)
 class _Track:
     """One sounding audio track, with one-based numbers for the run sheet."""
@@ -35,6 +38,7 @@ class _Track:
     slot: int
     mask: int
     project: str = ""
+    bank: str = "A"
 
     def led_row(self) -> str:
         pages = []
@@ -42,7 +46,10 @@ class _Track:
             keys = [str(i + 1) for i in range(16) if self.mask & (1 << (start + i))]
             pages.append(",".join(keys) or "-")
         label = f"{self.project}  " if self.project else ""
-        return f"{label}A{self.pattern:02}  T{self.track}  {self.slot:03}  " + " | ".join(pages)
+        return (
+            f"{label}{self.bank}{self.pattern:02}  T{self.track}  "
+            f"{self.slot:03}  " + " | ".join(pages)
+        )
 
 
 @dataclass
@@ -296,7 +303,15 @@ def _check_locks(track: bytes, mask: int, where: str, slots: dict[int, str]) -> 
             raise ValueError(f"{step} p-lock without a sample trig")
 
 
-def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report: Report) -> None:
+def _pattern(
+    data: bytes,
+    index: int,
+    active: bool,
+    expect: Expectations,
+    report: Report,
+    *,
+    bank_letter: str = "A",
+) -> None:
     label = f"pattern {index + 1}"
     start = 22 + index * 36_588
     pattern = data[start : start + 36_588]
@@ -343,7 +358,9 @@ def _pattern(data: bytes, index: int, active: bool, expect: Expectations, report
             if expect.milestone and slot != track + 1:
                 raise ValueError(f"{where} wrong Flex slot {slot:03}")
             if expect.generated:
-                report.trigs.append(_Track(index + 1, track + 1, slot, mask))
+                report.trigs.append(
+                    _Track(index + 1, track + 1, slot, mask, bank=bank_letter)
+                )
         if expect.generated:
             _check_locks(pattern[audio : audio + 2_338], mask, where, report.slots)
     if active and not {0, 1, 2} <= sounding:
@@ -375,26 +392,25 @@ def _binary(name: str, data: bytes, expect: Expectations, report: Report) -> Non
     if tag == b"BANK":
         number = _bank_number(name) or 0
         populated = 1 <= number <= expect.banks
+        letter = _BANK_LETTERS[number - 1] if populated else "A"
         for index in range(16):
             active = populated and index < expect.patterns
             try:
-                _pattern(data, index, active, expect, report)
+                _pattern(
+                    data, index, active, expect, report, bank_letter=letter
+                )
             except ValueError as exc:
                 errors.append(f"{name} - {exc}")
         if populated and expect.banks > 1:
             try:
                 _check_working_saved_parts(data, name)
-                bank_range = _bank_slot_range(data, expect.patterns)
-                report.bank_ranges[number] = bank_range
-                _check_bank_lock_range(
-                    data, expect.patterns, bank_range, name
-                )
+                report.bank_ranges[number] = _part_default_slots(data)
             except ValueError as exc:
                 errors.append(f"{name} - {exc}")
 
 
-def _bank_slot_range(data: bytes, patterns: int) -> set[int]:
-    """Part Flex defaults plus every sample lock in the populated patterns."""
+def _part_default_slots(data: bytes) -> set[int]:
+    """Flex slots used as Part defaults in this bank (working + saved)."""
 
     slots: set[int] = set()
     for part in range(8):
@@ -403,19 +419,24 @@ def _bank_slot_range(data: bytes, patterns: int) -> set[int]:
             if data[base + 0x2B + track] != 1:
                 continue
             slots.add(data[base + 0x2D3 + track * 5 + 1] + 1)
-    for index in range(patterns):
-        start = 22 + index * 36_588
-        for track in range(8):
-            audio = start + 8 + track * 2_338
-            mask = int.from_bytes(data[audio + 9 : audio + 17], "big")
-            locks = data[audio + 98 : audio + 98 + 64 * 32]
-            for step in range(64):
-                if not mask & (1 << step):
-                    continue
-                raw = locks[step * 32 + 31]
-                if raw != 255:
-                    slots.add(raw + 1)
     return slots
+
+
+def _kit_folder_slots(project_slots: dict[int, str]) -> dict[int, set[int]]:
+    """Map bank number → Flex slots whose PATH lives under ``AUDIO/kitNN/``."""
+
+    ranges: dict[int, set[int]] = {}
+    for slot, path in project_slots.items():
+        relative = path[3:] if path.startswith("../") else path
+        parts = relative.split("/")
+        if len(parts) < 2 or parts[0] != "AUDIO":
+            continue
+        folder = parts[1]
+        if len(folder) == 5 and folder.startswith("kit") and folder[3:].isdigit():
+            bank = int(folder[3:])
+            if 1 <= bank <= 16:
+                ranges.setdefault(bank, set()).add(slot)
+    return ranges
 
 
 def _check_working_saved_parts(data: bytes, where: str) -> None:
@@ -429,14 +450,14 @@ def _check_working_saved_parts(data: bytes, where: str) -> None:
 
 
 def _check_bank_lock_range(
-    data: bytes, patterns: int, bank_slots: set[int], where: str
+    data: bytes, patterns: int, allowed: set[int], where: str
 ) -> None:
-    """Every sample lock must land in this bank's collected slot range."""
+    """Every sample lock must land in this bank's allowed kit-folder slot set."""
 
-    if not bank_slots:
+    if not allowed:
         return
-    low = min(bank_slots)
-    high = max(bank_slots)
+    low = min(allowed)
+    high = max(allowed)
     for index in range(patterns):
         start = 22 + index * 36_588
         for track in range(8):
@@ -450,7 +471,7 @@ def _check_bank_lock_range(
                 if raw == 255:
                     continue
                 slot = raw + 1
-                if slot not in bank_slots or slot < low or slot > high:
+                if slot not in allowed:
                     raise ValueError(
                         f"{where} pattern {index + 1} track {track + 1} "
                         f"step {step + 1} sample lock {slot:03} outside "
@@ -506,6 +527,8 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     for project in projects:
         markers = None
         report.slots = {}
+        report.bank_ranges = {}
+        bank_payloads: dict[int, bytes] = {}
         first_trig = len(report.trigs)
         for name in ("project.work", *_BINARY):
             relative = project / name
@@ -520,6 +543,9 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
                     _binary(name, data, expect, report)
                     if name == "markers.work":
                         markers = data
+                    number = _bank_number(name)
+                    if number is not None and 1 <= number <= expect.banks:
+                        bank_payloads[number] = data
             except (OSError, ValueError) as exc:
                 report.project.append(f"{relative} - {exc}")
         label = project.name if len(projects) > 1 else ""
@@ -528,22 +554,50 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
         ]
         report.project_slots[project.name] = report.slots
         _check_samples(report, audio, markers, report.trigs[first_trig:])
-        _check_disjoint_bank_ranges(report)
+        if expect.banks > 1:
+            _check_multi_bank_slot_ownership(
+                report, bank_payloads, expect.patterns
+            )
 
 
-def _check_disjoint_bank_ranges(report: Report) -> None:
-    """Kit-per-bank layouts must keep Flex slot ranges disjoint across banks."""
+def _check_multi_bank_slot_ownership(
+    report: Report, bank_payloads: dict[int, bytes], patterns: int
+) -> None:
+    """Reject cross-bank locks and overlapping kit-folder slot intervals."""
 
-    seen: dict[int, int] = {}
-    for bank, slots in sorted(report.bank_ranges.items()):
-        for slot in slots:
-            prior = seen.get(slot)
-            if prior is not None:
+    folder_ranges = _kit_folder_slots(report.slots)
+    if not folder_ranges:
+        report.project.append(
+            "multi-bank set is missing AUDIO/kitNN/ Flex PATH assignments"
+        )
+        return
+
+    # Contiguous [low, high] intervals must not overlap across banks.
+    intervals: list[tuple[int, int, int]] = []
+    for bank, slots in sorted(folder_ranges.items()):
+        low, high = min(slots), max(slots)
+        intervals.append((bank, low, high))
+        report.bank_ranges[bank] = set(range(low, high + 1))
+    for index, (bank, low, high) in enumerate(intervals):
+        for other, olow, ohigh in intervals[index + 1 :]:
+            if low <= ohigh and olow <= high:
                 report.project.append(
-                    f"Flex slot {slot:03} used by both bank{prior:02d} and bank{bank:02d}"
+                    f"bank{bank:02d} slot range {low:03}-{high:03} overlaps "
+                    f"bank{other:02d} range {olow:03}-{ohigh:03}"
                 )
-            else:
-                seen[slot] = bank
+
+    for bank, data in sorted(bank_payloads.items()):
+        allowed = folder_ranges.get(bank, set())
+        where = f"bank{bank:02d}.work"
+        for slot in _part_default_slots(data):
+            if slot not in allowed:
+                report.project.append(
+                    f"{where} Part Flex slot {slot:03} is outside AUDIO/kit{bank:02d}/"
+                )
+        try:
+            _check_bank_lock_range(data, patterns, allowed, where)
+        except ValueError as exc:
+            report.project.append(str(exc))
 
 
 def check_set(

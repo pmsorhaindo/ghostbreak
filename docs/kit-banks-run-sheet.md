@@ -61,6 +61,6 @@ bank. Every sample lock must land in that bank's disjoint slot range.
 | K2 | Try a 16-bar pattern and note the wait before the new kit starts. | ______ | ______ | ______ |
 | K3 | Reload Part (`[FUNC]` + `[CUE]`, manual §10.2.3). Confirm each bank's kit stays. | ______ | ______ | ______ |
 | K4 | SAVE PROJECT, then CHANGE PROJECT. Note free Flex RAM in the slot list. | ______ | ______ | ______ |
-| K5 | Optional: with `--variants`, confirm locked hits follow the bank. | ______ | ______ | ______ |
+| K5 | Optional: with `--variants`, confirm locked hits follow the bank. Sample locks combined with amp VOL remain hardware-pending on MKII OS 1.40C (#64). | ______ | ______ | ______ |
 
 Record Modwerk and stock 1.40C separately when both are tested.

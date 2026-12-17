@@ -87,6 +87,8 @@ def write_bank(
     per bank (#82). ``kits=1`` keeps today's single-bank byte layout.
     """
 
+    if isinstance(kits, bool) or not isinstance(kits, int) or not 1 <= kits <= 16:
+        raise ValueError("kits must be an integer from 1 to 16")
     if kits != 1 or variants:
         from ghostbreak.project.kitbanks import write_kit_banks
 
