@@ -336,17 +336,18 @@ def _plan_from_rows(
     variants: bool,
 ) -> list[tuple[tuple[Path, ...], dict[str, Path]]]:
     row_list = list(rows)
-    # ``select_samples`` caps at 16 representatives. Use one selection per kit
-    # (≤ 16) and, when variants are on, take the next kit's paths as the alt
-    # sources so kits=9..16 never ask for 18–32 breaks.
-    reps = [_representative(breaks)] * kits
+    # ``select_samples`` caps at 16 representatives. Ask for one selection per
+    # kit, but at least two when variants are on so kits=1 still gets a distinct
+    # alt. Stay within 16 for kits=1..16 (never kits*2).
+    need = max(kits, 2 if variants else 1)
+    reps = [_representative(breaks)] * need
     selections = select_samples(reps, row_list, seed=seed)
     planned: list[tuple[tuple[Path, ...], dict[str, Path]]] = []
     for index in range(kits):
         defaults = selections[index]
         variant_sources: dict[str, Path] = {}
         if variants:
-            alt = selections[(index + 1) % kits]
+            alt = selections[(index + 1) % len(selections)]
             if len(alt) > 1 and alt[1] != defaults[1]:
                 variant_sources["ghost_snare"] = alt[1]
             if len(alt) > 2 and alt[2] != defaults[2]:

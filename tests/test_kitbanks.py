@@ -387,6 +387,37 @@ def test_variants_plan_supports_nine_to_sixteen_kits(kits: int) -> None:
     assert plan[-1].slot_end <= 128
 
 
+def test_kits_one_variants_writes_sample_locks(tmp_path: Path) -> None:
+    root = tmp_path / "pool"
+    rows = _rows(4)
+    _library(root, rows)
+    plan = plan_kit_banks(
+        generate_bank(103, count=4), rows, seed=103, kits=1, variants=True
+    )
+    assert plan[0].variant_sources
+    with pytest.warns(UserWarning, match="hardware pending"):
+        written = write_kit_banks(
+            tmp_path,
+            "ONEVAR",
+            "BREAKS",
+            rows,
+            root,
+            seed=103,
+            count=4,
+            kits=1,
+            variants=True,
+        )
+    data = bytearray((written.project_dir / "bank01.work").read_bytes())
+    locks = [
+        get_sample_lock(data, pattern, track, step)
+        for pattern in range(4)
+        for track in range(4)
+        for step in range(1, 65)
+        if _has_trig(data, pattern, track, step)
+    ]
+    assert any(slot is not None for slot in locks)
+
+
 def test_second_perc_locks_on_track_three(tmp_path: Path) -> None:
     root = tmp_path / "pool"
     rows = _rows(4)
