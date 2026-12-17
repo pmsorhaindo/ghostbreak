@@ -16,7 +16,15 @@ written = write_bank(
     Path("<card-folder>"), "GHOST", "BREAKS", rows, Path("<pool>"),
     seed=39, count=16, bpm=165,
 )
+# One kit per bank (#82): same breaks in banks 1..N. --kits 1 matches above.
+written = write_bank(
+    Path("<card-folder>"), "KITS", "BREAKS", rows, Path("<pool>"),
+    seed=39, count=16, kits=4,
+)
 ```
+
+CLI: `ghostbreak-banks "<card-folder>" --set GHOST --project BREAKS --pool "<pool>" --seed 39 --kits 4`.
+Hardware checks live in [kit-banks-run-sheet.md](kit-banks-run-sheet.md).
 
 The function returns the same `WrittenSet` as [write_break](project-writer.md).
 It refuses an existing set, including case variants. If a write fails it

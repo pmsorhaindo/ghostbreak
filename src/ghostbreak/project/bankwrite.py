@@ -73,13 +73,41 @@ def write_bank(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    kits: int = 1,
+    variants: bool = False,
+    flex_ram_budget_mb: float = 64.0,
 ) -> WrittenSet:
     """Write 1–16 breaks. A single four-bar pattern uses the milestone-1 break.
 
     All patterns share one kit until Part switching is verified on hardware.
     The same seed drives rhythm generation and indexed sample selection.
     Four-bar groove defaults to the bank seed. The milestone break stays on the grid.
+
+    Pass ``kits`` > 1 to write the same breaks into banks 1..N with one kit
+    per bank (#82). ``kits=1`` keeps today's single-bank byte layout.
     """
+
+    if kits != 1 or variants:
+        from ghostbreak.project.kitbanks import write_kit_banks
+
+        return write_kit_banks(
+            card_folder,
+            set_name,
+            project_name,
+            rows,
+            source_pool,
+            seed=seed,
+            kits=kits,
+            count=count,
+            styles=styles,
+            bpm=bpm,
+            os_version=os_version,
+            bars=bars,
+            groove=groove,
+            groove_seed=groove_seed,
+            variants=variants,
+            flex_ram_budget_mb=flex_ram_budget_mb,
+        )
 
     timing_seed = _timing_seed(seed, groove_seed, bars, groove)
     if type(bars) is int and bars == 4:

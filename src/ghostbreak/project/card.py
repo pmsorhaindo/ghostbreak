@@ -101,11 +101,18 @@ def _write_set(
     project_name: str,
     bpm: int,
     os_version: str,
-    prepare: Callable[[Path], tuple[tuple[ImportedSample, ...], bytes]],
+    prepare: Callable[
+        [Path], tuple[tuple[ImportedSample, ...], bytes | Sequence[bytes]]
+    ],
     *,
     sources: tuple[str | Path, ...] = (),
 ) -> WrittenSet:
-    """Create a new set and write the slot-ordered imports and bank from prepare."""
+    """Create a new set and write the slot-ordered imports and bank from prepare.
+
+    ``prepare`` returns imported samples and either one bank payload (written
+    to bank 1) or a sequence of payloads for banks 1..N. Unused banks stay
+    empty at ``bpm``.
+    """
 
     card = _existing_dir(card_folder)
     set_segment = _segment(set_name, "set name")
@@ -142,7 +149,8 @@ def _write_set(
         project_dir = set_dir / project_segment
         audio_dir.mkdir()
         project_dir.mkdir()
-        samples, break_bank = prepare(audio_dir)
+        samples, bank_payload = prepare(audio_dir)
+        banks = _bank_payloads(bank_payload)
         _assert_inside(audio_dir, card)
         slots = tuple(
             FlexSlot(index, sample.project_path)
@@ -159,7 +167,7 @@ def _write_set(
         empty = bytes(new_bank(bpm))
         checksums: list[int] = []
         for number in range(1, 17):
-            payload = break_bank if number == 1 else empty
+            payload = banks[number - 1] if number <= len(banks) else empty
             path = project_dir / f"bank{number:02d}.work"
             path.write_bytes(payload)
             checksums.append(stored_checksum(payload))
@@ -182,6 +190,19 @@ def _write_set(
         project_file=project_file,
         bank_checksums=tuple(checksums),
     )
+
+
+def _bank_payloads(payload: bytes | Sequence[bytes]) -> tuple[bytes, ...]:
+    """Normalise prepare()'s bank return value to a non-empty bank tuple."""
+
+    if isinstance(payload, (bytes, bytearray)):
+        return (bytes(payload),)
+    banks = tuple(bytes(bank) for bank in payload)
+    if not banks:
+        raise ValueError("prepare must return at least one bank")
+    if len(banks) > 16:
+        raise ValueError("a project has at most 16 banks")
+    return banks
 
 
 def _break_bank(

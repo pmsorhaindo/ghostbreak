@@ -65,6 +65,7 @@ After it loads, save the project on the MKII and copy it back. That save is the 
 - [`ghostbreak-index`](docs/sample-index.md) builds a private one-shot index from folder and file names, with optional label overrides (#34).
 - [`ghostbreak-features`](docs/sample-features.md) builds a private SHA-256 descriptor cache, one-shot gate and kit sub-roles from that index (#77).
 - [Kit manifests and folklore presets](docs/kits.md) define a hashable kit id, style targets and a #64 variant adapter (#78).
+- [Kit-per-bank writer](docs/kit-banks-run-sheet.md) (`ghostbreak-banks --kits N`) copies the same breaks into banks 1..N, one kit per bank (#82).
 - [`generate_bank(seed)`](docs/break-generator.md) returns 16 distinct 4-bar breaks in memory by default (#37).
 - The [milestone-1 writer](docs/project-writer.md) (`ghostbreak-project`) uses the [sample importer](docs/sample-import.md) to copy three one-shots at 44.1 kHz and writes one 64-step break in a new set. Playback on the MKII with the updated Flex trim ends still needs confirmation.
 
