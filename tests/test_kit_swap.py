@@ -14,7 +14,8 @@ from ghostbreak.project.card import CardWriteError, WrittenSet, write_break
 from ghostbreak.project.checksum import store_checksum, stored_checksum
 from ghostbreak.project.existing_format import validate_project
 from ghostbreak.project.kitswap import SwappedProject, swap_project_kit
-from ghostbreak.project.preflight import check_set, snapshot
+from ghostbreak.project.bankwrite import write_bank
+from ghostbreak.project.preflight import Expectations, check_set, snapshot
 from ghostbreak.project.roundtrip import diff_projects
 from ghostbreak.project.samplelocks import get_sample_lock, set_sample_lock
 from ghostbreak.project.swap_cli import main
@@ -310,3 +311,159 @@ def test_cli_writes_sibling(
     assert "BREAK_B" in out and "kitb" in out
     assert (written.set_dir / "BREAK_B" / "project.work").is_file()
     assert (written.audio_dir / "kitb").is_dir()
+
+
+def test_refuses_symlinked_card_folder(
+    kit_a: tuple[WrittenSet, Path, Path, Path], kit_b: dict[int, Path], tmp_path: Path
+) -> None:
+    written, *_ = kit_a
+    link_card = tmp_path / "link_card"
+    link_card.symlink_to(written.card, target_is_directory=True)
+    before = _digest_tree(written.set_dir)
+    with pytest.raises(CardWriteError, match="symbolic link"):
+        swap_project_kit(
+            link_card / written.set_dir.name, "BREAK", "BREAK_B", kit_b, kit_id="kitb"
+        )
+    assert _digest_tree(written.set_dir) == before
+    assert not (written.set_dir / "BREAK_B").exists()
+    assert not (written.audio_dir / "kitb").exists()
+
+
+def test_flex_slot_swaps_when_static_slot_shares_its_number(
+    kit_a: tuple[WrittenSet, Path, Path, Path], kit_b: dict[int, Path]
+) -> None:
+    written, *_ = kit_a
+    static = (
+        f"[SAMPLE]\r\nTYPE=STATIC\r\nSLOT=001\r\nPATH={written.samples[0].project_path}\r\n"
+        "BPMx24=3960\r\nTSMODE=0\r\nLOOPMODE=0\r\nGAIN=48\r\n"
+        "TRIGQUANTIZATION=-1\r\n[/SAMPLE]\r\n\r\n"
+    ).encode()
+    recorder = b"[SAMPLE]\r\nTYPE=FLEX\r\nSLOT=129"
+    text = written.project_file.read_bytes()
+    written.project_file.write_bytes(text.replace(recorder, static + recorder))
+
+    swapped = _swap(written, {1: kit_b[1]})
+    new_text = swapped.project_file.read_bytes()
+    assert static in new_text
+    assert f"PATH={swapped.samples[0].project_path}\r\n".encode() in new_text
+    assert new_text.count(f"PATH={written.samples[0].project_path}\r\n".encode()) == 1
+
+
+
+def test_static_only_slot_is_still_refused(
+    kit_a: tuple[WrittenSet, Path, Path, Path], kit_b: dict[int, Path]
+) -> None:
+    written, *_ = kit_a
+    static = (
+        f"[SAMPLE]\r\nTYPE=STATIC\r\nSLOT=004\r\nPATH={written.samples[0].project_path}\r\n"
+        "BPMx24=3960\r\nTSMODE=0\r\nLOOPMODE=0\r\nGAIN=48\r\n"
+        "TRIGQUANTIZATION=-1\r\n[/SAMPLE]\r\n\r\n"
+    ).encode()
+    recorder = b"[SAMPLE]\r\nTYPE=FLEX\r\nSLOT=129"
+    text = written.project_file.read_bytes()
+    written.project_file.write_bytes(text.replace(recorder, static + recorder))
+    with pytest.raises(CardWriteError, match="Static slot 4"):
+        _swap(written, {4: kit_b[1]})
+    assert not (written.set_dir / "BREAK_B").exists()
+
+
+def test_partial_swap_resampled_input_zeroes_only_mapped_record(
+    kit_a: tuple[WrittenSet, Path, Path, Path], tmp_path: Path
+) -> None:
+    written, *_ = kit_a
+    markers_path = written.project_dir / "markers.work"
+    markers = bytearray(markers_path.read_bytes())
+    # Slot 1 (unmapped) and slot 2 (mapped) both carry non-trim marker fields.
+    for slot in (1, 2):
+        start = 22 + (slot - 1) * MARKER_RECORD_SIZE
+        markers[start] = 5
+        markers[start + 30] = 7
+        markers[start + 100] = 9
+    store_checksum(markers, MARKERS_CHECKSUM_START)
+    markers_path.write_bytes(markers)
+
+    wav48 = tmp_path / "snare48.wav"
+    rng = np.random.default_rng(5)
+    write_pcm_wav(wav48, rng.integers(-8000, 8000, size=(4800, 1), dtype=np.int16), 48000)
+    source_hash = sha256(wav48)
+
+    swapped = _swap(written, {2: wav48})
+    sample = swapped.samples[0]
+    assert sample.frames == 4410 and sample.frames != 4800
+    assert sha256(wav48) == source_hash
+
+    old = bytes(markers)
+    new = (swapped.project_dir / "markers.work").read_bytes()
+    one = 22
+    two = 22 + MARKER_RECORD_SIZE
+    assert new[one : one + MARKER_RECORD_SIZE] == old[one : one + MARKER_RECORD_SIZE]
+    expected_two = bytearray(MARKER_RECORD_SIZE)
+    expected_two[4:8] = sample.frames.to_bytes(4, "big")
+    assert new[two : two + MARKER_RECORD_SIZE] == expected_two
+    body = slice(22 + 2 * MARKER_RECORD_SIZE, -2)
+    assert new[body] == old[body]
+    assert stored_checksum(new) == sum(new[MARKERS_CHECKSUM_START:-2]) & 0xFFFF
+
+    old_text = (written.project_dir / "project.work").read_bytes()
+    new_text = swapped.project_file.read_bytes()
+    unchanged = f"PATH={written.samples[0].project_path}\r\n".encode()
+    assert unchanged in new_text
+    assert (
+        new_text.replace(sample.project_path.encode(), written.samples[1].project_path.encode())
+        == old_text
+    )
+
+
+def test_preflight_checks_each_project_in_a_swapped_generated_set(tmp_path: Path) -> None:
+    card = tmp_path / "card"
+    card.mkdir()
+    pool = tmp_path / "pool"
+    rows = []
+    for i, label in enumerate(("kick", "snare", "hat")):
+        path = pool / label / "hit.wav"
+        path.parent.mkdir(parents=True)
+        _wav(path, 480 + i, seed=i)
+        rows.append({"class": label, "path": path.relative_to(pool).as_posix()})
+    generated = write_bank(card, "SET", "BREAKS", rows, pool, seed=39, count=3)
+    kit = {}
+    for i, label in enumerate(("kick", "snare", "hat"), 1):
+        kit[i] = _wav(tmp_path / f"b_{label}.wav", 700 + i, seed=20 + i)
+    swapped = _swap(generated, kit, new_project="ALT")
+    assert swapped.project_dir.name == "ALT"
+
+    snapshot(card, card / "before.json")
+    snapshot(card, card / "after.json")
+    report = check_set(
+        generated.set_dir,
+        parent_listing_before=card / "before.json",
+        parent_listing_after=card / "after.json",
+        expect=Expectations(patterns=3, bpm=165),
+    )
+    assert report.passed, report.listing + report.project + report.parent
+    assert set(report.project_slots) == {"ALT", "BREAKS"}
+    assert report.project_slots["ALT"] != report.project_slots["BREAKS"]
+    rows_by_project = {
+        name: [row for row in report.trigs if row.project == name] for name in ("ALT", "BREAKS")
+    }
+    assert rows_by_project["ALT"] and len(rows_by_project["ALT"]) == len(rows_by_project["BREAKS"])
+    assert len(report.trigs) == 2 * len(rows_by_project["ALT"])
+
+    (generated.set_dir / "audio").mkdir()
+    stray = check_set(
+        generated.set_dir,
+        parent_listing_before=card / "before.json",
+        parent_listing_after=card / "after.json",
+        expect=Expectations(patterns=3, bpm=165),
+    )
+    assert not stray.passed
+
+
+def test_kit_id_defaults_to_new_project(
+    kit_a: tuple[WrittenSet, Path, Path, Path], kit_b: dict[int, Path]
+) -> None:
+    written, *_ = kit_a
+    swapped = swap_project_kit(
+        written.set_dir, written.project_dir.name, "KITB", {1: kit_b[1]}
+    )
+    assert swapped.kit_dir == written.audio_dir / "KITB"
+    assert swapped.samples[0].project_path.startswith("../AUDIO/KITB/")

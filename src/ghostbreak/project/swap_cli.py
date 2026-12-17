@@ -48,8 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--kit-id",
-        required=True,
-        help="new AUDIO/<kit-id>/ folder for the imported one-shots",
+        default=None,
+        help="new AUDIO/<kit-id>/ folder for the imported one-shots (default: --project)",
     )
     parser.add_argument(
         "--map",

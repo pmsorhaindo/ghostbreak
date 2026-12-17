@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ghostbreak.project.bank import SCALE_1X, SCALE_HALF, SCALE_QUARTER
@@ -34,13 +34,15 @@ class _Track:
     track: int
     slot: int
     mask: int
+    project: str = ""
 
     def led_row(self) -> str:
         pages = []
         for start in range(0, 64, 16):
             keys = [str(i + 1) for i in range(16) if self.mask & (1 << (start + i))]
             pages.append(",".join(keys) or "-")
-        return f"A{self.pattern:02}  T{self.track}  {self.slot:03}  " + " | ".join(pages)
+        label = f"{self.project}  " if self.project else ""
+        return f"{label}A{self.pattern:02}  T{self.track}  {self.slot:03}  " + " | ".join(pages)
 
 
 @dataclass
@@ -53,6 +55,7 @@ class Report:
     hashes: dict[str, str] = field(default_factory=dict)
     slots: dict[int, str] = field(default_factory=dict)
     trigs: list[_Track] = field(default_factory=list)
+    project_slots: dict[str, dict[int, str]] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
@@ -360,11 +363,13 @@ def _binary(name: str, data: bytes, expect: Expectations, report: Report) -> Non
                 errors.append(f"{name} - {exc}")
 
 
-def _check_samples(report: Report, audio: dict[str, int], markers: bytes | None) -> None:
+def _check_samples(
+    report: Report, audio: dict[str, int], markers: bytes | None, trigs: list[_Track]
+) -> None:
     """Check each assignment once and identify the patterns that use it."""
 
     for slot, path in report.slots.items():
-        patterns = sorted({row.pattern for row in report.trigs if row.slot == slot})
+        patterns = sorted({row.pattern for row in trigs if row.slot == slot})
         names = ", ".join(f"A{i:02}" for i in patterns)
         used = f" (used by {names})" if names else ""
         if "\\" in path:
@@ -385,9 +390,7 @@ def _check_samples(report: Report, audio: dict[str, int], markers: bytes | None)
 def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     files, folders = _inventory(root, report)
     audio = _audio(root, files, report.listing)
-    projects = sorted(
-        p for p in folders if len(p.parts) == 1 and p.name.casefold() != "audio"
-    )
+    projects = sorted(p for p in folders if len(p.parts) == 1 and p.name != "AUDIO")
     if not projects:
         raise ValueError("expected a project directory beside AUDIO")
     # Milestone sets have one project and three pool WAVs. Sibling kit swaps
@@ -399,7 +402,7 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
         for project in projects
         for name in (*_BINARY, "project.work")
     }
-    actual = {p for p in files | folders if p.parts[0].casefold() != "audio"}
+    actual = {p for p in files | folders if p.parts[0] != "AUDIO"}
     for path in sorted(expected - files):
         report.listing.append(f"missing {path}")
     for path in sorted(actual - expected - set(projects)):
@@ -408,6 +411,7 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     for project in projects:
         markers = None
         report.slots = {}
+        first_trig = len(report.trigs)
         for name in ("project.work", *_BINARY):
             relative = project / name
             if relative not in files:
@@ -423,7 +427,12 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
                         markers = data
             except (OSError, ValueError) as exc:
                 report.project.append(f"{relative} - {exc}")
-        _check_samples(report, audio, markers)
+        label = project.name if len(projects) > 1 else ""
+        report.trigs[first_trig:] = [
+            replace(row, project=label) for row in report.trigs[first_trig:]
+        ]
+        report.project_slots[project.name] = report.slots
+        _check_samples(report, audio, markers, report.trigs[first_trig:])
 
 
 def check_set(
@@ -490,9 +499,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {error}")
     if expect.generated:
         print("Flex  WAV in AUDIO")
-        for slot, path in sorted(report.slots.items()):
-            if path.startswith("../AUDIO/") and path.removeprefix("../") in report.hashes:
-                print(f"{slot:03}   {path.removeprefix('../AUDIO/')}")
+        many = len(report.project_slots) > 1
+        for name, slots in sorted(report.project_slots.items()):
+            for slot, path in sorted(slots.items()):
+                if path.startswith("../AUDIO/") and path.removeprefix("../") in report.hashes:
+                    print(f"{name + '  ' if many else ''}{slot:03}   {path.removeprefix('../AUDIO/')}")
         print("Trig LEDs by pattern, track and Flex slot")
         print("Pat  Tr  Flex Page 1 | Page 2 | Page 3 | Page 4")
         for row in report.trigs:

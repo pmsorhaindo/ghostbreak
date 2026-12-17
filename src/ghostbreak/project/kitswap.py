@@ -57,32 +57,31 @@ def swap_project_kit(
     new_project: str,
     mapping: Mapping[int, str | Path],
     *,
-    kit_id: str,
+    kit_id: str | None = None,
 ) -> SwappedProject:
     """Copy a project's banks and arrangements, re-point mapped Flex slots.
 
     ``mapping`` is one-based Flex slot → replacement one-shot path. Imports
-    land in ``AUDIO/<kit_id>/``. Both new folders are staged under temporary
-    names and renamed into place only after every write succeeds.
+    land in ``AUDIO/<kit_id>/``; ``kit_id`` defaults to ``new_project``.
+    Both new folders are staged under temporary names and renamed into place only after every write succeeds.
     """
 
     if not mapping:
         raise CardWriteError("mapping must include at least one Flex slot")
 
-    raw_set = Path(set_dir)
+    # Check the caller's path before resolving, or a link would be followed silently.
+    raw_set = Path(os.path.abspath(set_dir))
     if raw_set.is_symlink():
         raise CardWriteError("refusing a symbolic link as the set folder")
+    if raw_set.parent.is_symlink():
+        raise CardWriteError("refusing a symbolic link as the card folder")
     set_path = _existing_dir(raw_set)
-    if set_path.is_symlink():
-        raise CardWriteError("refusing a symbolic link as the set folder")
     card = set_path.parent
-    if card.is_symlink() or set_path.resolve().parent != card.resolve():
-        raise CardWriteError("set folder must sit directly inside the card folder")
     _refuse_symlink_tree(set_path, card)
 
     source_name = _segment(source_project, "source project name")
     dest_name = _segment(new_project, "project name")
-    kit_name = _segment(kit_id, "kit id")
+    kit_name = _segment(new_project if kit_id is None else kit_id, "kit id")
     if dest_name.casefold() == "audio":
         raise CardWriteError("project name AUDIO would collide with the sample pool")
     if kit_name.casefold() == "audio":
@@ -93,14 +92,13 @@ def swap_project_kit(
     source_dir = set_path / source_name
     if not source_dir.is_dir() or source_dir.is_symlink():
         raise CardWriteError("source project must be a directory without symbolic links")
-    if not source_dir.resolve().is_relative_to(card.resolve()):
+    if not source_dir.resolve().is_relative_to(card):
         raise CardWriteError("source is outside the card folder")
-    _refuse_symlink_tree(source_dir, card)
 
+    # The set walk above already covers the source project and AUDIO.
     audio_dir = set_path / "AUDIO"
     if not audio_dir.is_dir() or audio_dir.is_symlink():
         raise CardWriteError("set needs an AUDIO pool without symbolic links")
-    _refuse_symlink_tree(audio_dir, card)
 
     _refuse_existing_name(set_path, dest_name, "project")
     _refuse_existing_name(audio_dir, kit_name, "kit folder")
@@ -162,6 +160,8 @@ def swap_project_kit(
 
         final_project = set_path / dest_name
         final_kit = audio_dir / kit_name
+        _assert_inside(final_project, card)
+        _assert_inside(final_kit, card)
         os.rename(staged_kit, final_kit)
         staged_kit = None
         try:
@@ -170,8 +170,6 @@ def swap_project_kit(
             shutil.rmtree(final_kit, ignore_errors=True)
             raise
         staged_project = None
-        _assert_inside(final_project, card.resolve())
-        _assert_inside(final_kit, card.resolve())
         samples = tuple(
             ImportedSample(
                 source_name=sample.source_name,
@@ -224,12 +222,16 @@ def _mapping_slots(mapping: Mapping[int, str | Path]) -> list[int]:
 
 
 def _check_mapped_flex(info: Project, slots: list[int]) -> None:
+    # Flex and Static each have their own 1-128 list, so a Static slot with
+    # the same number does not make the Flex slot unsafe to re-point.
     for slot in slots:
-        if slot in info.static:
-            raise CardWriteError(f"refusing Static slot {slot}")
-        if slot > 128:
+        if 129 <= slot <= 136:
             raise CardWriteError(f"refusing recorder slot {slot}")
-        if slot not in info.flex or not 1 <= slot <= 128:
+        if not 1 <= slot <= 128:
+            raise CardWriteError(f"mapped slot {slot} is outside Flex slots 1-128")
+        if slot not in info.flex:
+            if slot in info.static:
+                raise CardWriteError(f"refusing Static slot {slot}")
             raise CardWriteError(f"mapped slot {slot} is not an assigned Flex sample")
 
 
@@ -342,11 +344,10 @@ def _rewrite_paths(
         if end < 0:
             raise CardWriteError(f"unclosed SAMPLE block for slot {slot}")
         block = text[block_start:end]
-        marker = b"PATH="
-        line_at = block.find(marker)
+        line_at = block.find(b"\r\nPATH=")
         if line_at < 0:
             raise CardWriteError(f"missing PATH for slot {slot}")
-        line_start = block_start + line_at
+        line_start = block_start + line_at + 2
         line_end = text.find(b"\r\n", line_start)
         if line_end < 0:
             raise CardWriteError(f"missing PATH line ending for slot {slot}")

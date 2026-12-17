@@ -15,7 +15,8 @@ ghostbreak-swap "<card-folder>/<set>" \
 ```
 
 The Python entry point is `ghostbreak.project.kitswap.swap_project_kit`.
-Pass `set_dir, source_project, new_project, mapping` and `kit_id="kitb"`.
+Pass `set_dir, source_project, new_project, mapping`. `kit_id` names the
+`AUDIO/<kit-id>/` folder and defaults to `new_project`.
 `mapping` is one-based Flex slot → replacement one-shot path.
 
 ## What changes
@@ -45,7 +46,8 @@ Unlike the fresh-set writer, this tool writes into an **existing** set:
   contains a symlink.
 - Refuses if the source project is not inside `<card-folder>`.
 - Refuses Static slots and recorder slots (129–136). Mapped slots must
-  already be assigned Flex samples.
+  already be assigned Flex samples. Flex and Static have separate 1–128
+  lists, so a Static slot with the same number does not block the Flex one.
 - Stages both new folders under temporary names in the set. Renames them
   into place only after every write succeeds. On any failure, removes both
   staged folders and leaves the set as it was.
