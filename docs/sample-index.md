@@ -75,3 +75,8 @@ and can have different labels.
 
 The [library survey](research/sample-library-survey.md) explains why
 folder and filename cues come first. The index uses no acoustic classifier.
+
+Kit-facing descriptors, the one-shot gate and closed/open-hat (and perc)
+sub-roles live in a separate private cache. See
+[`sample-features.md`](sample-features.md). Do not put sub-roles in
+`sample-labels.json`.

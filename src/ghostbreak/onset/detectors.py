@@ -80,8 +80,10 @@ def _candidates(samples: np.ndarray, method: str) -> Iterator[float]:
             yield max(0.0, position)
 
 
-def detect(samples: np.ndarray, method: str = "refined") -> Onset:
-    """Pick the first prominent attack in a mono one-shot at TARGET_RATE."""
+def _accepted_onsets(
+    samples: np.ndarray, method: str
+) -> list[tuple[float, float]]:
+    """Return ``(time_s, confidence)`` for every peak that passes the gate."""
 
     if method not in METHODS:
         raise ValueError(f"choose a method from {METHODS}")
@@ -92,6 +94,7 @@ def detect(samples: np.ndarray, method: str = "refined") -> Onset:
     # the tail as a fallback estimate of the background.
     power = np.convolve(x**2, np.ones(16) / 16)[: x.size]
     radius = 512 if method == "frame512" else _WINDOW // 2
+    accepted: list[tuple[float, float]] = []
     for coarse in _candidates(x, method):
         start = max(0, round(coarse) - radius)
         stop = min(x.size, round(coarse) + radius + 1)
@@ -112,5 +115,21 @@ def detect(samples: np.ndarray, method: str = "refined") -> Onset:
                 position -= 1
 
         seconds = position / TARGET_RATE
-        return Onset(seconds, seconds, method, float(1 - 8 * floor / peak))
-    return Onset(None, None, method, 0.0)
+        accepted.append((seconds, float(1 - 8 * floor / peak)))
+    return accepted
+
+
+def detect(samples: np.ndarray, method: str = "refined") -> Onset:
+    """Pick the first prominent attack in a mono one-shot at TARGET_RATE."""
+
+    accepted = _accepted_onsets(samples, method)
+    if not accepted:
+        return Onset(None, None, method, 0.0)
+    seconds, confidence = accepted[0]
+    return Onset(seconds, seconds, method, confidence)
+
+
+def list_onsets(samples: np.ndarray, method: str = "refined") -> list[float]:
+    """Return every accepted onset time (seconds) for a mono hit at TARGET_RATE."""
+
+    return [time for time, _ in _accepted_onsets(samples, method)]
