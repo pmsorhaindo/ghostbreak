@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ghostbreak.generator import Break
-from ghostbreak.project.bankwrite import _representative
 from ghostbreak.project.breakbeat import Hit
-from ghostbreak.samples.selection import assign_slots, select_samples
+from ghostbreak.samples.selection import _representative, assign_slots, select_samples
 
 PatternSlots = tuple[tuple[Hit, int], ...]
 

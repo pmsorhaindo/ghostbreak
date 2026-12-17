@@ -12,7 +12,12 @@ from ghostbreak.project.breakbeat import four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
 from ghostbreak.samples import ImportedSample
-from ghostbreak.samples.selection import assign_slots, import_break_samples, select_samples
+from ghostbreak.samples.selection import (
+    _representative,
+    assign_slots,
+    import_break_samples,
+    select_samples,
+)
 
 MODWERK_OS_VERSION = "R0178  MW 0.8.5"
 
@@ -27,15 +32,6 @@ def _timing_seed(seed: int, groove_seed: int | None, bars: int, groove: float) -
     timing_seed = seed if groove_seed is None else groove_seed
     _validate_groove(timing_seed, groove)
     return timing_seed
-
-
-def _representative(patterns: Sequence[Break]) -> Break:
-    """Include percussion in the kit if any pattern in the group uses it."""
-
-    for pattern in patterns:
-        if any(hit.track == 3 for hit in pattern.hits):
-            return pattern
-    return patterns[0]
 
 
 @dataclass(frozen=True)
