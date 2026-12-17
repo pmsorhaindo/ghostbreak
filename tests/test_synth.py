@@ -12,6 +12,7 @@ from ghostbreak.envelope import measure_envelope
 from ghostbreak.samples.audio import probe, read_audio
 from ghostbreak.samples.convert import true_peak
 from ghostbreak.samples.pool import import_samples
+from ghostbreak.timbre import measure_timbre
 from ghostbreak.samples.synth import (
     BIT_DEPTH,
     FAMILIES,
@@ -200,3 +201,26 @@ def test_unknown_family_role_and_negative_seed_raise(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="non-negative"):
         write_kit(tmp_path / "neg", "bright-clean", -1)
     assert not (tmp_path / "neg").exists()
+
+
+def test_timbre_descriptor_bands() -> None:
+    """Descriptor checks from #76, now that #75 provides them."""
+
+    ceilings: dict[str, list[float]] = {"dark-lofi": [], "bright-clean": []}
+    for seed in range(4):
+        dark = render_kit("dark-lofi", seed)
+        bright = render_kit("bright-clean", seed)
+        for family, kit in (("dark-lofi", dark), ("bright-clean", bright)):
+            centroid = measure_timbre(kit["kick"], SAMPLE_RATE).spectral_centroid_hz
+            assert centroid is not None and centroid < 300.0, (family, seed)
+        for role in VOICES:
+            low = measure_timbre(dark[role], SAMPLE_RATE).bandwidth_ceiling_hz
+            high = measure_timbre(bright[role], SAMPLE_RATE).bandwidth_ceiling_hz
+            assert low is not None and high is not None
+            ceilings["dark-lofi"].append(low)
+            ceilings["bright-clean"].append(high)
+            # A saturated, tonal kick gains harmonics that a clean one lacks,
+            # so the per-voice ordering is asserted for every other voice.
+            if role != "kick":
+                assert low < high, (seed, role)
+    assert np.median(ceilings["dark-lofi"]) < np.median(ceilings["bright-clean"])

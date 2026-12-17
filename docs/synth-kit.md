@@ -61,5 +61,18 @@ Seeds are non-negative integers.
 - Written files are plain 44.1 kHz / 24-bit PCM and take the importer's
   byte-copy path unchanged.
 
-Hat spectral flatness and the kick centroid are checked once #75 defines those
-descriptors.
+- With the #75 descriptors: kick centroid is below 300 Hz (about 60–70 Hz),
+  and `dark-lofi` has a lower `bandwidth_ceiling_hz` than `bright-clean` for
+  every voice except the kick, and for the kit as a whole. A saturated kick
+  gains harmonics that raise its 60 dB ceiling, so the kick is left out of the
+  per-voice comparison.
+
+## Known gap: hat flatness
+
+#76 asks for hat flatness above 0.5. `measure_timbre` computes flatness over
+the whole 0–22 kHz band, so any hat with a bandwidth ceiling or a high-pass
+reads far below that: about 0.01–0.02 on `bright-clean` and near zero on
+`dark-lofi`. White noise itself reads about 0.56. The synth keeps its
+high-passed, band-limited hats, and no test asserts the 0.5 figure. Meeting it
+would need either an in-band flatness measure or an unfiltered hat, which is a
+decision for the #75/#79 owner.
