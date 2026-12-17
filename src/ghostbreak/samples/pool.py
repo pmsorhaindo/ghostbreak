@@ -23,7 +23,7 @@ because a FAT32 card treats ``Kick.wav`` and ``kick.wav`` as one file.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Sequence
 
@@ -37,11 +37,19 @@ from ghostbreak.samples.audio import (
     probe,
     read_audio,
 )
-from ghostbreak.samples.convert import convert_audio, quantize_pcm
+from ghostbreak.samples.convert import convert_audio, prepare_audio, quantize_pcm
 from ghostbreak.samples.manifest import (
     SourceRecord,
     build_manifest,
     verify_manifest,
+)
+from ghostbreak.samples.process import (
+    ProcessingRecord,
+    display_key,
+    fold_mono as fold_mono_audio,
+    report_leading_silence,
+    short_names as allocate_short_names,
+    trim_tail as trim_tail_audio,
 )
 from ghostbreak.samples.resample import TARGET_RATE
 
@@ -57,7 +65,7 @@ class ImportedSample:
     is the source file's name only, with no directory. ``source_sha256``
     is the manifest digest of that source. The same digest on two results
     means the caller passed the same bytes twice; this module still writes
-    both copies.
+    both copies. ``processing`` records every opt-in step and parameter.
     """
 
     source_name: str
@@ -73,6 +81,7 @@ class ImportedSample:
     dither_applied: bool
     gain: float
     dc_baseline_removed: tuple[float, ...]
+    processing: ProcessingRecord = ProcessingRecord()
 
 
 @dataclass(frozen=True)
@@ -90,6 +99,11 @@ def import_samples(
     bit_depth: int | None = None,
     container: str = "wav",
     dither_seed: int | None = None,
+    trim_tail: bool = False,
+    fold_mono: bool = False,
+    report_leading_silence: bool = False,
+    trim_leading: bool = False,
+    short_names: bool = False,
 ) -> ImportResult:
     """Import ``sources`` into ``audio_pool`` and return slot path info.
 
@@ -99,12 +113,18 @@ def import_samples(
     file written for converted audio. Compliant files are byte-copied in
     their original container either way. ``dither_seed`` makes a dithered
     batch repeatable; the default draws a fresh seed.
+
+    Opt-in processing (``trim_tail``, ``fold_mono``, ``report_leading_silence``,
+    ``trim_leading``, ``short_names``) defaults to off so existing callers keep
+    byte-identical output. ``trim_leading`` requires ``report_leading_silence``.
     """
 
     if container not in _CONTAINERS:
         raise ValueError("container must be 'wav' or 'aiff'")
     if bit_depth is not None and bit_depth not in (16, 24):
         raise ValueError("bit_depth must be 16 or 24")
+    if trim_leading and not report_leading_silence:
+        raise ValueError("trim_leading requires report_leading_silence")
 
     pool = Path(audio_pool)
     if pool.exists() and not pool.is_dir():
@@ -121,9 +141,17 @@ def import_samples(
     forbidden = set(by_path)
     rng = np.random.default_rng(dither_seed)
     used_names: set[str] = set()
+    options = _ImportOptions(
+        trim_tail=trim_tail,
+        fold_mono=fold_mono,
+        report_leading_silence=report_leading_silence,
+        trim_leading=trim_leading,
+        short_names=short_names,
+    )
+    planned_names = _plan_names(source_paths, short_names)
     imported: list[ImportedSample] = []
     try:
-        for source in source_paths:
+        for index, source in enumerate(source_paths):
             record = by_path[source.resolve()]
             imported.append(
                 _import_one(
@@ -135,11 +163,26 @@ def import_samples(
                     container,
                     rng,
                     record.sha256,
+                    options,
+                    planned_names[index] if planned_names is not None else None,
                 )
             )
     finally:
         verify_manifest(manifest)
     return ImportResult(samples=tuple(imported), manifest=manifest)
+
+
+@dataclass(frozen=True)
+class _ImportOptions:
+    trim_tail: bool = False
+    fold_mono: bool = False
+    report_leading_silence: bool = False
+    trim_leading: bool = False
+    short_names: bool = False
+
+    @property
+    def mutates_audio(self) -> bool:
+        return self.trim_tail or self.fold_mono or self.trim_leading
 
 
 def _import_one(
@@ -151,6 +194,8 @@ def _import_one(
     container: str,
     rng: np.random.Generator,
     source_sha256: str,
+    options: _ImportOptions,
+    planned_stem: str | None,
 ) -> ImportedSample:
     info = probe(source)
     if info.frames < 1:
@@ -159,9 +204,11 @@ def _import_one(
         raise UnsupportedAudio(
             f"{source.name}: {info.channels} channels; the Octatrack takes mono or stereo"
         )
-    if _can_byte_copy(info, bit_depth):
-        destination = pool / _allocate_name(source.name, pool, used_names, forbidden)
+    if not options.mutates_audio and _can_byte_copy(info, bit_depth):
+        filename = _pool_filename(source.name, source.suffix, planned_stem, options)
+        destination = pool / _allocate_name(filename, pool, used_names, forbidden)
         _atomic_write(destination, _read_bytes(source))
+        processing = _measure_only_processing(source, info, options, destination.name)
         return _result(
             source=source,
             source_sha256=source_sha256,
@@ -176,36 +223,78 @@ def _import_one(
             dither_applied=False,
             gain=1.0,
             dc_baseline_removed=tuple(0.0 for _ in range(info.channels)),
+            processing=processing,
         )
-    if _can_repack(info, bit_depth):
+    if not options.mutates_audio and _can_repack(info, bit_depth):
         return _repack(
-            source, info, pool, forbidden, used_names, container, source_sha256
+            source,
+            info,
+            pool,
+            forbidden,
+            used_names,
+            container,
+            source_sha256,
+            options,
+            planned_stem,
         )
 
     data = read_audio(source)
-    converted = convert_audio(data, bit_depth=bit_depth, rng=rng)
     suffix = ".wav" if container == "wav" else ".aiff"
-    filename = _allocate_name(f"{source.stem}{suffix}", pool, used_names, forbidden)
-    destination = pool / filename
-    if container == "wav":
-        payload = encode_wav(converted.pcm, TARGET_RATE, converted.bit_depth)
+    filename = _pool_filename(f"{source.stem}{suffix}", suffix, planned_stem, options)
+    destination = pool / _allocate_name(filename, pool, used_names, forbidden)
+
+    if options.mutates_audio:
+        prepared = prepare_audio(data, bit_depth=bit_depth)
+        samples, processing = _apply_options(
+            prepared.samples,
+            options,
+            source_name=source.name,
+            pool_name=destination.name,
+        )
+        pcm = quantize_pcm(
+            samples,
+            prepared.bit_depth,
+            dither=prepared.dither,
+            rng=rng,
+        )
+        bit_depth_out = prepared.bit_depth
+        dither_applied = prepared.dither
+        gain = prepared.gain
+        dc_removed = prepared.dc_baseline_removed
     else:
-        payload = encode_aiff(converted.pcm, TARGET_RATE, converted.bit_depth)
+        converted = convert_audio(data, bit_depth=bit_depth, rng=rng)
+        pcm = converted.pcm
+        processing = _silence_report_from_samples(
+            _pcm_to_float(converted.pcm, converted.bit_depth),
+            options,
+            source_name=source.name,
+            pool_name=destination.name,
+        )
+        bit_depth_out = converted.bit_depth
+        dither_applied = converted.dither_applied
+        gain = converted.gain
+        dc_removed = converted.dc_baseline_removed
+
+    if container == "wav":
+        payload = encode_wav(pcm, TARGET_RATE, bit_depth_out)
+    else:
+        payload = encode_aiff(pcm, TARGET_RATE, bit_depth_out)
     _atomic_write(destination, payload)
     return _result(
         source=source,
         source_sha256=source_sha256,
         destination=destination,
         pool=pool,
-        sample_rate=converted.sample_rate,
-        bit_depth=converted.bit_depth,
-        channels=converted.channels,
-        frames=converted.frames,
+        sample_rate=TARGET_RATE,
+        bit_depth=bit_depth_out,
+        channels=int(pcm.shape[1]),
+        frames=int(pcm.shape[0]),
         container=container,
         byte_copied=False,
-        dither_applied=converted.dither_applied,
-        gain=converted.gain,
-        dc_baseline_removed=converted.dc_baseline_removed,
+        dither_applied=dither_applied,
+        gain=gain,
+        dc_baseline_removed=dc_removed,
+        processing=processing,
     )
 
 
@@ -217,6 +306,8 @@ def _repack(
     used_names: set[str],
     container: str,
     source_sha256: str,
+    options: _ImportOptions,
+    planned_stem: str | None,
 ) -> ImportedSample:
     """Rewrite extensible WAV or AIFC as plain PCM. Samples are not filtered."""
 
@@ -227,13 +318,14 @@ def _repack(
         data.samples, info.bits, dither=False, rng=np.random.default_rng(0)
     )
     suffix = ".wav" if container == "wav" else ".aiff"
-    filename = _allocate_name(f"{source.stem}{suffix}", pool, used_names, forbidden)
-    destination = pool / filename
+    filename = _pool_filename(f"{source.stem}{suffix}", suffix, planned_stem, options)
+    destination = pool / _allocate_name(filename, pool, used_names, forbidden)
     if container == "wav":
         payload = encode_wav(pcm, TARGET_RATE, info.bits)
     else:
         payload = encode_aiff(pcm, TARGET_RATE, info.bits)
     _atomic_write(destination, payload)
+    processing = _measure_only_processing(source, info, options, destination.name)
     return _result(
         source=source,
         source_sha256=source_sha256,
@@ -248,7 +340,133 @@ def _repack(
         dither_applied=False,
         gain=1.0,
         dc_baseline_removed=tuple(0.0 for _ in range(info.channels)),
+        processing=processing,
     )
+
+
+def _plan_names(
+    source_paths: Sequence[Path], enabled: bool
+) -> tuple[str, ...] | None:
+    if not enabled:
+        return None
+    return allocate_short_names([path.name for path in source_paths])
+
+
+def _pool_filename(
+    fallback: str,
+    suffix: str,
+    planned_stem: str | None,
+    options: _ImportOptions,
+) -> str:
+    if options.short_names and planned_stem is not None:
+        ext = suffix if suffix.startswith(".") else f".{suffix.lstrip('.')}"
+        if not ext or ext == ".":
+            ext = Path(fallback).suffix or ".wav"
+        return f"{planned_stem}{ext}"
+    return fallback
+
+
+def _measure_only_processing(
+    source: Path,
+    info: AudioInfo,
+    options: _ImportOptions,
+    pool_name: str,
+) -> ProcessingRecord:
+    """Record report-only / naming steps without rewriting audio bytes."""
+
+    record = ProcessingRecord(source_name=source.name)
+    if options.short_names:
+        stem = Path(pool_name).stem
+        record = replace(
+            record,
+            short_names=True,
+            display_key=display_key(stem),
+            source_name=source.name,
+        )
+    if not options.report_leading_silence:
+        return record
+    if info.sample_rate != TARGET_RATE:
+        # Report runs after conversion on the mutating path; byte-copy files
+        # are already 44.1 kHz, so this branch is defensive only.
+        return record
+    data = read_audio(source)
+    leading = report_leading_silence(data.samples, TARGET_RATE, trim_leading=False)
+    return replace(
+        record,
+        report_leading_silence=True,
+        leading_silence_ms=leading.leading_silence_ms,
+        leading_silence_frames=leading.leading_silence_frames,
+        onset_ms=leading.onset_ms,
+        onset_frame=leading.onset_frame,
+        trim_leading=False,
+        leading_trimmed=False,
+    )
+
+
+def _apply_options(
+    samples: np.ndarray,
+    options: _ImportOptions,
+    *,
+    source_name: str,
+    pool_name: str | None,
+) -> tuple[np.ndarray, ProcessingRecord]:
+    audio = np.asarray(samples, dtype=np.float64)
+    record = ProcessingRecord(source_name=source_name)
+
+    if options.report_leading_silence or options.trim_leading:
+        leading = report_leading_silence(
+            audio, TARGET_RATE, trim_leading=options.trim_leading
+        )
+        audio = leading.samples
+        record = replace(
+            record,
+            report_leading_silence=True,
+            leading_silence_ms=leading.leading_silence_ms,
+            leading_silence_frames=leading.leading_silence_frames,
+            onset_ms=leading.onset_ms,
+            onset_frame=leading.onset_frame,
+            trim_leading=options.trim_leading,
+            leading_trimmed=leading.trimmed,
+        )
+
+    if options.trim_tail:
+        trimmed = trim_tail_audio(audio, TARGET_RATE)
+        audio = trimmed.samples
+        record = replace(
+            record,
+            trim_tail=True,
+            trim_frame=trimmed.trim_frame,
+            fade_length_frames=trimmed.fade_length_frames,
+            noise_floor_db=trimmed.noise_floor_db,
+        )
+
+    if options.fold_mono:
+        folded = fold_mono_audio(audio, TARGET_RATE)
+        audio = folded.samples
+        record = replace(
+            record,
+            fold_mono=True,
+            folded=folded.folded,
+            fold_reason=folded.reason,
+            lr_correlation=folded.lr_correlation,
+            lr_correlation_below_150hz=folded.lr_correlation_below_150hz,
+            mono_fold_loss_db=folded.mono_fold_loss_db,
+        )
+
+    if options.short_names and pool_name is not None:
+        stem = Path(pool_name).stem
+        record = replace(
+            record,
+            short_names=True,
+            display_key=display_key(stem),
+            source_name=source_name,
+        )
+    return audio, record
+
+
+def _pcm_to_float(pcm: np.ndarray, bit_depth: int) -> np.ndarray:
+    scale = float(2 ** (bit_depth - 1))
+    return np.asarray(pcm, dtype=np.float64) / scale
 
 
 def _is_native_pcm(info: AudioInfo, bit_depth: int | None) -> bool:
@@ -275,6 +493,39 @@ def _can_repack(info: AudioInfo, bit_depth: int | None) -> bool:
     return (not info.plain_pcm) and _is_native_pcm(info, bit_depth)
 
 
+def _silence_report_from_samples(
+    samples: np.ndarray,
+    options: _ImportOptions,
+    *,
+    source_name: str,
+    pool_name: str,
+) -> ProcessingRecord:
+    """Attach report-only / naming fields after a non-mutating conversion."""
+
+    record = ProcessingRecord(source_name=source_name)
+    if options.short_names:
+        stem = Path(pool_name).stem
+        record = replace(
+            record,
+            short_names=True,
+            display_key=display_key(stem),
+            source_name=source_name,
+        )
+    if not options.report_leading_silence:
+        return record
+    leading = report_leading_silence(samples, TARGET_RATE, trim_leading=False)
+    return replace(
+        record,
+        report_leading_silence=True,
+        leading_silence_ms=leading.leading_silence_ms,
+        leading_silence_frames=leading.leading_silence_frames,
+        onset_ms=leading.onset_ms,
+        onset_frame=leading.onset_frame,
+        trim_leading=False,
+        leading_trimmed=False,
+    )
+
+
 def _result(
     *,
     source: Path,
@@ -290,6 +541,7 @@ def _result(
     dither_applied: bool,
     gain: float,
     dc_baseline_removed: tuple[float, ...],
+    processing: ProcessingRecord = ProcessingRecord(),
 ) -> ImportedSample:
     project_path = _project_path(pool, destination.name)
     return ImportedSample(
@@ -306,6 +558,7 @@ def _result(
         dither_applied=dither_applied,
         gain=gain,
         dc_baseline_removed=dc_baseline_removed,
+        processing=processing,
     )
 
 
