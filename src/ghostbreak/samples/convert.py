@@ -51,13 +51,19 @@ class ConvertedAudio:
     dc_baseline_removed: tuple[float, ...]
 
 
-def convert_audio(
-    data: AudioData,
-    *,
-    bit_depth: int | None,
-    rng: np.random.Generator,
-) -> ConvertedAudio:
-    """Return 44.1 kHz PCM at ``bit_depth`` (or the kept source depth)."""
+@dataclass(frozen=True)
+class PreparedAudio:
+    """44.1 kHz float audio after DC removal, resample and peak safety."""
+
+    samples: np.ndarray
+    bit_depth: int
+    dither: bool
+    gain: float
+    dc_baseline_removed: tuple[float, ...]
+
+
+def prepare_audio(data: AudioData, *, bit_depth: int | None) -> PreparedAudio:
+    """Return float samples ready for opt-in processing and quantisation."""
 
     samples = np.asarray(data.samples, dtype=np.float64)
     if samples.ndim != 2 or samples.shape[1] not in (1, 2):
@@ -79,17 +85,36 @@ def convert_audio(
         samples = samples * gain
 
     target = choose_bit_depth(data, bit_depth)
-    dither = depth_drops(data, target)
-    pcm = quantize_pcm(samples, target, dither=dither, rng=rng)
+    return PreparedAudio(
+        samples=samples,
+        bit_depth=target,
+        dither=depth_drops(data, target),
+        gain=gain,
+        dc_baseline_removed=removed,
+    )
+
+
+def convert_audio(
+    data: AudioData,
+    *,
+    bit_depth: int | None,
+    rng: np.random.Generator,
+) -> ConvertedAudio:
+    """Return 44.1 kHz PCM at ``bit_depth`` (or the kept source depth)."""
+
+    prepared = prepare_audio(data, bit_depth=bit_depth)
+    pcm = quantize_pcm(
+        prepared.samples, prepared.bit_depth, dither=prepared.dither, rng=rng
+    )
     return ConvertedAudio(
         pcm=pcm,
         sample_rate=TARGET_RATE,
-        bit_depth=target,
+        bit_depth=prepared.bit_depth,
         frames=int(pcm.shape[0]),
         channels=int(pcm.shape[1]),
-        dither_applied=dither,
-        gain=gain,
-        dc_baseline_removed=removed,
+        dither_applied=prepared.dither,
+        gain=prepared.gain,
+        dc_baseline_removed=prepared.dc_baseline_removed,
     )
 
 

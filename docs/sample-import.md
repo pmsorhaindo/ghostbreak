@@ -122,8 +122,27 @@ Intersample peaks, on the conversion path only: after resampling, the peak of a 
 - `sample_rate` (44100), `bit_depth` (16 or 24), `channels` (1 or 2), `frames`
 - `byte_copied`, `dither_applied`, `gain`, `dc_baseline_removed`
 - `container` — `wav` or `aiff` of the pool file
+- `processing` — per-file record of every opt-in step and parameter (see below)
 
 No Flex or Static choice is made here, and no slot number is written into a project file. The order is the caller's order.
+
+## Opt-in processing (#81)
+
+All of the following default to **off**. With every option left at its default, pool bytes match today's importer (dedicated regression test). Helpers live in `ghostbreak.samples.process` and are called only when enabled.
+
+| Option | Effect |
+| --- | --- |
+| `trim_tail` | Cut after the last frame above the measured noise floor + 6 dB, or at −60 dB below peak (whichever comes first). Apply a 5 ms raised-cosine fade. Never trim before the −40 dB crossing. Floor comes from `measure_envelope`. |
+| `fold_mono` | Fold to mono only when full-band L/R correlation > 0.99, correlation below 150 Hz > 0.99, and mono-fold loss ≥ −0.5 dB (under 0.5 dB of loss). Uses `#75` / `measure_timbre`. Otherwise keep stereo and record the reason (for example `corr_low_band 0.62 < 0.99`). |
+| `report_leading_silence` | Store the onset offset from `#22`'s detector in the processing record (ms and frames). Does not trim by itself. |
+| `trim_leading` | Requires `report_leading_silence`. Cuts to 1 ms before the onset. |
+| `short_names` | Write ASCII `[A-Za-z0-9_-]` pool names whose first 5 + last 5 characters are unique in the batch (MKII default SHORT SAMPLE NAME = BEG+END, manual OS 1.40C PERSONALIZE, VERIFIED). Collisions resolve deterministically. The source file name stays in `processing.source_name`. |
+
+Every enabled step records its parameters on `ImportedSample.processing` (trim frame, fade length, fold decision and reason, leading-silence values, display key).
+
+### RAM note (INFERRED) and hardware check (#82)
+
+Flex RAM depends on length and channel count. At typical one-shot lengths the 128 slots usually bind before Flex RAM does (**INFERRED** from the kit-pipeline note: median ~0.45 s stereo is tens of kB per slot against a ~64 MB Flex budget). Whether a trimmed slot is charged as the whole file is **UNKNOWN**. Stereo costing 2× mono and 24-bit costing 1.5× 16-bit in RAM is also **INFERRED**. Confirm on the spare card as part of the `#82` / `#16` hardware session: note free Flex RAM after SAVE PROJECT / CHANGE PROJECT for mono vs stereo, 16 vs 24-bit, a long file trimmed short, and an over-budget project.
 
 ## Licence
 
