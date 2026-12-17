@@ -158,3 +158,36 @@ Preset targets and the starting weights are **folklore** (producer
 convention from the [kit-pipeline research](research/kit-pipeline.md)), not
 measurements. Tag `"source": "folklore"` stays until Michael's blind votes
 (#80) and private Bradley–Terry weights (#84) replace them.
+
+## Learned preference weights (#84)
+
+Blind A/B votes from [#80](audition.md) store a feature-difference vector
+`φA − φB` (frozen [#77](sample-features.md) calibration fields × core roles).
+`ghostbreak.kits.preferences.fit` fits a regularised Bradley–Terry model
+
+```text
+P(A ≻ B) = σ(wᵀ (φ(A) − φ(B)))
+```
+
+with L-BFGS-B and L2 shrinkage toward a prior `w0`. Shrinkage strength `λ` is
+chosen by cross-validation. Ties count as half a win each; reject-both (`x`)
+votes are excluded from the fit and counted; repeat pairs report rater
+consistency.
+
+```bash
+ghostbreak-learn   # reads data/private/ratings/kit-ab.jsonl
+                   # writes data/private/kit-weights.json
+```
+
+`build_kits` loads `data/private/kit-weights.json` when present and adds the
+linear preference term to the folklore score; with no file, scoring is
+unchanged.
+
+### Privacy and #36
+
+Weights are numeric coefficients plus fit metadata only — no paths and no
+audio. They live strictly under `data/private/` (gitignored) and are never
+committed or published. Splice terms forbid using Sounds as training material
+for generative / AI models; whether that clause reaches a handful of private
+scoring weights is still open under [#36](https://github.com/pmsorhaindo/ghostbreak/issues/36).
+Until Michael decides, keep weights private.

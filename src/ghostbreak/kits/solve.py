@@ -33,6 +33,23 @@ from ghostbreak.samples.features import (
     compute_calibration,
 )
 
+# Ordered descriptor fields for the #84 preference vector (mirrors audition.features).
+_PREFERENCE_FIELDS: tuple[str, ...] = (
+    "spectral_centroid_hz",
+    "rolloff_95_hz",
+    "bandwidth_ceiling_hz",
+    "band_sub",
+    "band_body",
+    "band_mid",
+    "band_air",
+    "flatness_attack",
+    "flatness_body",
+    "early_crest_db",
+    "hit_loudness_db",
+    "decay_20db_s",
+    "decay_40db_s",
+)
+
 BEAM_WIDTH = 8
 MMR_ALPHA = 0.35
 NEAR_TIE_EPS = 1e-9
@@ -407,8 +424,16 @@ def score_partial(
     preset: StylePreset,
     calibration: Mapping[str, Any],
     features: Sequence[Mapping[str, Any]],
+    preference_weights: Mapping[str, float] | None = None,
 ) -> KitScores:
-    """Score an incomplete or complete role assignment."""
+    """Score an incomplete or complete role assignment.
+
+    Folklore preset weights always form the base score. When private
+    Bradley–Terry weights from #84 are supplied (or loaded by
+    :func:`build_kits` from ``data/private/kit-weights.json``), their
+    linear preference term ``wᵀz`` is added. With no weights file, behaviour
+    matches the folklore prior exactly.
+    """
 
     style = 0.0
     for role, row in rows_by_role.items():
@@ -427,6 +452,18 @@ def score_partial(
         - weights.get("masking", 1.0) * masking
     )
     details = {**cohesion_details, **pack_details, **masking_details}
+    if preference_weights is not None:
+        # Local import keeps the folklore path free of the preferences module
+        # when no weights file exists.
+        from ghostbreak.kits.preferences import preference_score
+
+        pref = preference_score(
+            _rows_feature_vector(rows_by_role),
+            preference_weights,
+            calibration=calibration,
+        )
+        details = {**details, "preference": pref}
+        total = total + pref
     return KitScores(
         total=total,
         style_fit=style,
@@ -536,6 +573,8 @@ def build_kits(
     seed: int,
     *,
     calibration: Mapping[str, Any] | None = None,
+    preference_weights: Mapping[str, float] | None = None,
+    preference_weights_path: Path | None = None,
 ) -> BuildKitsResult:
     """Build ``n`` cohesive kits with a seeded beam search over ``features``.
 
@@ -544,6 +583,9 @@ def build_kits(
     roles are attempted last and omitted when none survive. An empty surviving
     core role (including perc) raises ``ValueError`` naming the role and gate
     counts; only missing variant candidates leave a core-only kit.
+
+    When ``preference_weights`` is omitted, loads ``data/private/kit-weights.json``
+    if present (#84); otherwise scoring uses the folklore preset weights only.
     """
 
     if isinstance(seed, bool) or not isinstance(seed, int):
@@ -561,6 +603,11 @@ def build_kits(
     cal = dict(calibration) if calibration is not None else compute_calibration(
         [dict(row) for row in features if row.get("one_shot")]
     )
+    pref_weights = preference_weights
+    if pref_weights is None:
+        from ghostbreak.kits.preferences import load_weights
+
+        pref_weights = load_weights(preference_weights_path)
     rng = random.Random(seed)
     config_hash = _config_hash(preset, cal)
     index_hash = _index_hash(features)
@@ -587,6 +634,7 @@ def build_kits(
             calibration=cal,
             features=features,
             rng=rng,
+            preference_weights=pref_weights,
         )
 
     # Variant roles last; missing candidates leave a core-only kit.
@@ -604,12 +652,17 @@ def build_kits(
             calibration=cal,
             features=features,
             rng=rng,
+            preference_weights=pref_weights,
         )
 
     built: list[BuiltKit] = []
     for assignment in beam:
         scores = score_partial(
-            assignment, preset=preset, calibration=cal, features=features
+            assignment,
+            preset=preset,
+            calibration=cal,
+            features=features,
+            preference_weights=pref_weights,
         )
         kit = _assignment_to_kit(
             assignment,
@@ -674,6 +727,7 @@ def _expand_beam(
     calibration: Mapping[str, Any],
     features: Sequence[Mapping[str, Any]],
     rng: random.Random,
+    preference_weights: Mapping[str, float] | None = None,
 ) -> list[dict[str, Mapping[str, Any]]]:
     scored: list[tuple[float, str, dict[str, Mapping[str, Any]]]] = []
     for partial in beam:
@@ -685,7 +739,11 @@ def _expand_beam(
             nxt = dict(partial)
             nxt[role] = row
             scores = score_partial(
-                nxt, preset=preset, calibration=calibration, features=features
+                nxt,
+                preset=preset,
+                calibration=calibration,
+                features=features,
+                preference_weights=preference_weights,
             )
             scored.append((scores.total, digest, nxt))
 
@@ -905,6 +963,23 @@ def _descriptor_value(row: Mapping[str, Any], field_name: str) -> float | None:
     if field_name in {"decay_20db_s", "decay_40db_s", "noise_floor_db", "tail_to_floor_s"}:
         return _envelope_field(row, field_name)
     return _timbre_field(row, field_name)
+
+
+def _rows_feature_vector(
+    rows_by_role: Mapping[str, Mapping[str, Any]],
+) -> list[float]:
+    """Dense φ vector for assigned roles (zeros for missing), #80/#84 order."""
+
+    values: list[float] = []
+    for role in _CORE_ORDER:
+        row = rows_by_role.get(role)
+        for field_name in _PREFERENCE_FIELDS:
+            if row is None:
+                values.append(0.0)
+                continue
+            raw = _descriptor_value(row, field_name)
+            values.append(0.0 if raw is None else float(raw))
+    return values
 
 
 def _timbre_field(row: Mapping[str, Any], name: str) -> float | None:
