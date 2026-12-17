@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ghostbreak.generator import generate_bank, generate_phrase_bank
-from ghostbreak.project.bankwrite import _representative, _timing_seed
+from ghostbreak.project.bankwrite import _timing_seed
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
 from ghostbreak.project.existing_format import (
@@ -23,7 +23,7 @@ from ghostbreak.project.existing_format import (
 )
 from ghostbreak.samples import import_samples
 from ghostbreak.samples.index import DEFAULT_INDEX
-from ghostbreak.samples.selection import assign_slots, select_samples
+from ghostbreak.samples.selection import _representative, assign_slots, select_samples
 
 
 def _numbers(values: Iterable[int], label: str) -> list[int]:
