@@ -1,8 +1,8 @@
-# Kit manifests and folklore presets
+# Kit manifests, folklore presets and kit search
 
 Kits need a stable, hashable description before anything can choose, render,
-write or rate them. This document covers the data layer from #78. Choosing
-kits is #79; writing banks is #82.
+write or rate them. This document covers the data layer from #78 and the
+seeded search from #79. Writing banks is #82.
 
 Samples, indexes, caches and kit JSON stay private under `data/private/`.
 They are never committed. Public docs and tests use synthetic paths only.
@@ -86,3 +86,75 @@ assert set(load_presets()) == {"DnB", "jungle", "house", "groovier techno"}
 `kit_to_variant_inputs(kit)` returns Part defaults and index-shaped rows in
 the form `plan_variants` and `write_lock_bank` already consume. It does not
 change those functions or `select_samples`.
+
+## Kit search (#79)
+
+`ghostbreak.kits.solve.build_kits(breaks, features, preset, n, seed)` runs a
+seeded conditional beam search over the [#77](sample-features.md) descriptor
+cache. It does not change `select_samples` or `plan_variants` defaults; the
+path is opt-in.
+
+```python
+from ghostbreak.kits import build_kits, load_preset
+
+result = build_kits(breaks, feature_rows, load_preset("jungle"), n=4, seed=39)
+kit = result.kits[0].kit
+scores = result.kits[0].scores
+forced = result.forced_reuse  # kick/snare sha256s reused only when the pool forces it
+```
+
+### Gates
+
+1. Keep only rows with `one_shot=true`.
+2. Per-pattern decay gate: `decay_−20dB ≤ k × min_same_track_gap(pattern, role)`.
+   The gap comes from the actual breaks. Step length is `15/BPM` seconds at
+   1X. 1/2X and 1/4X apply once #66 pattern scales exist; until then, 1X only.
+
+An empty surviving **core** role (`kick`, `snare`, `hat`) raises `ValueError`
+naming the role and the gate counts. Missing variant candidates leave a
+core-only kit with no error. Default ghost-snare policy
+`same_snare_low_vol` needs no extra Flex slot.
+
+### Order and search
+
+1. kick  
+2. snare | kick  
+3. hat | kick, snare  
+4. perc | kick, snare, hat  
+5. variant roles last  
+
+Beam width is 8. Candidates are sorted by `(score desc, sha256 asc)`. Near
+ties are sampled with an isolated `random.Random(seed)`, so the same seed
+and inputs reproduce, and shuffling feature rows does not change the kits.
+
+### Score terms
+
+```
+total = λ_style · style_fit
+      + λ_c · cohesion
+      + λ_p · pack_bonus
+      − λ_m · masking
+```
+
+Weights come from the folklore preset. Each `BuiltKit` exposes the component
+scores so listening notes (#80) can explain a choice.
+
+| Term | Meaning |
+| --- | --- |
+| **style_fit** | How well each role's within-role percentiles sit inside the preset's target ranges. Percentiles use the **frozen** [#77](sample-features.md) calibration (`p25`/`p50`/`p75`), not live pool ranks. |
+| **cohesion** | Negative spread of the shared production signature (bandwidth ceiling, noise floor, tail, early crest, stereo width via side/mid) plus the spread of within-role spectral-centroid percentiles. Matched families stay high; mixed lo-fi/clean kits fall. |
+| **pack_bonus** | Share of kit roles whose parent folder matches the modal pack folder, times that folder's completeness (`distinct_core_roles_in_folder / 4`). Same-pack priors are FOLKLORE but cheap. |
+| **masking** | Penalties for kick/perc sub+body band-share overlap, snare energy below 90 Hz (`band_sub`), and snare/clap mid-band overlap when perc's sub-role is `clap` (otherwise general snare/perc mid overlap). |
+
+### Diversity
+
+After the beam, MMR (α 0.35) over kit signature vectors picks `n` kits.
+Kick and snare hashes are not reused across those kits unless the pool
+forces it; forced reuse is reported on `BuildKitsResult.forced_reuse`.
+
+### Folklore status
+
+Preset targets and the starting weights are **folklore** (producer
+convention from the [kit-pipeline research](research/kit-pipeline.md)), not
+measurements. Tag `"source": "folklore"` stays until Michael's blind votes
+(#80) and private Bradley–Terry weights (#84) replace them.
