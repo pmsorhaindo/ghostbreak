@@ -385,36 +385,45 @@ def _check_samples(report: Report, audio: dict[str, int], markers: bytes | None)
 def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     files, folders = _inventory(root, report)
     audio = _audio(root, files, report.listing)
-    if expect.milestone and len(audio) != 3:
+    projects = sorted(
+        p for p in folders if len(p.parts) == 1 and p.name.casefold() != "audio"
+    )
+    if not projects:
+        raise ValueError("expected a project directory beside AUDIO")
+    # Milestone sets have one project and three pool WAVs. Sibling kit swaps
+    # keep those banks and add another project plus AUDIO/<kit-id>/ copies.
+    if expect.milestone and len(projects) == 1 and len(audio) != 3:
         report.listing.append("expected three milestone WAV copies in AUDIO")
-    projects = [p for p in folders if len(p.parts) == 1 and p.name != "AUDIO"]
-    if len(projects) != 1:
-        raise ValueError("expected one project directory beside AUDIO")
-    project = projects[0]
-    expected = {project / name for name in (*_BINARY, "project.work")}
-    actual = {p for p in files | folders if p.parts[0] != "AUDIO" and p != project}
+    expected = {
+        project / name
+        for project in projects
+        for name in (*_BINARY, "project.work")
+    }
+    actual = {p for p in files | folders if p.parts[0].casefold() != "audio"}
     for path in sorted(expected - files):
         report.listing.append(f"missing {path}")
-    for path in sorted(actual - expected):
+    for path in sorted(actual - expected - set(projects)):
         report.listing.append(f"unexpected {path}")
 
-    markers = None
-    for name in ("project.work", *_BINARY):
-        relative = project / name
-        if relative not in files:
-            report.project.append(f"cannot check missing {name}")
-            continue
-        try:
-            data = (root / relative).read_bytes()
-            if name == "project.work":
-                report.slots = _project_text(data, expect)
-            else:
-                _binary(name, data, expect, report)
-                if name == "markers.work":
-                    markers = data
-        except (OSError, ValueError) as exc:
-            report.project.append(f"{name} - {exc}")
-    _check_samples(report, audio, markers)
+    for project in projects:
+        markers = None
+        report.slots = {}
+        for name in ("project.work", *_BINARY):
+            relative = project / name
+            if relative not in files:
+                report.project.append(f"cannot check missing {relative}")
+                continue
+            try:
+                data = (root / relative).read_bytes()
+                if name == "project.work":
+                    report.slots = _project_text(data, expect)
+                else:
+                    _binary(name, data, expect, report)
+                    if name == "markers.work":
+                        markers = data
+            except (OSError, ValueError) as exc:
+                report.project.append(f"{relative} - {exc}")
+        _check_samples(report, audio, markers)
 
 
 def check_set(
