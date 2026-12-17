@@ -33,7 +33,7 @@ from ghostbreak.audition.cli import main as audition_main
 from ghostbreak.audition.features import FEATURE_FIELDS
 from ghostbreak.audition.render import FADE_S, amp_vol_to_gain_approximate
 from ghostbreak.audition.session import load_blind_mapping
-from ghostbreak.kits import Kit, KitEntry, kit_id
+from ghostbreak.kits import Kit, KitEntry
 from ghostbreak.kits.manifest import CORE_ROLES
 from ghostbreak.project.breakbeat import Hit
 from ghostbreak.samples.features import CACHE_VERSION, CALIBRATION_VERSION
