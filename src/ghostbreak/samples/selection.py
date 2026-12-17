@@ -118,6 +118,32 @@ def assign_slots(selections: Iterable[Sequence[Path]]) -> dict[Path, int]:
     return slots
 
 
+def _representative(patterns: Sequence[Break]) -> Break:
+    """Include percussion in the kit if any pattern in the group uses it."""
+
+    for pattern in patterns:
+        if any(hit.track == 3 for hit in pattern.hits):
+            return pattern
+    return patterns[0]
+
+
+def _import_sources(
+    paths: Iterable[Path],
+    source_pool: str | Path,
+    audio_dir: str | Path,
+) -> tuple[ImportedSample, ...]:
+    """Resolve pool-relative paths, refuse escapes, and import with dither_seed=0."""
+
+    root = Path(source_pool).resolve()
+    if Path(audio_dir).resolve().is_relative_to(root):
+        # The importer only protects selected sources from name collisions.
+        raise ValueError("AUDIO must be outside the source pool")
+    sources = [root / path for path in paths]
+    if any(not source.resolve().is_relative_to(root) for source in sources):
+        raise ValueError("indexed source resolves outside the source pool")
+    return pool.import_samples(sources, audio_dir, dither_seed=0).samples
+
+
 def import_break_samples(
     breaks: Sequence[Break],
     rows: Iterable[Mapping[str, object]],
@@ -130,15 +156,7 @@ def import_break_samples(
 
     selections = select_samples(breaks, rows, seed=seed)
     slots = assign_slots(selections)
-    root = Path(source_pool).resolve()
-    if Path(audio_pool).resolve().is_relative_to(root):
-        # The importer only protects selected sources from name collisions.
-        raise ValueError("AUDIO must be outside the source pool")
-    sources = [root / path for path in slots]
-    if any(not source.resolve().is_relative_to(root) for source in sources):
-        raise ValueError("indexed source resolves outside the source pool")
-
-    copies = pool.import_samples(sources, audio_pool, dither_seed=0).samples
+    copies = _import_sources(slots, source_pool, audio_pool)
     assignments = []
     for index, paths in enumerate(selections):
         tracks = []

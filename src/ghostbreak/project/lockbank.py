@@ -12,7 +12,8 @@ from ghostbreak.project.bank import seal_bank
 from ghostbreak.project.bankwrite import MODWERK_OS_VERSION, write_bank
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.samplelocks import set_sample_lock
-from ghostbreak.samples import ImportedSample, import_samples
+from ghostbreak.samples import ImportedSample
+from ghostbreak.samples.selection import _import_sources
 
 
 def write_lock_bank(
@@ -58,14 +59,7 @@ def write_lock_bank(
         os_version = MODWERK_OS_VERSION
 
     def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
-        # Match import_break_samples' pool boundaries and deterministic batch.
-        root = Path(source_pool).resolve()
-        if audio_dir.resolve().is_relative_to(root):
-            raise ValueError("AUDIO must be outside the source pool")
-        sources = [root / path for path in plan.sources]
-        if any(not source.resolve().is_relative_to(root) for source in sources):
-            raise ValueError("indexed source resolves outside the source pool")
-        copies = import_samples(sources, audio_dir, dither_seed=0).samples
+        copies = _import_sources(plan.sources, source_pool, audio_dir)
         defaults = dict(enumerate(plan.defaults))
         bank = bytearray(_break_bank(bpm, (pattern.hits for pattern in breaks), defaults))
         for index, hit, slot in locks:
