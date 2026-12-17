@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+      # Agent feature branches: synchronize events from the cloud token
+      # sometimes skip Actions; push coverage keeps follow-up commits green.
+      - "cursor/**"
 
 jobs:
   test:
