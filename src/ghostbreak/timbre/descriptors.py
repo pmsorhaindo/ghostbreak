@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Mapping
 
 import numpy as np
@@ -31,6 +32,7 @@ _CREST_PEAK_S = 0.030
 _CREST_RMS_S = 0.080
 _LOUDNESS_WINDOW_S = 0.050
 _STEREO_LOWPASS_HZ = 150.0
+_LOW_BAND_FLOOR_DB = -60.0
 _EPS = 1e-20
 
 # BS.1770-5 Annex 1 analog prototypes (libebur128 / pyloudnorm derivation).
@@ -109,7 +111,10 @@ class TimbreDescriptors:
     """20·log10(rms((L+R)/2) / mean channel RMS) (dB)."""
 
     undefined: Mapping[str, str] = field(default_factory=dict)
-    """Field name → reason when that measure is ``None``."""
+    """Field name → reason when that measure is ``None``. Read-only."""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "undefined", MappingProxyType(dict(self.undefined)))
 
 
 @dataclass(frozen=True)
@@ -173,34 +178,37 @@ def apply_k_weighting(samples: np.ndarray, sample_rate: float | int) -> np.ndarr
     """
 
     audio = np.asarray(samples, dtype=np.float64)
-    if audio.ndim == 1:
-        return sosfilt(k_weighting_sos(sample_rate), audio)
-    if audio.ndim != 2:
+    if audio.ndim not in (1, 2):
         raise ValueError("expected mono or multi-channel audio")
-    sos = k_weighting_sos(sample_rate)
-    return np.column_stack([sosfilt(sos, audio[:, c]) for c in range(audio.shape[1])])
+    return sosfilt(k_weighting_sos(sample_rate), audio, axis=0)
 
 
 def measure_timbre(samples: np.ndarray, sample_rate: int) -> TimbreDescriptors:
     """Measure decoded full-scale floats, shape ``(frames,)`` or ``(frames, channels)``.
 
-    No file I/O and no resampling. Stereo uses the first two channels. Extra
-    channels are ignored. Undefined measures are ``None`` with a reason in
-    ``undefined``.
+    No file I/O and no resampling. Mono or stereo only. Undefined measures are
+    ``None`` with a reason in ``undefined``. The sample rate must exceed the
+    K-weighting floor (about 3.4 kHz), whatever the duration.
     """
 
-    if not isinstance(sample_rate, (int, np.integer)) or sample_rate <= 0:
-        raise ValueError("sample rate must be a positive integer")
+    if (
+        isinstance(sample_rate, bool)
+        or not isinstance(sample_rate, (int, np.integer))
+        or sample_rate <= 2.0 * _SHELF_FC
+    ):
+        raise ValueError(
+            f"sample rate must be an integer above {2.0 * _SHELF_FC:.0f} Hz"
+        )
     rate = int(sample_rate)
     audio = np.asarray(samples, dtype=np.float64)
     if audio.ndim == 1:
         audio = audio[:, None]
-    if audio.ndim != 2 or audio.shape[0] == 0 or audio.shape[1] == 0:
-        raise ValueError("expected mono or multi-channel audio")
+    if audio.ndim != 2 or audio.shape[0] == 0 or audio.shape[1] not in (1, 2):
+        raise ValueError("expected mono or stereo audio")
     if not np.isfinite(audio).all():
         raise ValueError("non-finite sample")
 
-    channels = audio[:, : min(2, audio.shape[1])]
+    channels = audio
     mono = channels.mean(axis=1)
     undefined: dict[str, str] = {}
     n = len(mono)
@@ -309,9 +317,15 @@ def measure_timbre(samples: np.ndarray, sample_rate: int) -> TimbreDescriptors:
             undefined["lr_correlation"] = "silent"
         low_left = _lowpass(left, rate, _STEREO_LOWPASS_HZ)
         low_right = _lowpass(right, rate, _STEREO_LOWPASS_HZ)
-        corr_low = _correlation(low_left, low_right)
-        if corr_low is None:
+        low_fraction = _low_band_fraction(left, right, rate)
+        if low_fraction is None:
             undefined["lr_correlation_below_150hz"] = "silent"
+        elif low_fraction < 10.0 ** (_LOW_BAND_FLOOR_DB / 10.0):
+            undefined["lr_correlation_below_150hz"] = "no_low_band_energy"
+        else:
+            corr_low = _correlation(low_left, low_right)
+            if corr_low is None:
+                undefined["lr_correlation_below_150hz"] = "silent"
         side_mid = _side_mid_ratio(left, right)
         if side_mid is None:
             undefined["side_mid_ratio_db"] = "no_side_or_mid"
@@ -353,8 +367,8 @@ def describe_oneshot(
 ) -> OneShotDescriptors:
     """Compose timbre with ``measure_envelope`` and optional ``estimate_pitch``.
 
-    Pass ``instrument`` to include a pitch estimate. Stereo inputs are downmixed
-    for pitch. Envelope and pitch modules are not modified.
+    Pass ``instrument`` to include a pitch estimate. Mono or stereo only;
+    stereo is downmixed for pitch. Envelope and pitch modules are not modified.
     """
 
     timbre = measure_timbre(samples, sample_rate)
@@ -471,17 +485,20 @@ def _spectral_flatness_window(
         boundary=None,
         padded=False,
     )
-    power = np.abs(zxx) ** 2
-    # Skip DC; geometric mean needs strictly positive bins.
-    power = power[1:, :]
-    power = power[power > 0]
-    if power.size == 0:
+    # Skip DC. Flatness is a per-frame measure; pooling frames would mix
+    # temporal decay into it.
+    power = (np.abs(zxx) ** 2)[1:, :]
+    frame_energy = power.sum(axis=0)
+    peak = float(frame_energy.max())
+    if peak <= 0.0:
         return None
-    log_mean = float(np.mean(np.log(power)))
-    arith = float(np.mean(power))
-    if arith <= 0.0:
-        return None
-    return float(math.exp(log_mean) / arith)
+    loud = np.flatnonzero(frame_energy >= peak * 10.0 ** (_FRAME_ENERGY_DB / 10.0))
+    values = []
+    for index in loud:
+        frame = power[:, index]
+        frame = np.maximum(frame, _EPS * float(frame.max()))
+        values.append(math.exp(float(np.mean(np.log(frame)))) / float(np.mean(frame)))
+    return float(np.mean(values))
 
 
 def _rise_time(mono: np.ndarray, rate: int) -> float | None:
@@ -527,15 +544,10 @@ def _hit_loudness(channels: np.ndarray, rate: int) -> float | None:
             return None
         return _LOUDNESS_OFFSET_DB + 10.0 * math.log10(total)
 
-    power = weighted**2
-    # Sliding mean-square per channel, then sum channels (G_L = G_R = 1).
-    kernel = np.ones(window, dtype=np.float64) / window
-    totals = None
-    for channel in range(power.shape[1]):
-        mean_square = np.convolve(power[:, channel], kernel, mode="valid")
-        totals = mean_square if totals is None else totals + mean_square
-    assert totals is not None
-    peak = float(np.max(totals))
+    # Sum channels first (G_L = G_R = 1), then take an O(N) sliding mean.
+    total_power = np.sum(weighted**2, axis=1)
+    cumulative = np.concatenate(([0.0], np.cumsum(total_power)))
+    peak = float(np.max(cumulative[window:] - cumulative[:-window])) / window
     if peak <= 0.0:
         return None
     return _LOUDNESS_OFFSET_DB + 10.0 * math.log10(peak)
@@ -552,6 +564,22 @@ def _correlation(left: np.ndarray, right: np.ndarray) -> float | None:
             return -1.0
         return None
     return float(np.corrcoef(left, right)[0, 1])
+
+
+def _low_band_fraction(left: np.ndarray, right: np.ndarray, rate: int) -> float | None:
+    """Share of Hann-windowed spectral energy at or below the stereo split.
+
+    The window keeps edge transients from leaking into the low band, which
+    the causal-edge handling of the low-pass itself cannot guarantee.
+    """
+
+    window = np.hanning(len(left))
+    freqs = np.fft.rfftfreq(len(left), 1.0 / rate)
+    power = np.abs(np.fft.rfft(left * window)) ** 2 + np.abs(np.fft.rfft(right * window)) ** 2
+    total = float(power.sum())
+    if total <= 0.0:
+        return None
+    return float(power[freqs <= _STEREO_LOWPASS_HZ].sum()) / total
 
 
 def _lowpass(signal: np.ndarray, rate: int, cutoff_hz: float) -> np.ndarray:

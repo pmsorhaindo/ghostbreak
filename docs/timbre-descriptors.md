@@ -24,20 +24,42 @@ composes that result with the existing `measure_envelope` and optional
 | `spectral_centroid_hz` | Hz | Energy-weighted mean over Hann STFT frames (2048/256) within −40 dB of the peak frame |
 | `rolloff_85_hz`, `rolloff_95_hz` | Hz | Frequency holding 85% / 95% of the mean loud-frame spectrum |
 | `bandwidth_ceiling_hz` | Hz | Highest bin within 60 dB of the spectral peak |
-| `band_sub` / `band_body` / `band_mid` / `band_air` | fraction | Energy share of 20–90 Hz, 90–300 Hz, 0.3–3 kHz, 3–16 kHz (sums to 1) |
-| `flatness_attack`, `flatness_body` | 0–1 | Spectral flatness on 0–15 ms and 15–100 ms |
+| `band_sub` / `band_body` / `band_mid` / `band_air` | fraction | Energy share of 20–90 Hz, 90–300 Hz, 0.3–3 kHz, 3–16 kHz (sums to 1). See [Band ratios](#band-ratios) |
+| `flatness_attack`, `flatness_body` | 0–1 | Spectral flatness (geometric over arithmetic mean of power, DC excluded) on 0–15 ms and 15–100 ms. Computed per STFT frame within −40 dB of the window's loudest frame, then averaged, so decay across the window does not read as tonality |
 | `rise_time_s` | s | Unsmoothed 10%→90% rise of running-max \|mono\| (complements smoothed LAT) |
 | `early_crest_db` | dB | Peak over 0–30 ms divided by RMS over 0–80 ms |
 | `hit_loudness_db` | dB | Max over a sliding 50 ms window of −0.691 + 10·log10(Σ_c G_c·z_c), K-weighted, no gating |
 | `sample_peak_dbfs` | dBFS | 20·log10(max\|x\|) |
 | `true_peak_dbtp` | dBTP | 4× `resample_poly` true peak (importer helper) |
 | `lr_correlation` | −1…1 | Full-band L/R Pearson correlation |
-| `lr_correlation_below_150hz` | −1…1 | Same after a 150 Hz low-pass |
+| `lr_correlation_below_150hz` | −1…1 | Same after a 150 Hz low-pass. `None` when the Hann-windowed spectrum holds under −60 dB of its energy at or below 150 Hz |
 | `side_mid_ratio_db` | dB | 10·log10(E_side / E_mid); `None` when side ≈ 0 |
 | `mono_fold_loss_db` | dB | 20·log10(rms((L+R)/2) / mean channel RMS); −∞ when the fold cancels |
 
-Stereo fields use the first two channels. Mono inputs leave them `None` with
-reason `mono`. Spectral measures mix stereo to mono as `(L+R)/2`.
+Input is mono or stereo; three or more channels raise `ValueError`, as in
+`measure_envelope`. Mono inputs leave the stereo fields `None` with reason
+`mono`. Spectral measures mix stereo to mono as `(L+R)/2`. The sample rate
+must be an integer above 3,364 Hz (twice the K-weighting shelf corner), checked
+before the duration, so a short clip never hides a bad rate. `undefined` is a
+read-only mapping.
+
+### Band ratios
+
+The four bands are linear **energy shares** that sum to 1, not dB ratios. The
+issue calls them log-energy ratios. Shares never reach −∞ on an empty band and
+suit the masking overlap in #79, which multiplies and sums them. Take
+`10·log10(band_x / band_y)` where a dB ratio is wanted; guard zero shares.
+
+### Onset alignment
+
+The STFT uses `boundary=None` and no padding, so it never invents spectral
+leakage from zero-padded edges. The Hann window is zero at sample 0, so an
+impulse exactly at sample 0 is invisible to the spectral measures
+(`no_spectrum` if nothing else is present), and a very short click at `t = 0`
+over a quieter steady tone can read as that tone. Pass onset-aligned audio with
+a few milliseconds of pre-roll, or at least a hit that does not live entirely in
+the first window sample. Time-domain measures (rise time, crest, loudness, peaks)
+are unaffected.
 
 ## Hit loudness (not LUFS)
 
@@ -72,6 +94,7 @@ are public so other meters (#80) can reuse the same filter.
 | `no_rise` | 10%→90% crossings missing or inverted |
 | `silent_window` | Early crest windows have no RMS |
 | `no_side_or_mid` | Side≈0 (dual mono) or mid≈0 |
+| `no_low_band_energy` | Stereo input with almost nothing at or below 150 Hz (bright hats, shakers) |
 
 ## One-shot failure modes
 
@@ -86,6 +109,15 @@ are public so other meters (#80) can reuse the same filter.
 | Hit loudness | Not LUFS; dual-mono bias; short hits use one ungated block |
 | True peak | Estimate only (default Kaiser 4×); not a conversion filter |
 | Stereo correlation / fold | Phase-inverted layers cancel when folded to mono |
+| Sub-150 Hz correlation | Bright percussion has no low band, so a correlation there would be numerical noise; the field is `None` instead |
+| Spectral measures at sample 0 | See [Onset alignment](#onset-alignment) |
+
+## Speed
+
+A 1 s mono hit at 44.1 kHz takes about 9 ms on a laptop-class CPU (the test
+prints its own median without asserting it). Loudness sums the squared
+K-weighted channels and slides the 50 ms window with a cumulative sum, so it
+is O(N) at any sample rate.
 
 ## Dependencies
 

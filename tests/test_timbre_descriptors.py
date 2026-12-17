@@ -189,19 +189,101 @@ def test_undefined_measures_carry_reasons() -> None:
     assert mono.undefined["lr_correlation"] == "mono"
 
 
-def test_short_hit_loudness_without_padding() -> None:
-    x = _sine(997.0, 0.08, 0.1)
-    result = measure_timbre(x, _RATE)
-    assert result.hit_loudness_db is not None
-    # Must not invent integrated LUFS via zero-padding to 400 ms.
+@pytest.mark.parametrize("seconds", [0.03, 0.08])
+def test_short_hit_loudness_without_padding(seconds: float) -> None:
+    # 30 ms exercises the single-block branch (under the 50 ms window); 80 ms
+    # exercises the sliding window. Zero-padding to 400 ms would read ~−30 dB.
+    x = _sine(997.0, seconds, 0.1)
     assert len(x) / _RATE < 0.4
+    result = measure_timbre(x, _RATE)
+    assert result.hit_loudness_db == pytest.approx(-23.0, abs=0.3)
 
 
-def test_timing_report_for_one_second_mono(capsys: pytest.CaptureFixture[str]) -> None:
+def test_loudness_cumsum_matches_direct_sliding_window() -> None:
+    rng = np.random.default_rng(75)
+    x = rng.normal(size=(round(0.3 * _RATE), 2)) * np.linspace(1.0, 0.0, round(0.3 * _RATE))[:, None]
+    weighted = apply_k_weighting(x, _RATE)
+    window = round(0.050 * _RATE)
+    total = np.sum(weighted**2, axis=1)
+    direct = np.convolve(total, np.ones(window) / window, mode="valid").max()
+    expected = -0.691 + 10.0 * math.log10(direct)
+    assert measure_timbre(x, _RATE).hit_loudness_db == pytest.approx(expected, abs=1e-6)
+
+
+def test_rolloff_and_early_crest() -> None:
+    sine = measure_timbre(_sine(1_000.0, 0.5, 0.5), _RATE)
+    assert sine.rolloff_85_hz == pytest.approx(1_000.0, rel=0.05)
+    assert sine.rolloff_95_hz == pytest.approx(1_000.0, rel=0.05)
+    assert sine.early_crest_db == pytest.approx(20.0 * math.log10(math.sqrt(2.0)), abs=0.1)
+
+    rng = np.random.default_rng(75)
+    noise = rng.normal(size=round(0.5 * _RATE))
+    broad = measure_timbre(noise / np.max(np.abs(noise)), _RATE)
+    assert broad.rolloff_85_hz is not None and broad.rolloff_95_hz is not None
+    assert broad.rolloff_85_hz < broad.rolloff_95_hz
+    assert broad.rolloff_85_hz == pytest.approx(0.85 * _RATE / 2, rel=0.05)
+
+    t = np.arange(round(0.3 * _RATE)) / _RATE
+    hit = np.sin(2 * np.pi * 1_000.0 * t) * np.exp(-t / 0.01)
+    assert measure_timbre(hit, _RATE).early_crest_db > sine.early_crest_db + 3.0
+
+
+@pytest.mark.parametrize("tau", [0.010, 0.020])
+def test_flatness_of_decaying_noise_tracks_tonality_not_decay(tau: float) -> None:
+    rng = np.random.default_rng(75)
+    t = np.arange(round(0.3 * _RATE)) / _RATE
+    hit = rng.normal(size=len(t)) * np.exp(-t / tau)
+    result = measure_timbre(hit, _RATE)
+    assert result.flatness_attack is not None and result.flatness_body is not None
+    assert result.flatness_body > 0.5
+    assert result.flatness_attack > 0.5
+
+
+def test_flatness_of_noise_burst_then_silence() -> None:
+    rng = np.random.default_rng(76)
+    x = np.zeros(round(0.3 * _RATE))
+    x[: round(0.04 * _RATE)] = rng.normal(size=round(0.04 * _RATE))
+    result = measure_timbre(x, _RATE)
+    assert result.flatness_body is not None and result.flatness_body > 0.5
+
+
+def test_low_band_correlation_undefined_without_low_energy() -> None:
+    rng = np.random.default_rng(77)
+    sos = butter(4, 4_000 / (_RATE / 2), btype="high", output="sos")
+    left = sosfilt(sos, rng.normal(size=round(0.3 * _RATE)))
+    right = sosfilt(sos, rng.normal(size=round(0.3 * _RATE)))
+    result = measure_timbre(np.column_stack((left, right)), _RATE)
+    assert result.lr_correlation_below_150hz is None
+    assert result.undefined["lr_correlation_below_150hz"] == "no_low_band_energy"
+    assert result.lr_correlation == pytest.approx(0.0, abs=0.1)
+
+
+def test_undefined_mapping_is_read_only() -> None:
+    result = measure_timbre(np.zeros(round(0.1 * _RATE)), _RATE)
+    with pytest.raises(TypeError):
+        result.undefined["hit_loudness_db"] = "x"  # type: ignore[index]
+
+
+def test_input_validation() -> None:
+    x = _sine(440.0, 0.1, 0.1)
+    with pytest.raises(ValueError):
+        measure_timbre(x, True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        measure_timbre(x[: round(0.01 * 3000)], 3000)
+    with pytest.raises(ValueError):
+        measure_timbre(np.zeros((1000, 3)) + 0.1, _RATE)
+    with pytest.raises(ValueError):
+        describe_oneshot(np.zeros((5000, 3)) + 0.1, _RATE)
+
+
+def test_timing_report_for_one_second_mono() -> None:
     x = _sine(440.0, 1.0, 0.5)
-    start = time.perf_counter()
     measure_timbre(x, _RATE)
-    elapsed_ms = (time.perf_counter() - start) * 1_000.0
-    print(f"measure_timbre 1 s mono: {elapsed_ms:.2f} ms")
-    # Budget is under 10 ms on a laptop; report only, do not assert.
-    assert elapsed_ms > 0.0
+    runs = []
+    for _ in range(9):
+        start = time.perf_counter()
+        measure_timbre(x, _RATE)
+        runs.append((time.perf_counter() - start) * 1_000.0)
+    median_ms = sorted(runs)[len(runs) // 2]
+    print(f"measure_timbre 1 s mono median: {median_ms:.2f} ms (budget 10 ms, not asserted)")
+    assert median_ms > 0.0
