@@ -439,10 +439,10 @@ def test_constant_features_fall_back_instead_of_exploding() -> None:
 
 
 def test_zero_iqr_with_spread_falls_back_to_std() -> None:
-    docs = [_doc({0: [(1, 100)]})] * 3 + [_doc({0: [(1, 100), (5, 100)]})]
+    docs = [_doc({0: [(1, 100)]})] * 7 + [_doc({0: [(1, 100), (5, 100)]})]
     entry = compute_calibration(docs)["features"]["density.kick"]
     assert entry["iqr"] == 0.0
-    assert entry["scale"] == pytest.approx(float(np.std([1 / 16] * 3 + [2 / 16])))
+    assert entry["scale"] == pytest.approx(float(np.std([1 / 16] * 7 + [2 / 16])))
     assert entry["scale"] > 1e-8
 
 
