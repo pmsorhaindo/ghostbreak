@@ -406,6 +406,8 @@ def standardised_pattern_difference(
         raise ValueError(
             f"scales length {scale.shape} != feature dimension {len(PATTERN_FEATURE_KEYS)}"
         )
+    if not np.all(np.isfinite(scale)) or np.any(scale <= 0):
+        raise ValueError("scales must be positive and finite")
     return (pattern_feature_vector(doc_a) - pattern_feature_vector(doc_b)) / scale
 
 

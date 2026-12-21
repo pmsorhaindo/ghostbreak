@@ -438,6 +438,23 @@ def test_constant_features_fall_back_instead_of_exploding() -> None:
     assert np.all(pattern_scales(cal) > 0)
 
 
+def test_zero_iqr_with_spread_falls_back_to_std() -> None:
+    docs = [_doc({0: [(1, 100)]})] * 3 + [_doc({0: [(1, 100), (5, 100)]})]
+    entry = compute_calibration(docs)["features"]["density.kick"]
+    assert entry["iqr"] == 0.0
+    assert entry["scale"] == pytest.approx(float(np.std([1 / 16] * 3 + [2 / 16])))
+    assert entry["scale"] > 1e-8
+
+
+def test_standardised_difference_rejects_bad_scales() -> None:
+    a, b = _bank()[:2]
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        scales = np.ones(DIM)
+        scales[0] = bad
+        with pytest.raises(ValueError, match="positive and finite"):
+            standardised_pattern_difference(a, b, scales)
+
+
 def test_calibration_needs_documents() -> None:
     with pytest.raises(ValueError):
         compute_calibration([])
