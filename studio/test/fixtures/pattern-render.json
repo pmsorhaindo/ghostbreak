@@ -1,15 +1,15 @@
 {
  "bit_depth": 24,
  "channels": 2,
- "duration_s": 11.615873015873015,
+ "duration_s": 11.61587302,
  "frames": 512260,
  "path": "/cache/8e22656f324f91f3b05a1a72595cddf2ee0e74fb98bb4a3262adae2fac4121a2.wav",
  "pattern_id": "456683ee684bfc13961c463400439178f733e49e3b6aba3dbac510e9c4bf6d84",
- "peak": 0.7184351682662964,
+ "peak": 0.71843517,
  "render_version": 1,
- "rms": 0.1510298085724746,
+ "rms": 0.15102981,
  "sample_rate": 44100,
  "scale": "1X",
  "sha256": "8e22656f324f91f3b05a1a72595cddf2ee0e74fb98bb4a3262adae2fac4121a2",
- "tempo": 170.0
+ "tempo": 170
 }

@@ -71,6 +71,26 @@ function stripCachePaths(value: unknown): unknown {
   return value;
 }
 
+/** Level-match LUFS can differ in the last bits across NumPy/SciPy builds. */
+function stabilizeFloats(value: unknown): unknown {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.round(value * 1e8) / 1e8;
+  }
+  if (Array.isArray(value)) return value.map(stabilizeFloats);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = stabilizeFloats(child);
+    }
+    return out;
+  }
+  return value;
+}
+
+function fixturePayload(value: unknown): unknown {
+  return stabilizeFloats(stripCachePaths(value));
+}
+
 suite("real ghostbreak-rpc sidecar", () => {
   let cache = "";
   let client: RpcClient;
@@ -146,6 +166,13 @@ suite("real ghostbreak-rpc sidecar", () => {
     expect(plan.chain.slots[0]!.wav_bytes).toBe(preview.wav_bytes);
   });
 
+  it("prefs.get and rating.summary match the empty fixtures on a fresh sidecar", async () => {
+    const prefs = await client.call<PreferencesResult>("prefs.get");
+    expectFixture("prefs-unavailable.json", prefs);
+    const summary = await client.call<RatingSummary>("rating.summary");
+    expectFixture("rating-summary-empty.json", summary);
+  });
+
   it("generate.candidates with preview matches the fixture and serves cache WAVs", async () => {
     const result = await client.call<GenerateCandidatesResult>("generate.candidates", CANDIDATES);
     expect(result.count).toBe(2);
@@ -155,7 +182,7 @@ suite("real ghostbreak-rpc sidecar", () => {
     expect(name).toBe(`${preview.sha256}.wav`);
     expect(existsSync(preview.path)).toBe(true);
     expect(audioUrlForPath(preview.path)).toBe(`gb-audio://cache/${preview.sha256}.wav`);
-    expectFixture("candidates-preview.json", stripCachePaths(result));
+    expectFixture("candidates-preview.json", fixturePayload(result));
   });
 
   it("pattern.render matches the fixture for a candidate pattern", async () => {
@@ -171,7 +198,7 @@ suite("real ghostbreak-rpc sidecar", () => {
     const name = cacheWavName(result.path);
     expect(name).toBe(`${result.sha256}.wav`);
     expect(existsSync(result.path)).toBe(true);
-    expectFixture("pattern-render.json", stripCachePaths(result));
+    expectFixture("pattern-render.json", fixturePayload(result));
   });
 
   it("rating.pair matches the fixture and rating.vote reveals the blind mapping", async () => {
@@ -180,7 +207,9 @@ suite("real ghostbreak-rpc sidecar", () => {
     expect(cacheWavName(pair.first.path)).toBe(`${pair.first.sha256}.wav`);
     expect(cacheWavName(pair.second.path)).toBe(`${pair.second.sha256}.wav`);
     expect(existsSync(pair.first.path)).toBe(true);
-    expectFixture("rating-pair.json", stripCachePaths(pair));
+    expectFixture("rating-pair.json", fixturePayload(pair));
+    expect(pair.lufs.first).toBeCloseTo(pair.lufs.target, 6);
+    expect(pair.lufs.second).toBeCloseTo(pair.lufs.target, 6);
 
     const vote = await client.call<{ recorded: boolean; revealed: Record<string, string>; winner_id: string | null }>(
       "rating.vote",
@@ -189,21 +218,15 @@ suite("real ghostbreak-rpc sidecar", () => {
     expect(vote.recorded).toBe(true);
     expect(vote.revealed["1"]).toBeTruthy();
     expect(vote.winner_id).toBe(vote.revealed["1"]);
-  });
 
-  it("prefs.get and rating.summary match the empty fixtures before a fit", async () => {
-    // A fresh sidecar would be empty; this process already has one vote from the pair test,
-    // so only the unavailable prefs shape and summary keys are asserted against fixtures
-    // when UPDATE regenerates them from a clean process. Here we check the live contract.
-    const prefs = await client.call<PreferencesResult>("prefs.get");
-    expect(prefs.space).toBe("pattern");
-    expect(typeof prefs.available).toBe("boolean");
     const summary = await client.call<RatingSummary>("rating.summary");
     expect(summary.total).toBeGreaterThanOrEqual(1);
-    expect(summary.votes).toMatchObject({ "1": expect.any(Number), "2": expect.any(Number), t: expect.any(Number), x: expect.any(Number) });
+    expect(summary.votes["1"]).toBeGreaterThanOrEqual(1);
   });
 
   it("prefs.fit returns a preferences document without binary writers", async () => {
+    const pair = await client.call<RatingPairResult>("rating.pair", { ...PAIR, blind_seed: 2 });
+    await client.call("rating.vote", { trial_id: pair.trial_id, vote: "2", tags: [], notes: null });
     const prefs = await client.call<PreferencesResult>("prefs.fit", { save: true });
     expect(prefs.available).toBe(true);
     if (prefs.available) {
