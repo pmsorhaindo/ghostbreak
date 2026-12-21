@@ -1,0 +1,717 @@
+{
+  "description": "Generated DnB break, default synthetic kit, 1X, no micro-timing.",
+  "expected": {
+    "bit_depth": 24,
+    "channels": 2,
+    "frames": 506515,
+    "peak": 0.782436,
+    "peak_tolerance": 0.0005,
+    "render_version": 1,
+    "rms": 0.151998,
+    "rms_tolerance": 0.0005,
+    "sample_rate": 44100,
+    "sha256": "8a782503c25b92692452dfa7fb745ef832943246241b9bbdb1115283e3928177"
+  },
+  "name": "dnb-bright-clean",
+  "request": {
+    "kit": null,
+    "pattern": {
+      "bpm_hint": 172,
+      "groove": {
+        "intensity": null,
+        "pattern_index": null,
+        "seed": null,
+        "source": "none"
+      },
+      "id": "fc07870bba320855fe1a4bd00b16ffe192c33ab2210c5c8779c16e4bd93e7b1f",
+      "length": 64,
+      "meta": {},
+      "provenance": {
+        "generator": "generate_bank",
+        "parent_id": null,
+        "seed": 1
+      },
+      "schema": "ghostbreak.pattern/1",
+      "style": "DnB",
+      "tracks": [
+        {
+          "index": 0,
+          "name": "kick",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 0,
+              "slice": null,
+              "step": 1,
+              "trig_count": 1,
+              "velocity": 124
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 10,
+              "slice": null,
+              "step": 11,
+              "trig_count": 1,
+              "velocity": 112
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 17,
+              "slice": null,
+              "step": 17,
+              "trig_count": 1,
+              "velocity": 124
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 19,
+              "slice": null,
+              "step": 19,
+              "trig_count": 1,
+              "velocity": 88
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 29,
+              "slice": null,
+              "step": 27,
+              "trig_count": 1,
+              "velocity": 112
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 34,
+              "slice": null,
+              "step": 33,
+              "trig_count": 1,
+              "velocity": 124
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 43,
+              "slice": null,
+              "step": 43,
+              "trig_count": 1,
+              "velocity": 112
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 48,
+              "slice": null,
+              "step": 49,
+              "trig_count": 1,
+              "velocity": 124
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 55,
+              "slice": null,
+              "step": 56,
+              "trig_count": 1,
+              "velocity": 88
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 57,
+              "slice": null,
+              "step": 59,
+              "trig_count": 1,
+              "velocity": 112
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "snare",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 4,
+              "slice": null,
+              "step": 5,
+              "trig_count": 1,
+              "velocity": 122
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 6,
+              "slice": null,
+              "step": 7,
+              "trig_count": 1,
+              "velocity": 39
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 12,
+              "slice": null,
+              "step": 13,
+              "trig_count": 1,
+              "velocity": 116
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 22,
+              "slice": null,
+              "step": 21,
+              "trig_count": 1,
+              "velocity": 122
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 25,
+              "slice": null,
+              "step": 23,
+              "trig_count": 1,
+              "velocity": 46
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 28,
+              "slice": null,
+              "step": 26,
+              "trig_count": 1,
+              "velocity": 36
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 31,
+              "slice": null,
+              "step": 29,
+              "trig_count": 1,
+              "velocity": 116
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 37,
+              "slice": null,
+              "step": 37,
+              "trig_count": 1,
+              "velocity": 122
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 45,
+              "slice": null,
+              "step": 45,
+              "trig_count": 1,
+              "velocity": 116
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 52,
+              "slice": null,
+              "step": 53,
+              "trig_count": 1,
+              "velocity": 122
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 59,
+              "slice": null,
+              "step": 61,
+              "trig_count": 1,
+              "velocity": 116
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 62,
+              "slice": null,
+              "step": 63,
+              "trig_count": 1,
+              "velocity": 76
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 64,
+              "slice": null,
+              "step": 64,
+              "trig_count": 1,
+              "velocity": 96
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "name": "hat",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 1,
+              "slice": null,
+              "step": 1,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 2,
+              "slice": null,
+              "step": 3,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 5,
+              "slice": null,
+              "step": 5,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 7,
+              "slice": null,
+              "step": 7,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 8,
+              "slice": null,
+              "step": 8,
+              "trig_count": 1,
+              "velocity": 52
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 9,
+              "slice": null,
+              "step": 9,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 11,
+              "slice": null,
+              "step": 11,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 13,
+              "slice": null,
+              "step": 13,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 14,
+              "slice": null,
+              "step": 14,
+              "trig_count": 1,
+              "velocity": 44
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 16,
+              "slice": null,
+              "step": 15,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 18,
+              "slice": null,
+              "step": 17,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 20,
+              "slice": null,
+              "step": 19,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 21,
+              "slice": null,
+              "step": 20,
+              "trig_count": 1,
+              "velocity": 52
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 23,
+              "slice": null,
+              "step": 21,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 24,
+              "slice": null,
+              "step": 22,
+              "trig_count": 1,
+              "velocity": 44
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 26,
+              "slice": null,
+              "step": 23,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 27,
+              "slice": null,
+              "step": 25,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 30,
+              "slice": null,
+              "step": 27,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 32,
+              "slice": null,
+              "step": 29,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 33,
+              "slice": null,
+              "step": 31,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 35,
+              "slice": null,
+              "step": 33,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 36,
+              "slice": null,
+              "step": 35,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 38,
+              "slice": null,
+              "step": 37,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 40,
+              "slice": null,
+              "step": 39,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 41,
+              "slice": null,
+              "step": 40,
+              "trig_count": 1,
+              "velocity": 52
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 42,
+              "slice": null,
+              "step": 41,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 44,
+              "slice": null,
+              "step": 43,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 46,
+              "slice": null,
+              "step": 45,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 47,
+              "slice": null,
+              "step": 47,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 49,
+              "slice": null,
+              "step": 49,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 50,
+              "slice": null,
+              "step": 51,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 51,
+              "slice": null,
+              "step": 52,
+              "trig_count": 1,
+              "velocity": 52
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 53,
+              "slice": null,
+              "step": 53,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 54,
+              "slice": null,
+              "step": 55,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 56,
+              "slice": null,
+              "step": 57,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 58,
+              "slice": null,
+              "step": 59,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 60,
+              "slice": null,
+              "step": 61,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 61,
+              "slice": null,
+              "step": 62,
+              "trig_count": 1,
+              "velocity": 44
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 63,
+              "slice": null,
+              "step": 63,
+              "trig_count": 1,
+              "velocity": 68
+            }
+          ]
+        },
+        {
+          "index": 3,
+          "name": "perc",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 3,
+              "slice": null,
+              "step": 3,
+              "trig_count": 1,
+              "velocity": 72
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 15,
+              "slice": null,
+              "step": 14,
+              "trig_count": 1,
+              "velocity": 74
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 39,
+              "slice": null,
+              "step": 38,
+              "trig_count": 1,
+              "velocity": 80
+            }
+          ]
+        }
+      ]
+    },
+    "scale": "1X",
+    "tempo": null
+  },
+  "schema": "ghostbreak.render-golden/1"
+}

@@ -1,0 +1,265 @@
+"""Render a PatternDocument v1 to a cached WAV with the reference renderer.
+
+``audition.render.render`` stays the reference. This module adapts a
+:class:`~ghostbreak.model.pattern_doc.PatternDocument` and a synthetic kit spec
+to it, encodes 24-bit stereo WAV bytes and stores them content-addressed as
+``<sha256>.wav`` under the studio cache. Callers get the path back; nothing
+here logs it.
+
+Kit spec (JSON object, no filesystem paths)::
+
+    {"kind": "synthetic", "family": "bright-clean", "seed": 0,
+     "tracks": {"0": "kick", "1": "snare", "2": "closed_hat", "3": "rim"}}
+
+Every key is optional. Tracks without a voice stay silent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ghostbreak.audition.render import RENDER_VERSION, SAMPLE_RATE, SCALES, render
+from ghostbreak.model.pattern_doc import PatternDocument
+from ghostbreak.project.breakbeat import Hit
+from ghostbreak.samples.audio import encode_wav
+from ghostbreak.samples.convert import quantize_pcm
+from ghostbreak.samples.synth import FAMILIES, VOICES, render_voice
+
+STUDIO_CACHE = Path("data/private/studio-cache")
+BIT_DEPTH = 24
+DEFAULT_FAMILY = "bright-clean"
+DEFAULT_TRACK_ROLES: Mapping[int, str] = {
+    0: "kick",
+    1: "snare",
+    2: "closed_hat",
+    3: "rim",
+}
+KIT_KEYS = ("kind", "family", "seed", "tracks")
+MAX_SEED = 2**31 - 1
+
+
+@dataclass(frozen=True)
+class PatternRender:
+    """Metadata for one cached render. ``path`` is private and never logged."""
+
+    path: Path
+    sha256: str
+    pattern_id: str
+    tempo: float
+    scale: str
+    frames: int
+    sample_rate: int
+    channels: int
+    bit_depth: int
+    duration_s: float
+    rms: float
+    peak: float
+    render_version: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "sha256": self.sha256,
+            "pattern_id": self.pattern_id,
+            "tempo": self.tempo,
+            "scale": self.scale,
+            "frames": self.frames,
+            "sample_rate": self.sample_rate,
+            "channels": self.channels,
+            "bit_depth": self.bit_depth,
+            "duration_s": self.duration_s,
+            "rms": self.rms,
+            "peak": self.peak,
+            "render_version": self.render_version,
+        }
+
+
+@dataclass(frozen=True)
+class _DocumentBreak:
+    """The slice of a Break the reference renderer reads."""
+
+    steps: int
+    hits: tuple[Hit, ...]
+
+
+def synthetic_kit(spec: Mapping[str, Any] | None = None) -> dict[int, np.ndarray]:
+    """Build ``{track: float audio}`` from a synthetic kit spec."""
+
+    if spec is None:
+        spec = {}
+    if not isinstance(spec, Mapping):
+        raise TypeError("kit must be an object or null")
+    unknown = set(spec) - set(KIT_KEYS)
+    if unknown:
+        raise ValueError(f"kit has unknown keys {sorted(unknown)}")
+    if spec.get("kind", "synthetic") != "synthetic":
+        raise ValueError("only synthetic kits are supported")
+    family = spec.get("family", DEFAULT_FAMILY)
+    if not isinstance(family, str) or family not in FAMILIES:
+        raise ValueError(f"kit family must be one of {sorted(FAMILIES)}")
+    seed = spec.get("seed", 0)
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise TypeError("kit seed must be an integer")
+    if not 0 <= seed <= MAX_SEED:
+        raise ValueError(f"kit seed must be 0 to {MAX_SEED}")
+
+    roles = spec.get("tracks")
+    if roles is None:
+        track_roles = dict(DEFAULT_TRACK_ROLES)
+    else:
+        if not isinstance(roles, Mapping) or not roles:
+            raise ValueError("kit tracks must be a non-empty object")
+        track_roles = {}
+        for key, role in roles.items():
+            track = _track_key(key)
+            if not isinstance(role, str) or role not in VOICES:
+                raise ValueError(f"kit role must be one of {list(VOICES)}")
+            track_roles[track] = role
+
+    cache: dict[str, np.ndarray] = {}
+    kit: dict[int, np.ndarray] = {}
+    for track in sorted(track_roles):
+        role = track_roles[track]
+        if role not in cache:
+            cache[role] = render_voice(role, seed, family)
+        kit[track] = cache[role]
+    return kit
+
+
+def render_pattern_audio(
+    document: PatternDocument,
+    kit: Mapping[int, np.ndarray],
+    *,
+    tempo: float | None = None,
+    scale: str = "1X",
+) -> np.ndarray:
+    """Render ``document`` with the reference renderer to float stereo."""
+
+    if not isinstance(document, PatternDocument):
+        raise TypeError("document must be a PatternDocument")
+    ordered = sorted(
+        (step.seq, Hit(track.index, step.step, step.velocity))
+        for track in document.tracks
+        for step in track.steps
+    )
+    break_ = _DocumentBreak(document.length, tuple(hit for _, hit in ordered))
+    return render(
+        break_,
+        kit,
+        float(document.bpm_hint if tempo is None else _tempo(tempo)),
+        groove=document.offsets(),
+        scale=scale,
+    )
+
+
+def encode_render(audio: np.ndarray) -> bytes:
+    """Peak-limit to full scale, quantise without dither and encode 24-bit WAV."""
+
+    samples = np.asarray(audio, dtype=np.float64)
+    peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+    if peak > 1.0:
+        samples = samples / peak
+    pcm = quantize_pcm(samples, BIT_DEPTH, dither=False, rng=np.random.default_rng(0))
+    return encode_wav(pcm, SAMPLE_RATE, BIT_DEPTH)
+
+
+def render_pattern(
+    document: PatternDocument,
+    kit: Mapping[str, Any] | None = None,
+    *,
+    tempo: float | None = None,
+    scale: str = "1X",
+    cache_dir: str | Path | None = None,
+) -> PatternRender:
+    """Render ``document`` to ``<cache_dir>/<sha256>.wav`` and describe it.
+
+    ``kit`` is a synthetic kit spec (see the module docstring). ``tempo``
+    defaults to the document's ``bpm_hint``. ``cache_dir`` defaults to
+    ``data/private/studio-cache``. The same inputs give the same file, so an
+    existing file with that name is left alone.
+    """
+
+    if scale not in SCALES:
+        raise ValueError(f"scale must be one of {SCALES}")
+    voices = synthetic_kit(kit)
+    audio = render_pattern_audio(document, voices, tempo=tempo, scale=scale)
+    data = encode_render(audio)
+    digest = hashlib.sha256(data).hexdigest()
+
+    folder = Path(STUDIO_CACHE if cache_dir is None else cache_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder.resolve() / f"{digest}.wav"
+    if not target.is_file():
+        _write_atomic(target, data)
+
+    decoded = _decode_peak_rms(data)
+    return PatternRender(
+        path=target,
+        sha256=digest,
+        pattern_id=document.id,
+        tempo=float(document.bpm_hint if tempo is None else tempo),
+        scale=scale,
+        frames=int(audio.shape[0]),
+        sample_rate=SAMPLE_RATE,
+        channels=int(audio.shape[1]),
+        bit_depth=BIT_DEPTH,
+        duration_s=audio.shape[0] / SAMPLE_RATE,
+        rms=decoded[1],
+        peak=decoded[0],
+        render_version=RENDER_VERSION,
+    )
+
+
+def wav_rms(data: bytes) -> float:
+    """RMS of encoded 24-bit WAV bytes as linear full-scale amplitude."""
+
+    return _decode_peak_rms(data)[1]
+
+
+def _decode_peak_rms(data: bytes) -> tuple[float, float]:
+    payload = data[data.index(b"data") + 8 :]
+    raw = np.frombuffer(payload[: len(payload) // 3 * 3], dtype=np.uint8).reshape(-1, 3)
+    value = (
+        raw[:, 0].astype(np.int32)
+        | (raw[:, 1].astype(np.int32) << 8)
+        | (raw[:, 2].astype(np.int32) << 16)
+    )
+    value = np.where(value >= 1 << 23, value - (1 << 24), value) / float(1 << 23)
+    if value.size == 0:
+        return 0.0, 0.0
+    return float(np.max(np.abs(value))), float(np.sqrt(np.mean(value**2)))
+
+
+def _track_key(key: object) -> int:
+    try:
+        track = int(key)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        raise ValueError("kit track keys must be integers 0 to 7") from None
+    if not 0 <= track <= 7 or str(track) != str(key):
+        raise ValueError("kit track keys must be integers 0 to 7")
+    return track
+
+
+def _tempo(tempo: object) -> float:
+    if isinstance(tempo, bool) or not isinstance(tempo, (int, float)):
+        raise TypeError("tempo must be a number")
+    return float(tempo)
+
+
+def _write_atomic(target: Path, data: bytes) -> None:
+    handle, name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        os.replace(name, target)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
