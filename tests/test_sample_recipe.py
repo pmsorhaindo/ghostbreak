@@ -217,7 +217,7 @@ def test_leading_silence_trim_defaults_to_false() -> None:
         (_doc({}), "string 'op' name"),
         (_doc({"op": 3}), "string 'op' name"),
         (_doc({"op": "transient_shaper"}), "unknown op 'transient_shaper'"),
-        (_doc({"op": "pitch_resample"}), "unknown op 'pitch_resample'"),
+        (_doc({"op": "pitch_resampler"}), "unknown op 'pitch_resampler'"),
         (_doc({"op": "trim_tail", "fade_ms": 5}), "unknown parameter"),
         (_doc({"op": "fold_mono", "threshold": 0.9}), "unknown parameter"),
         (_doc({"op": "leading_silence", "trim": 1}), "must be a boolean"),

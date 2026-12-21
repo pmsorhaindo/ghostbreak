@@ -98,12 +98,17 @@ class ProcessingRecord:
 
 @dataclass(frozen=True)
 class DspProcessingRecord(ProcessingRecord):
-    """``ProcessingRecord`` plus the F5-D and F5-E DSP ops (#105).
+    """``ProcessingRecord`` plus the F5-D, F5-E and F5-F DSP ops (#105).
 
     Recipes without a DSP op keep returning a plain ``ProcessingRecord``, so
     the records of the existing import flags do not change shape.
     """
 
+    pitch_resample: bool = False
+    pitch_semitones: float | None = None
+    pitch_ratio: float | None = None
+    pitch_frames_in: int | None = None
+    pitch_frames_out: int | None = None
     hpf: bool = False
     hpf_cutoff_hz: float | None = None
     hpf_order: int | None = None

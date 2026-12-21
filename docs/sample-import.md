@@ -140,17 +140,18 @@ All of the following default to **off**. With every option left at its default, 
 
 Every enabled step records its parameters on `ImportedSample.processing` (trim frame, fade length, fold decision and reason, leading-silence values, display key).
 
-### Recipes (#105, F5-C, F5-D, F5-E)
+### Recipes (#105, F5-C, F5-D, F5-E, F5-F)
 
 The flags above are shorthand for a versioned `Recipe` (`ghostbreak.samples.recipe`), and `import_samples` always runs through one. `Recipe.from_flags(...)` builds it, or pass `import_samples(..., recipe=Recipe(...))` directly. Passing `recipe` together with any of the processing flags is an error. Output is byte-identical to the flag-only importer (golden digests in `tests/sample_recipe_golden.json`).
 
-A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`. `Recipe.to_json()` is canonical (sorted keys, no whitespace); `Recipe.from_json` / `Recipe.load` validate strictly and raise `RecipeError` (a `ValueError`) for an unknown schema, version, op or parameter, a wrongly typed parameter, a duplicate op, or ops out of order. Version 1 has eleven ops, always in this order (`Recipe` refuses anything else):
+A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`. `Recipe.to_json()` is canonical (sorted keys, no whitespace); `Recipe.from_json` / `Recipe.load` validate strictly and raise `RecipeError` (a `ValueError`) for an unknown schema, version, op or parameter, a wrongly typed parameter, a duplicate op, or ops out of order. Version 1 has twelve ops, always in this order (`Recipe` refuses anything else):
 
 | Op | Parameters | Flag |
 | --- | --- | --- |
 | `leading_silence` | `trim` (bool, default `false`) | `report_leading_silence`, plus `trim_leading` when `trim` is `true` |
 | `trim_tail` | none | `trim_tail` |
 | `fold_mono` | none | `fold_mono` |
+| `pitch_resample` | `semitones` (−24…+24, required; `0` is an exact copy) | none (F5-F) |
 | `hpf` | `cutoff_hz` (10–20000, required), `order` (int 1–8, default 2) | none (F5-D) |
 | `lpf` | `cutoff_hz` (10–20000, required), `order` (int 1–8, default 2) | none (F5-D) |
 | `transient_shape` | `attack_db` (−12…+12, default 0), `sustain_db` (−12…+12, default 0), `fast_ms` (0.1–20, default 5), `slow_ms` (5–500, default 50; must exceed `fast_ms`) | none (F5-E) |
@@ -160,8 +161,17 @@ A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`.
 | `pad_leading` | exactly one of `frames` (1–44100) or `ms` (up to 1000) | none (F5-D) |
 | `short_names` | none | `short_names` |
 
-The flags only ever build the first three and the last op. The DSP ops (F5-D and `transient_shape`) exist only in a recipe you write; no flag or default recipe adds one, and `pad_leading` in particular stays opt-in until the #21 blind listen decides. A recipe may not have an `hpf` cutoff at or above its `lpf` cutoff, or hold both gain ops. Numbers are validated as finite reals in range (bools and strings are refused) and stored as floats, so `30` and `30.0` serialise the same.
+The flags only ever build the first three and the last op. The DSP ops (F5-D, `transient_shape` and `pitch_resample`) exist only in a recipe you write; no flag or default recipe adds one, and `pad_leading` in particular stays opt-in until the #21 blind listen decides. A recipe may not have an `hpf` cutoff at or above its `lpf` cutoff, or hold both gain ops. Numbers are validated as finite reals in range (bools and strings are refused) and stored as floats, so `30` and `30.0` serialise the same.
 
+- `pitch_resample` re-pitches a hit the way a sampler's pitch knob does: it plays the audio faster or slower and keeps the sample rate. Every frequency is multiplied by `ratio = 2 ** (semitones / 12)` and the length is divided by it, so +12 doubles the pitch and halves the length, −12 halves the pitch and doubles the length, and +7 gives the equal-tempered fifth (`ratio` 1.4983). Output frame `m` is the band-limited reconstruction of the input at `m × ratio` frames, so the shift is exact for any real `semitones`, not a rational approximation. It runs after `fold_mono` and before `hpf`, so the filters, shaper, gate and gain ops all act on the repitched hit. Notes:
+  - The kernel is a Kaiser-windowed sinc (β 10, about 100 dB stopband, 48 zero crossings per side), evaluated directly rather than through a rational `resample_poly` ratio. Pitching up stretches it to cut at 0.95 of the output Nyquist, so content that would land above 22.05 kHz is removed instead of folding back (a 15 kHz sine pitched +12 st leaves nothing audible at the 14.1 kHz alias, tested below −80 dB). Pitching down cuts at 0.95 of the input Nyquist to reject interpolation images. The top ~5% of the band is therefore rolled off in both directions.
+  - Each output frame's weights sum to one, so DC gain is exactly unity and a steady tone keeps its amplitude. Audio beyond either end of the file counts as silence.
+  - `semitones` of `0` returns an exact copy (the file is still re-encoded, not byte-copied, like every audio-changing op). Mono and stereo are handled channel by channel, so identical channels stay identical and the image does not move.
+  - Silence stays silent at the new length. Any input from one frame up works, and the output always has at least one frame. Non-finite audio, more than two channels and an empty file are refused.
+  - `semitones` must be a finite number in −24…+24 (bools and strings are refused). Length is `round(frames / ratio)`: down to a quarter at +24, up to four times at −24.
+  - Nothing limits the output and the kernel can overshoot a full-scale input by a fraction of a percent, so follow it with `gain_peak` when headroom matters.
+  - A `leading_silence` report made earlier in the recipe is moved with the audio: `onset_frame`, `onset_ms`, `leading_silence_frames` and `leading_silence_ms` are divided by `ratio`, so they still point at the hit in the repitched output (at +12 an onset at 200 ms reports 100 ms). A later `pad_leading` then adds its padding on top, as before. The report is scaled the same whether or not `leading_silence` also trimmed.
+  - The record gains `pitch_resample`, `pitch_semitones`, `pitch_ratio`, `pitch_frames_in` and `pitch_frames_out`.
 - `hpf` / `lpf` are zero-phase Butterworth filters (`scipy.signal.sosfiltfilt`), so a hit keeps its transient where it was. `order` is per pass and the forward-backward run squares the magnitude: the net response is −6 dB at `cutoff_hz` and `12 × order` dB per octave steep.
 - `gain_peak` scales so the peak over all channels is exactly `target_db` dBFS. Silent files are refused, like `trim_tail`.
 - `gain_hit_loudness` scales so `hit_loudness_db` (the loudest 50 ms block of K-weighted channel-sum mean-square, no gating) equals `target_db`. If that would clip, the gain is capped at a 0 dBFS peak and `hit_loudness_limited` is recorded.
@@ -175,7 +185,7 @@ The flags only ever build the first three and the last op. The DSP ops (F5-D and
 - `gate_tail` closes `hold_ms` after the last frame above `threshold_db` relative to the peak, then fades to digital silence with a raised cosine over `release_ms`. Length never changes. A file that never gets quiet is left alone (`gate_frame` is `None`).
 - `pad_leading` prepends digital silence. If `leading_silence` ran first, its reported onset and leading-silence values are moved by the padding so they describe the output.
 
-Recipes with a DSP op record it on `ImportedSample.processing` as a `DspProcessingRecord` (a `ProcessingRecord` plus the per-op fields). Recipes without one still produce a plain `ProcessingRecord`, unchanged. An empty recipe is the default import. `pitch_resample` does not exist yet.
+Recipes with a DSP op record it on `ImportedSample.processing` as a `DspProcessingRecord` (a `ProcessingRecord` plus the per-op fields). Recipes without one still produce a plain `ProcessingRecord`, unchanged. An empty recipe is the default import.
 
 ### RAM note (INFERRED) and hardware check (#82)
 

@@ -6,7 +6,7 @@ and nothing is executed until ``Recipe.apply`` runs. Schema version 1 covers
 the opt-in importer flags from #81 (each maps to one op, run in the importer's
 fixed order) and the DSP ops (F5-D: ``hpf``, ``lpf``, ``gate_tail``,
 ``gain_peak``, ``gain_hit_loudness``, ``pad_leading``; F5-E:
-``transient_shape``). The DSP ops are only
+``transient_shape``; F5-F: ``pitch_resample``). The DSP ops are only
 ever added by writing a recipe; ``from_flags`` never emits them, and
 ``pad_leading`` stays opt-in until the #21 blind listen decides.
 
@@ -98,11 +98,35 @@ class ShortNamesOp:
     """Name pool files with unique first-5 + last-5 display keys."""
 
     name: ClassVar[str] = "short_names"
-    rank: ClassVar[int] = 10
+    rank: ClassVar[int] = 11
 
     @property
     def changes_audio(self) -> bool:
         return False
+
+@dataclass(frozen=True)
+class PitchResampleOp:
+    """Band-limited repitch by ``semitones``, as a sampler's pitch knob does (F5-F).
+
+    The sample rate is kept, so +12 doubles every frequency and halves the
+    length; -12 halves the frequency and doubles the length. ``0.0`` is an
+    exact copy. Pitching up filters out what would alias above Nyquist.
+    Runs before the filters and shapers so they act on the repitched hit.
+    """
+
+    name: ClassVar[str] = "pitch_resample"
+    rank: ClassVar[int] = 3
+
+    semitones: float
+
+    def __post_init__(self) -> None:
+        limit = dsp.PITCH_RANGE_SEMITONES
+        _set(self, "semitones", _number(self.name, "semitones", self.semitones, -limit, limit))
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
 
 _CUTOFF_RANGE_HZ = (10.0, 20_000.0)
 _FILTER_ORDERS = (1, 8)
@@ -121,7 +145,7 @@ class HighpassOp:
     """
 
     name: ClassVar[str] = "hpf"
-    rank: ClassVar[int] = 3
+    rank: ClassVar[int] = 4
 
     cutoff_hz: float
     order: int = 2
@@ -140,7 +164,7 @@ class LowpassOp:
     """Zero-phase Butterworth low-pass; same response convention as ``hpf``."""
 
     name: ClassVar[str] = "lpf"
-    rank: ClassVar[int] = 4
+    rank: ClassVar[int] = 5
 
     cutoff_hz: float
     order: int = 2
@@ -166,7 +190,7 @@ class TransientShapeOp:
     """
 
     name: ClassVar[str] = "transient_shape"
-    rank: ClassVar[int] = 5
+    rank: ClassVar[int] = 6
 
     attack_db: float = 0.0
     sustain_db: float = 0.0
@@ -196,7 +220,7 @@ class GateTailOp:
     """
 
     name: ClassVar[str] = "gate_tail"
-    rank: ClassVar[int] = 6
+    rank: ClassVar[int] = 7
 
     threshold_db: float = -60.0
     hold_ms: float = 10.0
@@ -217,7 +241,7 @@ class GainPeakOp:
     """Scale so the peak over all channels is exactly ``target_db`` dBFS."""
 
     name: ClassVar[str] = "gain_peak"
-    rank: ClassVar[int] = 7
+    rank: ClassVar[int] = 8
 
     target_db: float
 
@@ -238,7 +262,7 @@ class GainHitLoudnessOp:
     """
 
     name: ClassVar[str] = "gain_hit_loudness"
-    rank: ClassVar[int] = 8
+    rank: ClassVar[int] = 9
 
     target_db: float
 
@@ -258,7 +282,7 @@ class PadLeadingOp:
     """
 
     name: ClassVar[str] = "pad_leading"
-    rank: ClassVar[int] = 9
+    rank: ClassVar[int] = 10
 
     frames: int | None = None
     ms: float | None = None
@@ -289,6 +313,7 @@ Op = (
     LeadingSilenceOp
     | TrimTailOp
     | FoldMonoOp
+    | PitchResampleOp
     | HighpassOp
     | LowpassOp
     | TransientShapeOp
@@ -306,6 +331,7 @@ _OPS: dict[str, type] = {
             LeadingSilenceOp,
             TrimTailOp,
             FoldMonoOp,
+            PitchResampleOp,
             HighpassOp,
             LowpassOp,
             TransientShapeOp,
@@ -321,6 +347,7 @@ _OPS: dict[str, type] = {
 _DSP_OPS = frozenset(
     op.name
     for op in (
+        PitchResampleOp,
         HighpassOp,
         LowpassOp,
         TransientShapeOp,
@@ -513,6 +540,18 @@ class Recipe:
                     lr_correlation_below_150hz=folded.lr_correlation_below_150hz,
                     mono_fold_loss_db=folded.mono_fold_loss_db,
                 )
+            elif isinstance(op, PitchResampleOp):
+                pitched = dsp.pitch_resample(audio, op.semitones)
+                audio = pitched.samples
+                record = _scale_leading_report(record, pitched.ratio)
+                record = replace(
+                    record,
+                    pitch_resample=True,
+                    pitch_semitones=op.semitones,
+                    pitch_ratio=pitched.ratio,
+                    pitch_frames_in=pitched.frames_in,
+                    pitch_frames_out=pitched.frames_out,
+                )
             elif isinstance(op, HighpassOp):
                 audio = dsp.highpass(audio, op.cutoff_hz, op.order).samples
                 record = replace(
@@ -611,6 +650,23 @@ class Recipe:
             trim_leading=False,
             leading_trimmed=False,
         )
+
+
+def _scale_leading_report(record: ProcessingRecord, ratio: float) -> ProcessingRecord:
+    """Move a leading-silence report to where a repitch puts it.
+
+    A repitch by ``ratio`` moves every instant ``t`` to ``t / ratio``.
+    """
+
+    if not record.report_leading_silence or record.onset_frame is None or ratio == 1.0:
+        return record
+    return replace(
+        record,
+        onset_frame=int(round(record.onset_frame / ratio)),
+        onset_ms=record.onset_ms / ratio,
+        leading_silence_frames=int(round(record.leading_silence_frames / ratio)),
+        leading_silence_ms=record.leading_silence_ms / ratio,
+    )
 
 
 def _shift_leading_report(record: ProcessingRecord, frames: int) -> ProcessingRecord:

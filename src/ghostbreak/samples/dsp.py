@@ -1,4 +1,4 @@
-"""DSP ops for sample-processing recipes (F5-D and F5-E of #105).
+"""DSP ops for sample-processing recipes (F5-D, F5-E and F5-F of #105).
 
 Every function is pure: it takes float audio shaped ``(frames,)`` or
 ``(frames, channels)`` (mono or stereo) and returns a result holding the new
@@ -90,6 +90,28 @@ class TransientShaped:
     samples: np.ndarray
     max_gain_db: float
     min_gain_db: float
+
+
+PITCH_RANGE_SEMITONES = 24.0
+_PITCH_ZEROS = 48
+_PITCH_BETA = 10.0
+# Fraction of the Nyquist band (input or output, whichever is lower) that is kept.
+_PITCH_BAND = 0.95
+_PITCH_CHUNK_WEIGHTS = 1 << 20
+
+
+@dataclass(frozen=True)
+class PitchResampled:
+    """Result of a pitch resample.
+
+    ``ratio`` is the frequency (and speed) factor ``2 ** (semitones / 12)``;
+    the output is ``frames_out`` long, about ``frames_in / ratio``.
+    """
+
+    samples: np.ndarray
+    ratio: float
+    frames_in: int
+    frames_out: int
 
 
 def ms_to_frames(ms: float, sample_rate: int = TARGET_RATE) -> int:
@@ -271,6 +293,84 @@ def pad_leading(samples: np.ndarray, frames: int) -> LeadingPad:
         raise ValueError("pad_leading frames must not be negative")
     silence = np.zeros((frames, audio.shape[1]), dtype=audio.dtype)
     return LeadingPad(np.concatenate((silence, audio), axis=0), frames)
+
+
+def pitch_resample(
+    samples: np.ndarray,
+    semitones: float,
+) -> PitchResampled:
+    """Re-pitch by ``semitones`` the way a sampler does: play it faster or slower.
+
+    The output keeps the sample rate, so every frequency is multiplied by
+    ``ratio = 2 ** (semitones / 12)`` and the duration is divided by it
+    (+12 st doubles the pitch and halves the length). Output frame ``m`` is
+    the band-limited reconstruction of the input at ``m * ratio`` frames, so
+    the shift is exact for any real ``semitones``, not a rational
+    approximation.
+
+    The reconstruction kernel is a Kaiser-windowed sinc (``beta`` 10, about
+    100 dB of stopband, 48 zero crossings per side). When pitching up it is
+    stretched to cut at 0.95 of the *output* Nyquist, so content that would
+    fold back above it is removed instead of aliasing; when pitching down it
+    cuts at 0.95 of the input Nyquist to reject spectral images. Each output
+    frame's weights are normalised to sum to one, so DC gain is exactly
+    unity. Audio beyond either end counts as silence.
+
+    ``semitones == 0`` returns an exact copy. Silence stays silent and any
+    length from one frame up works (the output has at least one frame).
+    Channels are filtered independently, so a stereo file keeps its image.
+    The kernel can overshoot a full-scale input slightly; nothing limits the
+    output (follow with ``gain_to_peak`` if that matters).
+    """
+
+    audio = as_framed(samples)
+    semitones = _pitch_param(semitones)
+    frames_in = audio.shape[0]
+    if semitones == 0.0:
+        return PitchResampled(audio.copy(), 1.0, frames_in, frames_in)
+
+    ratio = 2.0 ** (semitones / 12.0)
+    frames_out = max(1, int(round(frames_in / ratio)))
+    cutoff = 0.5 * _PITCH_BAND * min(1.0, 1.0 / ratio)
+    half_width = _PITCH_ZEROS / (2.0 * cutoff)
+    reach = int(math.ceil(half_width))
+    taps = np.arange(-reach + 1, reach + 1)
+    channels = audio.shape[1]
+    # padded[j] holds input frame j - reach.
+    padded = np.concatenate(
+        (np.zeros((reach, channels)), audio, np.zeros((reach + 1, channels)))
+    )
+    output = np.empty((frames_out, channels))
+    chunk = max(1, _PITCH_CHUNK_WEIGHTS // taps.size)
+    for start in range(0, frames_out, chunk):
+        stop = min(frames_out, start + chunk)
+        position = np.arange(start, stop, dtype=np.float64) * ratio
+        base = np.floor(position).astype(np.int64)
+        distance = position[:, None] - (base[:, None] + taps[None, :])
+        weights = _pitch_kernel(distance, cutoff, half_width)
+        weights /= weights.sum(axis=1, keepdims=True)
+        index = base[:, None] + taps[None, :] + reach
+        output[start:stop] = np.einsum("mt,mtc->mc", weights, padded[index])
+    return PitchResampled(output, ratio, frames_in, frames_out)
+
+
+def _pitch_kernel(distance: np.ndarray, cutoff: float, half_width: float) -> np.ndarray:
+    inside = np.abs(distance) < half_width
+    unit = np.where(inside, distance / half_width, 1.0)
+    window = np.i0(_PITCH_BETA * np.sqrt(1.0 - unit * unit)) / np.i0(_PITCH_BETA)
+    return np.where(inside, 2.0 * cutoff * np.sinc(2.0 * cutoff * distance) * window, 0.0)
+
+
+def _pitch_param(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.floating, np.integer)):
+        raise ValueError(f"pitch_resample semitones must be a number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number) or abs(number) > PITCH_RANGE_SEMITONES:
+        raise ValueError(
+            f"pitch_resample semitones must be between "
+            f"{-PITCH_RANGE_SEMITONES:g} and {PITCH_RANGE_SEMITONES:g}, got {value!r}"
+        )
+    return number
 
 
 def _zero_phase(
