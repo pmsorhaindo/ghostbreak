@@ -41,6 +41,31 @@ Each distinct version kept alongside the original costs a
 resampling when needed and dither when bit depth drops. Never modify, move
 or delete a source.
 
+## Leading-silence alignment after #21 (#102)
+
+Padding is **not** a way to reach further than micro-timing. At 1X, ±23
+ticks already covers the whole range, so a hit that needs more moves to
+another step. Leading silence is for three things only:
+
+1. **Sub-tick residual.** The part of the target that whole ticks cannot
+   express, at most half a tick (1.8 to 2.6 ms across 120 to 174 BPM).
+2. **P-center.** A perceived-beat correction, applied by moving the target
+   earlier before it is rounded.
+3. **Kit alignment.** Making hits whose attacks start at different offsets
+   within their files land together.
+
+[`samples/timing.py`](../../src/ghostbreak/samples/timing.py) plans this as
+pure arithmetic. `quantise_ticks_with_residual(target, bpm)` returns the
+tick count (clamped to ±23) and the leftover in ms. `plan_hit_timing`
+returns the trigger offset, an optional leading pad in frames and the error
+left over. Positive is later. A positive residual means the trigger lands
+early and padding closes it. A negative residual means it lands late, so the
+plan triggers one tick earlier and pads forward, as above, unless that
+would pass −23, in which case it stays unpadded and reports the residual. A target beyond
+±23 is flagged `clamped` and never padded. Padding stays opt-in
+(`allow_padding=False` by default). Nothing writes the padded copies yet, and
+the ±23 encoding remains unverified on hardware (#19).
+
 ## MKII checks for Michael (#16)
 
 Follow the [spare-card run sheet](../mkii-run-sheet.md) for Blank01 on
