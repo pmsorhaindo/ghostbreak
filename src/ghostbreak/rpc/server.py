@@ -8,7 +8,8 @@ Diagnostics go to stderr as JSON lines. Log records carry only method names
 from the method table, numeric or non-path ids, status codes and timings.
 Anything path-like is redacted, tracebacks and exception messages are never
 logged, and result paths (``pattern.render``, ``kit.chain_preview``,
-``rating.pair``, ``generate.candidates`` previews) are never logged.
+``rating.pair``, ``generate.candidates`` previews, ``process.preview``,
+``process.commit``) are never logged.
 """
 
 from __future__ import annotations

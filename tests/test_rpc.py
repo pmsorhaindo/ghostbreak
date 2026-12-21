@@ -245,6 +245,8 @@ class TestParity:
             "prefs.get",
             "prefs.reload",
             "generate.candidates",
+            "process.preview",
+            "process.commit",
         }
 
     def test_methods_target_public_functions(self) -> None:

@@ -54,6 +54,8 @@ LEGACY_METHODS = {
     "locks.registry",
     "kit.layout",
     "kit.chain_preview",
+    "process.preview",
+    "process.commit",
 }
 
 
