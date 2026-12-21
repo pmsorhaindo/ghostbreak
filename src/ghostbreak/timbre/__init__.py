@@ -6,6 +6,7 @@ from ghostbreak.timbre.descriptors import (
     apply_k_weighting,
     describe_oneshot,
     k_weighting_sos,
+    measure_hit_loudness,
     measure_timbre,
 )
 
@@ -15,5 +16,6 @@ __all__ = [
     "apply_k_weighting",
     "describe_oneshot",
     "k_weighting_sos",
+    "measure_hit_loudness",
     "measure_timbre",
 ]
