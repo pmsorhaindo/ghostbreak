@@ -5,6 +5,7 @@ import type {
   LayoutComparison,
   PatternRenderResult,
   PreferencesResult,
+  ProcessPreviewResult,
   RatingPairResult,
   RatingSummary,
   SlicePlayback,
@@ -24,3 +25,4 @@ export const ratingPair = () => loadFixture<RatingPairResult>("rating-pair.json"
 export const patternRender = () => loadFixture<PatternRenderResult>("pattern-render.json");
 export const ratingSummaryEmpty = () => loadFixture<RatingSummary>("rating-summary-empty.json");
 export const prefsUnavailable = () => loadFixture<PreferencesResult>("prefs-unavailable.json");
+export const processPreview = () => loadFixture<ProcessPreviewResult>("process-preview.json");

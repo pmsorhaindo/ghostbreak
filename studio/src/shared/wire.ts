@@ -420,3 +420,115 @@ export interface PreferencesAvailable {
 }
 
 export type PreferencesResult = PreferencesUnavailable | PreferencesAvailable;
+
+/** ghostbreak.recipe v1 document. DSP stays in Python; Studio only builds JSON. */
+export type RecipeSchema = "ghostbreak.recipe";
+
+export type RecipeOp =
+  | { op: "leading_silence"; trim?: boolean }
+  | { op: "trim_tail" }
+  | { op: "fold_mono" }
+  | { op: "pitch_resample"; semitones: number }
+  | { op: "hpf"; cutoff_hz: number; order?: number }
+  | { op: "lpf"; cutoff_hz: number; order?: number }
+  | {
+      op: "transient_shape";
+      attack_db?: number;
+      sustain_db?: number;
+      fast_ms?: number;
+      slow_ms?: number;
+    }
+  | { op: "gate_tail"; threshold_db?: number; hold_ms?: number; release_ms?: number }
+  | { op: "gain_peak"; target_db: number }
+  | { op: "gain_hit_loudness"; target_db: number }
+  | { op: "pad_leading"; frames: number; ms?: never }
+  | { op: "pad_leading"; frames?: never; ms: number }
+  | { op: "short_names" };
+
+export interface RecipeDocument {
+  schema: RecipeSchema;
+  version: 1;
+  ops: RecipeOp[];
+}
+
+export type ProcessSource =
+  | string
+  | { kind: "path"; path: string }
+  | { kind: "synthetic"; family?: string; role?: string; seed?: number };
+
+export interface ProcessPreviewParams {
+  source: ProcessSource;
+  recipe?: RecipeDocument | null;
+  bit_depth?: 16 | 24;
+}
+
+export interface AudioMetrics {
+  frames: number;
+  channels: number;
+  sample_rate: number;
+  duration_s: number;
+  peak: number;
+  rms: number;
+  loudness_db: number | null;
+}
+
+/** ProcessingRecord / DspProcessingRecord as plain JSON from the sidecar. */
+export type ProcessingRecordWire = Record<string, unknown>;
+
+export interface ProcessPreviewResult {
+  schema: "ghostbreak.process-preview";
+  version: number;
+  read_only: true;
+  path: string;
+  sha256: string;
+  wav_bytes: number;
+  sample_rate: number;
+  channels: number;
+  bit_depth: number;
+  frames: number;
+  duration_s: number;
+  peak: number;
+  rms: number;
+  loudness_db: number | null;
+  before: AudioMetrics;
+  after: AudioMetrics;
+  recipe: RecipeDocument;
+  recipe_name: string;
+  recipe_fingerprint: string;
+  processing: ProcessingRecordWire;
+  pad_leading: boolean;
+  source: Record<string, unknown>;
+}
+
+export interface ProcessCommitParams {
+  source: ProcessSource;
+  audio_pool: string;
+  recipe?: RecipeDocument | null;
+  bit_depth?: 16 | 24 | null;
+  container?: "wav" | "aiff";
+  dither_seed?: number | null;
+}
+
+export interface ProcessCommitResult {
+  schema: "ghostbreak.process-commit";
+  version: number;
+  path: string;
+  project_path: string;
+  source_name: string;
+  source_sha256: string;
+  sha256: string;
+  sample_rate: number;
+  channels: number;
+  bit_depth: number;
+  frames: number;
+  duration_s: number;
+  container: string;
+  byte_copied: boolean;
+  dither_applied: boolean;
+  recipe: RecipeDocument;
+  recipe_name: string;
+  recipe_fingerprint: string;
+  processing: ProcessingRecordWire;
+  pad_leading: boolean;
+  source: Record<string, unknown>;
+}

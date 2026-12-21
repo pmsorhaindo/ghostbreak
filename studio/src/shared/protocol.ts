@@ -14,6 +14,8 @@ export const ALLOWED_METHODS = [
   "prefs.fit",
   "prefs.get",
   "prefs.reload",
+  "process.preview",
+  "process.commit",
 ] as const;
 
 export type AllowedMethod = (typeof ALLOWED_METHODS)[number];
