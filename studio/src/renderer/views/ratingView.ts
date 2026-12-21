@@ -130,7 +130,7 @@ export function renderRatingView(ctx: ViewContext): HTMLElement {
     const url = audioUrlForPath(render.path);
     if (url === null) throw new StudioRpcError(-32603, "render path is not a cache WAV");
     const wav = await ensurePlayer(render.sample_rate);
-    await wav.load(url, render.duration_s);
+    if ((await wav.load(url, render.duration_s)) === null) return;
     await wav.play(label);
   }
 

@@ -34,7 +34,7 @@ one pool file with `ProcessingRecord` provenance. The app says so.
 
 ## Run it
 
-You need Node `>=22.12` and Python 3.11 or newer.
+You need Node 22.12+, 24 or 26+ (Vitest does not support 23 or 25) and Python 3.11 or newer.
 
 ```bash
 # from the repo root: the sidecar
@@ -57,7 +57,8 @@ GHOSTBREAK_RPC="python3 -m ghostbreak.rpc" npm start
 
 The app passes `--cache-dir` itself (`<userData>/studio-cache`). Cached WAVs are
 stored there under their SHA-256 and played through a `gb-audio://` protocol
-that serves only `<sha256>.wav` files from that folder.
+that serves only regular `<sha256>.wav` files from that folder (no symlinks) and
+answers 404 when one is missing.
 
 On a headless Linux box use `xvfb-run -a npm start -- --no-sandbox`.
 

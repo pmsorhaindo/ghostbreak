@@ -92,4 +92,9 @@ describe("recipeModel", () => {
     expect(parseRecipeOrKitFlags("{")).toMatchObject({ ok: false });
     expect(parseRecipeOrKitFlags(JSON.stringify({ trim: true }))).toMatchObject({ ok: false });
   });
+
+  it("refuses an op the builder does not know instead of dropping it", () => {
+    const recipe = { schema: "ghostbreak.recipe", version: 1, ops: [{ op: "trim_tail" }, { op: "reverb" }] };
+    expect(parseRecipeOrKitFlags(JSON.stringify(recipe))).toEqual({ ok: false, error: 'Unknown recipe op "reverb".' });
+  });
 });

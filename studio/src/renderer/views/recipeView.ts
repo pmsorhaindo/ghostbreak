@@ -388,7 +388,7 @@ export function renderRecipeView(ctx: ViewContext): HTMLElement {
     const url = audioUrlForPath(preview.path);
     if (url === null) throw new StudioRpcError(-32603, "preview path is not a cache WAV");
     const wav = await ensurePlayer(preview.sample_rate);
-    await wav.load(url, preview.duration_s);
+    if ((await wav.load(url, preview.duration_s)) === null) return;
     await wav.play(label);
   }
 

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { SlicePlayer, WavPlayer, type PlayState, type WavPlayState } from "../src/renderer/player";
+import { SlicePlayer, WavPlayer, type AudioBufferLike, type PlayState, type WavPlayState } from "../src/renderer/player";
 import { chainPreview, patternRender } from "./helpers/fixtures";
 import { FakeContext, fakeBuffer } from "./helpers/fakeAudio";
+import { flush } from "./helpers/fakeBridge";
 
 async function loaded() {
   const ctx = new FakeContext(fakeBuffer());
@@ -96,5 +97,60 @@ describe("WavPlayer", () => {
   it("refuses to play before a WAV is loaded", async () => {
     const player = new WavPlayer(new FakeContext(fakeBuffer()), async () => new ArrayBuffer(0));
     await expect(player.play("x")).rejects.toThrow("no audio loaded");
+  });
+});
+
+describe("superseded playback", () => {
+  /** A WavPlayer whose fetches finish only when the test says so. */
+  function deferred() {
+    const ctx = new FakeContext(fakeBuffer());
+    const buffers = new Map<ArrayBuffer, AudioBufferLike>();
+    ctx.decodeAudioData = async (bytes?: ArrayBuffer) => buffers.get(bytes!)!;
+    const finish: Record<string, () => void> = {};
+    const decoded: Record<string, AudioBufferLike> = { a: fakeBuffer(10), b: fakeBuffer(20) };
+    const player = new WavPlayer(ctx, (url) =>
+      new Promise((resolve) => {
+        finish[url] = () => {
+          const bytes = new ArrayBuffer(8);
+          buffers.set(bytes, decoded[url]!);
+          resolve(bytes);
+        };
+      }),
+    );
+    const audition = async (url: string) => {
+      if ((await player.load(url, 1)) !== null) await player.play(url);
+    };
+    return { ctx, player, finish, decoded, audition };
+  }
+
+  it("plays only the last WAV asked for, whichever load finishes first", async () => {
+    for (const order of [["a", "b"], ["b", "a"]] as const) {
+      const { ctx, player, finish, decoded, audition } = deferred();
+      const both = [audition("a"), audition("b")];
+      finish[order[0]]!();
+      await flush();
+      finish[order[1]]!();
+      await Promise.all(both);
+      expect(ctx.sources).toHaveLength(1);
+      expect(ctx.sources[0]!.buffer).toBe(decoded.b);
+      expect(player.state).toEqual({ mode: "playing", label: "b" });
+    }
+  });
+
+  it("does not start after stop was pressed during the load", async () => {
+    const { ctx, player, finish, audition } = deferred();
+    const pending = audition("a");
+    player.stop();
+    finish.a!();
+    await pending;
+    expect(ctx.sources).toHaveLength(0);
+    expect(player.state).toEqual({ mode: "idle" });
+  });
+
+  it("starts one source for two rapid slice clicks", async () => {
+    const { ctx, player } = await loaded();
+    await Promise.all([player.playSlice(0), player.playSlice(1)]);
+    expect(ctx.sources).toHaveLength(1);
+    expect(player.state).toEqual({ mode: "slice", index: 1 });
   });
 });

@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { StudioBridge } from "../shared/protocol.js";
 
 // A sandboxed preload can only require electron, so the channel name is repeated here.
-// test/preload.test.ts checks it matches RPC_CHANNEL in shared/protocol.ts.
+// test/protocol.test.ts checks it matches RPC_CHANNEL in shared/protocol.ts.
 const RPC_CHANNEL = "studio:rpc";
 
 const bridge: StudioBridge = {

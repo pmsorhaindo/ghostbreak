@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
-import { StudioApi } from "../src/renderer/api";
+import { describe, expect, it, vi } from "vitest";
+import { StudioApi, StudioRpcError, fetchAudioBytes } from "../src/renderer/api";
 import { VIEWS, mountApp } from "../src/renderer/app";
+import { WavPlayer } from "../src/renderer/player";
+import type { StudioView } from "../src/renderer/views/types";
+import { FakeContext, fakeBuffer } from "./helpers/fakeAudio";
 import { fakeBridge } from "./helpers/fakeBridge";
 
 const emptyPrefs = { available: false as const, source: null, space: "pattern" as const };
@@ -59,5 +62,69 @@ describe("app shell", () => {
     recipe.click();
     expect(root.querySelector("section[data-view='recipe']")).not.toBeNull();
     expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating", "recipe"]);
+  });
+
+  it("stops a view's players when another tab opens", () => {
+    const root = document.createElement("div");
+    const dispose = vi.fn();
+    const playing = { ...ctx, createWavPlayer: () => ({ dispose }) as unknown as WavPlayer };
+    const view = (id: string, render: StudioView["render"]): StudioView => ({ id, title: id, render });
+    mountApp(root, playing, [
+      view("one", (viewCtx) => {
+        viewCtx.createWavPlayer(44100);
+        return document.createElement("section");
+      }),
+      view("two", () => document.createElement("section")),
+    ]);
+    expect(dispose).not.toHaveBeenCalled();
+    root.querySelector<HTMLButtonElement>("[data-testid='tab-two']")!.click();
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a render that finishes after the tab changed silent, with a new or a reused player", async () => {
+    for (const reuse of [false, true]) {
+      const root = document.createElement("div");
+      const audio = new FakeContext(fakeBuffer());
+      const created: WavPlayer[] = [];
+      const createWavPlayer = () => {
+        const player = new WavPlayer(audio, async () => new ArrayBuffer(4));
+        created.push(player);
+        return player;
+      };
+      let finishRpc = () => {};
+      const rpc = new Promise<void>((resolve) => (finishRpc = resolve));
+      let audition: Promise<void> | undefined;
+      mountApp(root, { ...ctx, createWavPlayer }, [
+        {
+          id: "one",
+          title: "one",
+          render: (viewCtx) => {
+            const early = reuse ? viewCtx.createWavPlayer(44100) : null;
+            audition = rpc.then(async () => {
+              const player = early ?? viewCtx.createWavPlayer(44100);
+              if ((await player.load("u", 1)) !== null) await player.play("late");
+            });
+            return document.createElement("section");
+          },
+        },
+        { id: "two", title: "two", render: () => document.createElement("section") },
+      ]);
+      root.querySelector<HTMLButtonElement>("[data-testid='tab-two']")!.click();
+      finishRpc();
+      await audition;
+      expect(created).toHaveLength(1);
+      expect(audio.sources).toHaveLength(0);
+    }
+  });
+});
+
+describe("fetchAudioBytes", () => {
+  it("returns the bytes, and reports a missing WAV instead of decoding the 404 body", async () => {
+    const bytes = await fetchAudioBytes("gb-audio://cache/x.wav", async () => new Response("RIFF"));
+    expect(bytes.byteLength).toBe(4);
+    const missing = fetchAudioBytes("gb-audio://cache/x.wav", async () => new Response("not found", { status: 404 }));
+    await expect(missing).rejects.toBeInstanceOf(StudioRpcError);
+    await expect(missing).rejects.toThrow("Cached audio is missing");
+    await expect(fetchAudioBytes("u", async () => new Response("", { status: 500 }))).rejects.toThrow("could not be read");
   });
 });

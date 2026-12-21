@@ -40,6 +40,19 @@ function unwrap<T>(envelope: RpcEnvelope): T {
   return envelope.result as T;
 }
 
+/** Reads one cached WAV. A 404 body must not reach the audio decoder. */
+export async function fetchAudioBytes(
+  url: string,
+  fetchUrl: (url: string) => Promise<Response> = (target) => fetch(target),
+): Promise<ArrayBuffer> {
+  const response = await fetchUrl(url);
+  if (response.status === 404) {
+    throw new StudioRpcError(404, "Cached audio is missing", "render it again to restore the file");
+  }
+  if (!response.ok) throw new StudioRpcError(response.status, "Cached audio could not be read");
+  return response.arrayBuffer();
+}
+
 /** Typed wrappers over allow-listed RPC methods. No DSP or Bradley–Terry maths here. */
 export class StudioApi {
   constructor(private readonly bridge: StudioBridge) {}

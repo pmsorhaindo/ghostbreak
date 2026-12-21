@@ -4,7 +4,7 @@ Ghostbreak generates fresh drum breaks as Elektron Octatrack projects, as a rhyt
 
 `ghostbreak-index "<pool>"` builds a [private one-shot index](docs/sample-index.md) from folder and file names, with optional label corrections.
 
-The [Electron studio app](studio/README.md) (`studio/`) is a UI over the `ghostbreak-rpc` sidecar. It has a layout planner and slice playback view so far.
+The [Electron studio app](studio/README.md) (`studio/`) is a UI over the `ghostbreak-rpc` sidecar. It has a layout planner, slice playback, pattern rating and a sample-processing recipe editor.
 
 The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves sources untouched. See [`docs/sample-import.md`](docs/sample-import.md). The milestone-1 project writer puts those copies on three Flex tracks in one 4-bar break. See [`docs/project-writer.md`](docs/project-writer.md).
 
@@ -67,7 +67,7 @@ After it loads, save the project on the MKII and copy it back. That save is the 
 - [`ghostbreak-index`](docs/sample-index.md) builds a private one-shot index from folder and file names, with optional label overrides (#34).
 - [`ghostbreak-features`](docs/sample-features.md) builds a private SHA-256 descriptor cache, one-shot gate and kit sub-roles from that index (#77).
 - [Kit manifests, folklore presets and kit search](docs/kits.md) define a hashable kit id, style targets, a #64 variant adapter (#78) and a seeded beam-search kit solver (#79).
-- [`ghostbreak-rpc`](docs/rpc.md) is a JSON-RPC 2.0 sidecar over stdio (NDJSON) for the studio app, with `pattern.render`, `generate.bank`, `locks.registry`, `kit.layout` and `kit.chain_preview` (plan-only layouts and the read-only slice-playback contract, #106), the pattern rating and learning loop (`rating.*`, `prefs.*`, `generate.candidates`, #104), and golden render fixtures (#100).
+- [`ghostbreak-rpc`](docs/rpc.md) is a JSON-RPC 2.0 sidecar over stdio (NDJSON) for the studio app, with `pattern.render`, `generate.bank`, `locks.registry`, `kit.layout` and `kit.chain_preview` (plan-only layouts and the read-only slice-playback contract, #106), the pattern rating and learning loop (`rating.*`, `prefs.*`, `generate.candidates`, #104), sample recipes (`process.preview`, `process.commit`, #105), and golden render fixtures (#100).
 - [`ghostbreak-audition`](docs/audition.md) renders breaks offline, level-matches kit A/B pairs to −14 LUFS, and logs blind votes under `data/private/` (#80).
 - [Kit-per-bank writer](docs/kit-banks-run-sheet.md) (`ghostbreak-banks --kits N`) copies the same breaks into banks 1..N, one kit per bank (#82).
 - [Kit layout planner](docs/kit-layout.md) compares `one-slot-per-hit` (the default) with `layout="chain"` slot and RAM budgets. Plan only, nothing is written (#106 F3-C).

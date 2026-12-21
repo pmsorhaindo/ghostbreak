@@ -20,7 +20,7 @@ export class FakeContext implements AudioContextLike {
   sources: FakeSource[] = [];
   decoded = 0;
   constructor(private readonly buffer: AudioBufferLike) {}
-  async decodeAudioData(): Promise<AudioBufferLike> {
+  async decodeAudioData(_bytes?: ArrayBuffer): Promise<AudioBufferLike> {
     this.decoded += 1;
     return this.buffer;
   }
