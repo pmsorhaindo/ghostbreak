@@ -28,27 +28,14 @@ from ghostbreak.kits.manifest import (
 from ghostbreak.kits.presets import StylePreset
 from ghostbreak.project.breakbeat import Hit
 from ghostbreak.samples.features import (
+    CALIBRATION_FIELDS,
     CALIBRATION_VERSION,
     CACHE_VERSION,
     compute_calibration,
 )
 
-# Ordered descriptor fields for the #84 preference vector (mirrors audition.features).
-_PREFERENCE_FIELDS: tuple[str, ...] = (
-    "spectral_centroid_hz",
-    "rolloff_95_hz",
-    "bandwidth_ceiling_hz",
-    "band_sub",
-    "band_body",
-    "band_mid",
-    "band_air",
-    "flatness_attack",
-    "flatness_body",
-    "early_crest_db",
-    "hit_loudness_db",
-    "decay_20db_s",
-    "decay_40db_s",
-)
+# #84 preference vector fields: shared with audition.features via samples.features.
+_PREFERENCE_FIELDS: tuple[str, ...] = CALIBRATION_FIELDS
 
 BEAM_WIDTH = 8
 MMR_ALPHA = 0.35
