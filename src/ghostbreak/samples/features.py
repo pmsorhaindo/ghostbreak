@@ -68,7 +68,8 @@ _SUBROLE_CLASS = {
 }
 _SUBROLES = tuple(_SUBROLE_CLASS)
 _CORE_CLASSES = ("kick", "snare", "hat", "perc", "other")
-_CALIBRATION_FIELDS = (
+# Single ordered source for the #77 calibration, #80 ratings and #84 preference fields.
+CALIBRATION_FIELDS: tuple[str, ...] = (
     "spectral_centroid_hz",
     "rolloff_95_hz",
     "bandwidth_ceiling_hz",
@@ -481,7 +482,7 @@ def compute_calibration(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if not class_rows:
             continue
         field_stats: dict[str, dict[str, float]] = {}
-        for field in _CALIBRATION_FIELDS:
+        for field in CALIBRATION_FIELDS:
             values = [
                 value
                 for row in class_rows

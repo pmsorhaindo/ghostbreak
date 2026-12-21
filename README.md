@@ -10,7 +10,7 @@ The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves 
 
 1. Find one-shot samples in a user's library.
 2. Classify them (kick, snare, hi-hat, vocal, perc, synth, and so on).
-3. Optionally process none, some or all of the hits. Processing includes 44.1 kHz band-limited resample copies, with dither when bit depth drops, and leading-silence padding where Octatrack micro-timing cannot place a hit exactly.
+3. Optionally process none, some or all of the hits. Processing includes 44.1 kHz band-limited resample copies, with dither when bit depth drops, and leading-silence padding for sub-tick alignment or P-center (perceived beat) tuning, only when a listening or null test shows it matters (see [padding vs micro-timing](docs/research/padding-vs-microtiming.md)).
 4. Sequence them Octatrack-style, with parameter locks (p-locks) and micro-timing.
 5. Write a full Octatrack project, with samples assigned to the correct tracks per pattern.
 6. Rate the patterns so the system can learn and generate the next set to match.

@@ -410,12 +410,14 @@ def test_long_breaks_refuse_groove_before_writing(source: WrittenSet, bars: int)
 @pytest.mark.parametrize("groove", [0.0, 0.75])
 def test_explicit_four_bars_matches_default_with_groove(source: WrittenSet, groove: float) -> None:
     pool = source.card.parent / "pool"
-    options = dict(seed=39, count=2, groove=groove, groove_seed=0)
+    options = dict(seed=39, count=2, groove=groove, groove_seed=0, micro_timing=True)
     default = write_bank(source.card, "DEFAULT", "TEST", ROWS, pool, **options)
     explicit = write_bank(source.card, "FOUR", "TEST", ROWS, pool, bars=4, **options)
     assert _tree(default.set_dir) == _tree(explicit.set_dir)
 
-    selection = dict(banks=[2], patterns=[1, 16], groove=groove, groove_seed=0)
+    selection = dict(
+        banks=[2], patterns=[1, 16], groove=groove, groove_seed=0, micro_timing=True
+    )
     filled = _fill(source, "FILLED", **selection)
     other = _fill(source, "FILLED4", bars=4, **selection)
     assert _tree(filled.set_dir) == _tree(other.set_dir)
