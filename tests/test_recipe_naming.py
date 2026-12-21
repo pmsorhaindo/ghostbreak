@@ -265,6 +265,19 @@ class TestOutputShape:
         shape = recipe.output_shape(5000, channels)
         assert (shape.frames, shape.channels, shape.exact) == (5000, channels, exact)
 
+    def test_fold_mono_bounds_channels_never_frames(self) -> None:
+        fold = Recipe.from_flags(fold_mono=True)
+        stereo = fold.output_shape(1000, 2)
+        assert (stereo.frames, stereo.frames_exact, stereo.channels_exact) == (1000, True, False)
+        assert not stereo.exact
+        mono = fold.output_shape(1000, 1)
+        assert (mono.frames_exact, mono.channels_exact, mono.exact) == (True, True, True)
+        trimmed = Recipe((TrimTailOp(), FoldMonoOp())).output_shape(1000, 2)
+        assert (trimmed.frames_exact, trimmed.channels_exact) == (False, False)
+        piped = Recipe((FoldMonoOp(), PitchResampleOp(12.0), PadLeadingOp(frames=10)))
+        shape = piped.output_shape(1000, 2)
+        assert shape.frames == 510 and shape.frames_exact and not shape.channels_exact
+
     def test_bound_holds_for_a_real_import(self, tmp_path: Path) -> None:
         source = _wav(tmp_path / "src" / "hit.wav", frames=22050, channels=2)
         recipe = Recipe((TrimTailOp(), PitchResampleOp(-5.0), PadLeadingOp(frames=50)))
@@ -876,6 +889,36 @@ class TestRecipeHitSpec:
         with pytest.raises(LayoutError, match="at most 1000"):
             recipe_hit("a", TRIM, 1000, frames=1001)
 
+    @pytest.mark.parametrize("channels", [1, 2])
+    @pytest.mark.parametrize("frames", [1, 500, 999, 1001])
+    def test_fold_only_hit_must_keep_the_source_frame_count(
+        self, channels: int, frames: int
+    ) -> None:
+        fold = Recipe.from_flags(fold_mono=True)
+        with pytest.raises(LayoutError, match="exactly 1000"):
+            HitSpec("s", frames, channels=channels, recipe=fold.to_json(), source_frames=1000)
+
+    def test_fold_only_hit_accepts_the_source_frame_count(self) -> None:
+        fold = Recipe.from_flags(fold_mono=True)
+        stereo = recipe_hit("s", fold, 1000, channels=2)
+        mono = recipe_hit("m", fold, 1000, channels=1)
+        assert stereo.frames == mono.frames == 1000
+        assert not stereo.frames_are_bound and not mono.frames_are_bound
+        assert stereo.size_is_bound and not mono.size_is_bound
+
+    def test_fold_with_pitch_or_pad_requires_the_processed_frame_count(self) -> None:
+        recipe = Recipe((FoldMonoOp(), PitchResampleOp(12.0), PadLeadingOp(frames=10)))
+        assert recipe_hit("a", recipe, 1000).frames == 510
+        for frames in (1, 500, 509, 511, 1000):
+            with pytest.raises(LayoutError, match="exactly 510"):
+                HitSpec("a", frames, recipe=recipe.to_json(), source_frames=1000)
+
+    def test_fold_with_a_trim_is_still_a_frame_bound(self) -> None:
+        recipe = Recipe((TrimTailOp(), FoldMonoOp()))
+        assert recipe_hit("a", recipe, 1000, frames=300).frames_are_bound
+        with pytest.raises(LayoutError, match="at most 1000"):
+            recipe_hit("a", recipe, 1000, frames=1001)
+
     def test_recipe_and_source_frames_come_together(self) -> None:
         with pytest.raises(LayoutError, match="together"):
             HitSpec("a", 10, recipe=PITCH_UP.to_json())
@@ -1009,6 +1052,24 @@ class TestRecipeSlotAccounting:
         assert issues["recipe-size-bound"].severity == "info"
         assert "2 hit(s)" in issues["recipe-size-bound"].message
         assert plan.ok
+
+    def test_fold_only_recipe_cannot_undercount_ram(self) -> None:
+        fold = Recipe.from_flags(fold_mono=True)
+        source = 100_000
+        plain = plan_layout([KitSpec("k", (HitSpec("a", source, roles=("kick",)),))])
+        folded = plan_layout([KitSpec("k", (recipe_hit("a", fold, source, roles=("kick",)),))])
+        assert folded.budget.ram == plain.budget.ram
+        assert folded.slots[0].frames == source
+        with pytest.raises(LayoutError, match="exactly"):
+            recipe_hit("a", fold, source, frames=1, roles=("kick",))
+
+    def test_fold_tamper_is_rejected_by_plan_and_rpc_documents(self) -> None:
+        fold = Recipe.from_flags(fold_mono=True)
+        kit = KitSpec("k", (recipe_hit("a", fold, 1000, roles=("kick",)),))
+        document = plan_layout([kit]).to_json()
+        document["kits"][0]["hits"][0]["frames"] = 1
+        with pytest.raises(LayoutError, match="exactly 1000"):
+            LayoutPlan.from_json(document)
 
     def test_exact_recipes_alone_add_no_notes(self) -> None:
         plan = plan_layout(
@@ -1223,6 +1284,13 @@ class TestRpcKitLayout:
         result = response["result"]
         assert "recipe" not in json.dumps(result)
         assert result == plan_layout([_default_spec()]).to_json()
+
+    def test_fold_only_undercount_is_invalid_params(self, server: RpcServer) -> None:
+        fold = Recipe.from_flags(fold_mono=True)
+        kit = KitSpec("k", (recipe_hit("a", fold, 1000, roles=("kick",)),)).to_json()
+        assert _call(server, _request("kit.layout", {"kits": [kit]}))["result"]["slots"][0]["frames"] == 1000
+        kit["hits"][0]["frames"] = 1
+        assert _error(_call(server, _request("kit.layout", {"kits": [kit]}))) == INVALID_PARAMS
 
     @pytest.mark.parametrize(
         "mutation",

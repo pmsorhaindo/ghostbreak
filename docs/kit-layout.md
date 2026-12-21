@@ -68,8 +68,10 @@ A hit can be imported through a sample-processing
 and `source_frames` (its 44.1 kHz frames before the recipe), given together.
 `frames` is then what the recipe leaves (`Recipe.output_shape`). The spec
 refuses a size the recipe cannot produce: exactly that many frames when the
-recipe's length is known (`pitch_resample`, `pad_leading`, the filters and
-gains), at most that many when a trim or mono fold makes it depend on the audio.
+recipe's length is known (`pitch_resample`, `pad_leading`, `fold_mono`, the
+filters and gains), at most that many when a trim makes it depend on the audio.
+`fold_mono` never changes frames; it only leaves the RAM estimate a channel
+upper bound for a stereo hit.
 
 - The same source under two recipes, or with and without one, is two hits and
   takes two slots (or two slices). Give them different `hit_id` values;

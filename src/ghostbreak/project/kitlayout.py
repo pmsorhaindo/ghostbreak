@@ -122,18 +122,20 @@ class HitSpec:
         _require_int(self.source_frames, "source_frames", minimum=1)
         try:
             recipe = Recipe.from_json(self.recipe)
-            shape = recipe.output_shape(self.source_frames, 2)
+            shape = recipe.output_shape(self.source_frames, self.channels)
         except RecipeError as exc:
             raise LayoutError(f"hit {self.hit_id!r}: invalid recipe: {exc}") from exc
         if not recipe.ops or recipe.to_json() != self.recipe:
             raise LayoutError(
                 f"hit {self.hit_id!r}: recipe must be non-empty canonical recipe JSON"
             )
-        if self.frames > shape.frames or (shape.exact and self.frames != shape.frames):
+        if self.frames > shape.frames or (
+            shape.frames_exact and self.frames != shape.frames
+        ):
             raise LayoutError(
                 f"hit {self.hit_id!r}: {self.frames} frames do not fit recipe "
                 f"{recipe.name!r} applied to {self.source_frames} frames "
-                f"(expected {'exactly' if shape.exact else 'at most'} {shape.frames})"
+                f"(expected {'exactly' if shape.frames_exact else 'at most'} {shape.frames})"
             )
 
     @property
@@ -146,7 +148,16 @@ class HitSpec:
 
         parsed = self.parsed_recipe
         return parsed is not None and not parsed.output_shape(
-            self.source_frames, 2  # type: ignore[arg-type]
+            self.source_frames, self.channels  # type: ignore[arg-type]
+        ).frames_exact
+
+    @property
+    def size_is_bound(self) -> bool:
+        """True when ``frames`` or ``channels``, so the RAM estimate, is an upper bound."""
+
+        parsed = self.parsed_recipe
+        return parsed is not None and not parsed.output_shape(
+            self.source_frames, self.channels  # type: ignore[arg-type]
         ).exact
 
     @property
@@ -873,7 +884,7 @@ def _recipe_notes(kit: KitSpec, kit_index: int) -> list[LayoutIssue]:
                 kit_index,
             )
         )
-    bound = [hit.hit_id for hit in processed if hit.frames_are_bound]
+    bound = [hit.hit_id for hit in processed if hit.size_is_bound]
     if bound:
         notes.append(
             LayoutIssue(
@@ -882,7 +893,7 @@ def _recipe_notes(kit: KitSpec, kit_index: int) -> list[LayoutIssue]:
                 f"kit {kit.name!r}: {len(bound)} hit(s) use a trim or mono fold whose "
                 f"output size depends on the audio ({', '.join(bound[:3])}"
                 f"{', ...' if len(bound) > 3 else ''}); they are planned at the "
-                f"untrimmed size, so RAM is an upper bound",
+                f"unprocessed size, so RAM is an upper bound",
                 kit_index,
             )
         )

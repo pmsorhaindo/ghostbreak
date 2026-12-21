@@ -376,14 +376,20 @@ DEFAULT_NAME = "default"
 class RecipeShape:
     """The size a recipe leaves a file at, as an upper bound.
 
-    ``exact`` is false when an op can shrink the file by an amount only the
-    audio decides (``trim_tail``, a leading trim, a mono fold of stereo), so
-    ``frames`` and ``channels`` are then the most the output can have.
+    ``frames_exact`` is false when an op can cut frames by an amount only the
+    audio decides (``trim_tail``, a leading trim). ``channels_exact`` is false
+    when a stereo file may be folded to mono. ``fold_mono`` never changes the
+    frame count. Whatever is not exact is the most the output can have.
     """
 
     frames: int
     channels: int
-    exact: bool
+    frames_exact: bool = True
+    channels_exact: bool = True
+
+    @property
+    def exact(self) -> bool:
+        return self.frames_exact and self.channels_exact
 
 
 @dataclass(frozen=True)
@@ -519,20 +525,21 @@ class Recipe:
             raise RecipeError("frames must be a positive integer")
         if type(channels) is not int or channels not in (1, 2):
             raise RecipeError("channels must be 1 or 2")
-        exact = True
+        frames_exact = True
+        channels_exact = True
         for op in self.ops:
             if isinstance(op, LeadingSilenceOp):
-                exact = exact and not op.trim
+                frames_exact = frames_exact and not op.trim
             elif isinstance(op, TrimTailOp):
-                exact = False
+                frames_exact = False
             elif isinstance(op, FoldMonoOp):
-                exact = exact and channels == 1
+                channels_exact = channels_exact and channels == 1
             elif isinstance(op, PitchResampleOp) and op.semitones != 0.0:
                 ratio = 2.0 ** (op.semitones / 12.0)
                 frames = max(1, int(round(frames / ratio)))
             elif isinstance(op, PadLeadingOp):
                 frames += op.pad_frames
-        return RecipeShape(frames=frames, channels=channels, exact=exact)
+        return RecipeShape(frames, channels, frames_exact, channels_exact)
 
     @classmethod
     def from_record(cls, record: ProcessingRecord) -> Recipe | None:
