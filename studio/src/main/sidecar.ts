@@ -33,7 +33,8 @@ export function resolveSidecarCommand(
 export interface Sidecar {
   client: RpcClient;
   child: ChildProcess;
-  stop(): void;
+  /** Resolves once the process is gone or, after the grace time, has been sent a kill signal. */
+  stop(): Promise<void>;
 }
 
 export const STOP_GRACE_MS = 2000;
@@ -50,10 +51,13 @@ export function startSidecar(
   const child = spawn(spec.command, spec.args, { stdio: ["pipe", "pipe", "inherit"] });
   if (!child.stdin || !child.stdout) throw new Error("sidecar stdio is unavailable");
   const client = new RpcClient({ stdin: child.stdin, stdout: child.stdout });
+  let settle = () => {};
+  const stopped = new Promise<void>((resolve) => (settle = resolve));
   let reported = false;
   const report = (reason: string) => {
     if (reported) return;
     reported = true;
+    settle();
     onExit?.(reason);
   };
   child.on("error", (error) => {
@@ -70,9 +74,13 @@ export function startSidecar(
     child,
     stop() {
       client.close();
-      if (killTimer !== undefined || child.exitCode !== null || child.signalCode !== null) return;
-      killTimer = setTimeout(() => child.kill(), graceMs);
-      killTimer.unref();
+      if (killTimer === undefined && !reported) {
+        killTimer = setTimeout(() => {
+          child.kill();
+          settle();
+        }, graceMs);
+      }
+      return stopped;
     },
   };
 }
@@ -84,6 +92,7 @@ export class SidecarManager {
   /** Why the last sidecar went away by itself, or "" after a deliberate stop. */
   lastExit = "";
   private current: Sidecar | null = null;
+  private readonly stopping = new Set<Promise<void>>();
 
   constructor(private readonly start: StartSidecar) {}
 
@@ -100,11 +109,37 @@ export class SidecarManager {
     return this.current;
   }
 
-  /** Safe to call more than once. The next `ensure()` starts a new process. */
-  stop(): void {
+  /**
+   * Safe to call more than once. The next `ensure()` starts a new process. Returns null when nothing
+   * is left to wait for, else a promise for every sidecar still stopping.
+   */
+  stop(): Promise<void> | null {
     const running = this.current;
     this.current = null;
     this.lastExit = "";
-    running?.stop();
+    if (running) {
+      const done: Promise<void> = running.stop().then(() => void this.stopping.delete(done));
+      this.stopping.add(done);
+    }
+    return this.stopping.size === 0 ? null : Promise.all(this.stopping).then(() => {});
   }
+}
+
+/** The part of Electron's `app` that quitting needs. */
+export interface QuittableApp {
+  on(event: "will-quit", listener: (event: { preventDefault(): void }) => void): unknown;
+  quit(): void;
+}
+
+/**
+ * Holds the quit until the sidecar is gone, at most its grace time, then quits again. `will-quit`
+ * comes after every window closed, so no request can start another sidecar.
+ */
+export function stopSidecarOnQuit(app: QuittableApp, sidecar: SidecarManager): void {
+  app.on("will-quit", (event) => {
+    const stopping = sidecar.stop();
+    if (stopping === null) return;
+    event.preventDefault();
+    void stopping.then(() => app.quit());
+  });
 }

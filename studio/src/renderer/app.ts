@@ -10,22 +10,34 @@ export const VIEWS: StudioView[] = [layoutView, playbackView, ratingView, recipe
 export function mountApp(root: HTMLElement, ctx: ViewContext, views: StudioView[] = VIEWS): void {
   const nav = h("nav", { className: "tabs", role: "tablist" });
   const main = h("main", { "data-testid": "view-host" });
-  // Leaving a view removes its Stop button, so its audio must stop with it.
-  const players = new Set<{ stop(): void }>();
-  const track = <T extends { stop(): void }>(player: T): T => {
-    players.add(player);
-    return player;
-  };
-  const viewCtx: ViewContext = {
-    api: ctx.api,
-    createPlayer: (rate) => track(ctx.createPlayer(rate)),
-    createWavPlayer: (rate) => track(ctx.createWavPlayer(rate)),
+  let closeView = () => {};
+  /**
+   * Leaving a view removes its Stop button, so its audio must end with it. The view's own pending
+   * work can outlive it and reuse a player or ask for a new one, so both stay silent from then on.
+   */
+  const openView = (): ViewContext => {
+    const players = new Set<{ dispose(): void }>();
+    let closed = false;
+    const track = <T extends { dispose(): void }>(player: T): T => {
+      if (closed) player.dispose();
+      else players.add(player);
+      return player;
+    };
+    closeView = () => {
+      closed = true;
+      players.forEach((player) => player.dispose());
+      players.clear();
+    };
+    return {
+      api: ctx.api,
+      createPlayer: (rate) => track(ctx.createPlayer(rate)),
+      createWavPlayer: (rate) => track(ctx.createWavPlayer(rate)),
+    };
   };
   const show = (view: StudioView) => {
-    players.forEach((player) => player.stop());
-    players.clear();
+    closeView();
     clear(main);
-    main.append(view.render(viewCtx));
+    main.append(view.render(openView()));
     for (const tab of nav.querySelectorAll("button")) {
       tab.setAttribute("aria-selected", String(tab.dataset.view === view.id));
     }

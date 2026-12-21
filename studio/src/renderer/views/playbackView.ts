@@ -13,6 +13,8 @@ export function renderPlaybackView(ctx: ViewContext): HTMLElement {
   let player: SlicePlayer | null = null;
   let peaks: Peaks | null = null;
   let raf = 0;
+  /** Bumped by every build. Only the latest one may paint, report an error or replace `player`. */
+  let latestBuild = 0;
 
   const family = h("select", { id: "family", "data-testid": "family" }, h("option", { value: "bright-clean" }, "bright-clean"), h("option", { value: "dark-lofi" }, "dark-lofi"));
   const seed = h("input", { id: "seed", type: "number", min: 0, value: 0, "data-testid": "seed" });
@@ -97,6 +99,7 @@ export function renderPlaybackView(ctx: ViewContext): HTMLElement {
   }
 
   async function run(): Promise<void> {
+    const token = ++latestBuild;
     player?.stop();
     status.className = "status";
     status.textContent = "Building chain...";
@@ -107,18 +110,27 @@ export function renderPlaybackView(ctx: ViewContext): HTMLElement {
         guard_frames: Number(guard.value),
         zero_cross_window: Number(zero.value),
       });
+      if (token !== latestBuild) return;
       const url = audioUrlForPath(result.path);
       if (url === null) throw new StudioRpcError(-32603, "preview path is not a cache WAV");
-      player = ctx.createPlayer(result.sample_rate);
-      player.onChange(onState);
-      const buffer = await player.load(url, result);
-      if (buffer === null) return;
-      playback = result;
+      // Until this load is done the old table, its buttons and its player stay a working set, so
+      // Stop there silences the old chain and does not cancel this build.
+      const next = ctx.createPlayer(result.sample_rate);
+      const buffer = await next.load(url, result);
+      // `buffer` is null only when the app closed this view.
+      if (token !== latestBuild || buffer === null) return;
       peaks = computePeaks(buffer.getChannelData(0), canvas.width);
+      player?.stop();
+      player = next;
+      player.onChange(onState);
+      playback = result;
       paintResult(result);
       paintWave({ mode: "idle" });
       status.textContent = "";
     } catch (error) {
+      if (token !== latestBuild) return;
+      player?.stop();
+      player = null;
       playback = null;
       clear(body);
       status.className = "status error";

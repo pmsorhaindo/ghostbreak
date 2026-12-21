@@ -39,6 +39,7 @@ export class SlicePlayer {
   private source: SourceLike | null = null;
   /** Bumped by every load, play and stop, so an older pending one can see it was superseded. */
   private generation = 0;
+  private disposed = false;
   private startedAt = 0;
   private offsetS = 0;
   private listeners = new Set<(state: PlayState) => void>();
@@ -53,8 +54,9 @@ export class SlicePlayer {
     return () => this.listeners.delete(listener);
   }
 
-  /** Resolves to null when a later load, play or stop superseded this one. */
+  /** Resolves to null when a later load, play or stop superseded this one, or after `dispose()`. */
   async load(url: string, playback: SlicePlayback): Promise<AudioBufferLike | null> {
+    if (this.disposed) return null;
     this.stop();
     this.buffer = null;
     this.playback = playback;
@@ -73,6 +75,12 @@ export class SlicePlayer {
   async playChain(): Promise<void> {
     const playback = this.requirePlayback();
     await this.start({ mode: "chain" }, 0, playback.duration_s);
+  }
+
+  /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
+  dispose(): void {
+    this.stop();
+    this.disposed = true;
   }
 
   stop(): void {
@@ -98,6 +106,7 @@ export class SlicePlayer {
   }
 
   private async start(state: PlayState, offsetS: number, durationS: number): Promise<void> {
+    if (this.disposed) return;
     if (!this.buffer) throw new Error("no chain loaded");
     this.stop();
     const generation = this.generation;
@@ -145,6 +154,7 @@ export class WavPlayer {
   private source: SourceLike | null = null;
   /** Bumped by every load, play and stop, so an older pending one can see it was superseded. */
   private generation = 0;
+  private disposed = false;
   private durationS = 0;
   private listeners = new Set<(state: WavPlayState) => void>();
 
@@ -158,8 +168,9 @@ export class WavPlayer {
     return () => this.listeners.delete(listener);
   }
 
-  /** Resolves to null when a later load, play or stop superseded this one; do not play then. */
+  /** Resolves to null when a later load, play or stop superseded this one, or after `dispose()`; do not play then. */
   async load(url: string, durationS: number): Promise<AudioBufferLike | null> {
+    if (this.disposed) return null;
     this.stop();
     this.buffer = null;
     this.durationS = durationS;
@@ -171,6 +182,7 @@ export class WavPlayer {
   }
 
   async play(label: string): Promise<void> {
+    if (this.disposed) return;
     if (!this.buffer) throw new Error("no audio loaded");
     this.stop();
     const generation = this.generation;
@@ -188,6 +200,12 @@ export class WavPlayer {
     this.source = source;
     source.start(0, 0, this.durationS);
     this.set({ mode: "playing", label });
+  }
+
+  /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
+  dispose(): void {
+    this.stop();
+    this.disposed = true;
   }
 
   stop(): void {

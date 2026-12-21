@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { SidecarManager, resolveSidecarCommand, splitCommand, startSidecar, type Sidecar } from "../src/main/sidecar";
+import { SidecarManager, resolveSidecarCommand, splitCommand, startSidecar, stopSidecarOnQuit, type Sidecar } from "../src/main/sidecar";
 
 describe("sidecar command", () => {
   it("defaults to the ghostbreak-rpc console script with the cache dir", () => {
@@ -52,9 +51,9 @@ describe("startSidecar", () => {
 
 describe("SidecarManager", () => {
   function setup() {
-    const started: { sidecar: Sidecar; exit: (reason: string) => void; stop: ReturnType<typeof vi.fn> }[] = [];
+    const started: { sidecar: Sidecar; exit: (reason: string) => void; stop: () => Promise<void> }[] = [];
     const manager = new SidecarManager((exit) => {
-      const stop = vi.fn();
+      const stop = vi.fn(async () => {});
       const sidecar = { stop } as unknown as Sidecar;
       started.push({ sidecar, exit, stop });
       return sidecar;
@@ -85,10 +84,60 @@ describe("SidecarManager", () => {
   });
 });
 
-describe("main process quit hooks", () => {
-  it("stops the sidecar on every way out, because Cmd+Q never emits window-all-closed", () => {
-    const source = readFileSync(join(__dirname, "..", "src", "main", "main.ts"), "utf8");
-    expect(source).toContain('app.on("before-quit", () => sidecar.stop());');
-    expect(source).toContain('app.on("will-quit", () => sidecar.stop());');
+describe("stopSidecarOnQuit", () => {
+  /** Like Electron: quit() emits will-quit and leaves unless a listener prevented it. */
+  class FakeApp extends EventEmitter {
+    quits = 0;
+    left = false;
+    quit(): void {
+      this.quits += 1;
+      let prevented = false;
+      this.emit("will-quit", { preventDefault: () => (prevented = true) });
+      this.left = !prevented;
+    }
+  }
+  function quitting(script: string, graceMs: number) {
+    const app = new FakeApp();
+    const manager = new SidecarManager((onExit) =>
+      startSidecar({ command: process.execPath, args: ["-e", script] }, onExit, graceMs),
+    );
+    stopSidecarOnQuit(app, manager);
+    return { app, manager };
+  }
+
+  it("holds the quit until the sidecar finished its work and exited, then quits once", async () => {
+    const { app, manager } = quitting(`process.stdin.resume().on("end", () => setTimeout(() => process.exit(7), 100))`, 10_000);
+    const { child } = manager.ensure();
+    app.quit();
+    expect(app.left).toBe(false);
+    await vi.waitFor(() => expect(app.left).toBe(true), 5000);
+    expect(child.exitCode).toBe(7);
+    expect(app.quits).toBe(2);
+  });
+
+  it("also waits for a sidecar that closing the last window already stopped", async () => {
+    const { app, manager } = quitting(`process.stdin.resume().on("end", () => process.exit(7))`, 10_000);
+    const { child } = manager.ensure();
+    void manager.stop();
+    app.quit();
+    expect(app.left).toBe(false);
+    await vi.waitFor(() => expect(app.left).toBe(true), 5000);
+    expect(child.exitCode).toBe(7);
+  });
+
+  it("kills a sidecar that ignores the end of its input, and quits", async () => {
+    const { app, manager } = quitting("setInterval(() => {}, 1000)", 50);
+    const { child } = manager.ensure();
+    app.quit();
+    expect(app.left).toBe(false);
+    await vi.waitFor(() => expect(app.left).toBe(true), 5000);
+    await vi.waitFor(() => expect(child.signalCode).toBe("SIGTERM"), 5000);
+  });
+
+  it("quits at once when no sidecar runs", () => {
+    const { app } = quitting("", 50);
+    app.quit();
+    expect(app.left).toBe(true);
+    expect(app.quits).toBe(1);
   });
 });
