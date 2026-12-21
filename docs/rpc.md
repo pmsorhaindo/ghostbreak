@@ -152,7 +152,7 @@ Result, `schema` `"ghostbreak.slice-playback"`, `version` `1`:
 | `path` | Absolute path of the cached chain WAV. Never logged. |
 | `wav_sha256`, `wav_bytes` | Hash and size of that file. The name is `<wav_sha256>.wav`. |
 | `manifest_id` | `ChainManifest.manifest_id()`. |
-| `sample_rate`, `channels`, `bit_depth`, `total_frames`, `duration_s`, `guard_frames`, `slice_count` | Chain format. `channels` is 1 for the synthetic voices. |
+| `sample_rate`, `channels`, `bit_depth`, `total_frames`, `duration_s`, `guard_frames`, `slice_count` | Chain format. `channels` is 1 or 2 depending on the kit family (for example 1 for `bright-clean`, 2 for `dark-lofi`). |
 | `slices` | One entry per slice, in chain order, below. |
 | `manifest` | The full `ghostbreak.slice-chain` `ChainManifest` JSON (`ChainManifest.from_json` accepts it). |
 
