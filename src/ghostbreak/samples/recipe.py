@@ -4,8 +4,9 @@ A ``Recipe`` is an ordered list of ops that describes what the importer does
 to a sample beyond conversion. It is plain data: it round-trips through JSON
 and nothing is executed until ``Recipe.apply`` runs. Schema version 1 covers
 the opt-in importer flags from #81 (each maps to one op, run in the importer's
-fixed order) and the F5-D DSP ops (``hpf``, ``lpf``, ``gate_tail``,
-``gain_peak``, ``gain_hit_loudness``, ``pad_leading``). The DSP ops are only
+fixed order) and the DSP ops (F5-D: ``hpf``, ``lpf``, ``gate_tail``,
+``gain_peak``, ``gain_hit_loudness``, ``pad_leading``; F5-E:
+``transient_shape``). The DSP ops are only
 ever added by writing a recipe; ``from_flags`` never emits them, and
 ``pad_leading`` stays opt-in until the #21 blind listen decides.
 
@@ -97,7 +98,7 @@ class ShortNamesOp:
     """Name pool files with unique first-5 + last-5 display keys."""
 
     name: ClassVar[str] = "short_names"
-    rank: ClassVar[int] = 9
+    rank: ClassVar[int] = 10
 
     @property
     def changes_audio(self) -> bool:
@@ -105,6 +106,8 @@ class ShortNamesOp:
 
 _CUTOFF_RANGE_HZ = (10.0, 20_000.0)
 _FILTER_ORDERS = (1, 8)
+_FAST_MS_RANGE = (0.1, 20.0)
+_SLOW_MS_RANGE = (5.0, 500.0)
 _MAX_PAD_FRAMES = TARGET_RATE
 _MAX_PAD_MS = 1000.0
 
@@ -152,6 +155,39 @@ class LowpassOp:
 
 
 @dataclass(frozen=True)
+class TransientShapeOp:
+    """Dual-envelope transient shaper (F5-E).
+
+    ``attack_db`` scales the onset and ``sustain_db`` the decaying tail, each
+    by up to ±12 dB. A fast and a slow envelope (``fast_ms`` below ``slow_ms``)
+    tell them apart; the detector is linked across channels so the stereo
+    image does not move. Both gains at 0 is the identity. Nothing limits the
+    output, so a boost can pass full scale; follow it with ``gain_peak``.
+    """
+
+    name: ClassVar[str] = "transient_shape"
+    rank: ClassVar[int] = 5
+
+    attack_db: float = 0.0
+    sustain_db: float = 0.0
+    fast_ms: float = 5.0
+    slow_ms: float = 50.0
+
+    def __post_init__(self) -> None:
+        low, high = -dsp.SHAPE_RANGE_DB, dsp.SHAPE_RANGE_DB
+        _set(self, "attack_db", _number(self.name, "attack_db", self.attack_db, low, high))
+        _set(self, "sustain_db", _number(self.name, "sustain_db", self.sustain_db, low, high))
+        _set(self, "fast_ms", _number(self.name, "fast_ms", self.fast_ms, *_FAST_MS_RANGE))
+        _set(self, "slow_ms", _number(self.name, "slow_ms", self.slow_ms, *_SLOW_MS_RANGE))
+        if self.fast_ms >= self.slow_ms:
+            raise RecipeError(f"{self.name}: fast_ms must be below slow_ms")
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
 class GateTailOp:
     """Fade the tail to silence once it stays below ``threshold_db`` of the peak.
 
@@ -160,7 +196,7 @@ class GateTailOp:
     """
 
     name: ClassVar[str] = "gate_tail"
-    rank: ClassVar[int] = 5
+    rank: ClassVar[int] = 6
 
     threshold_db: float = -60.0
     hold_ms: float = 10.0
@@ -181,7 +217,7 @@ class GainPeakOp:
     """Scale so the peak over all channels is exactly ``target_db`` dBFS."""
 
     name: ClassVar[str] = "gain_peak"
-    rank: ClassVar[int] = 6
+    rank: ClassVar[int] = 7
 
     target_db: float
 
@@ -202,7 +238,7 @@ class GainHitLoudnessOp:
     """
 
     name: ClassVar[str] = "gain_hit_loudness"
-    rank: ClassVar[int] = 7
+    rank: ClassVar[int] = 8
 
     target_db: float
 
@@ -222,7 +258,7 @@ class PadLeadingOp:
     """
 
     name: ClassVar[str] = "pad_leading"
-    rank: ClassVar[int] = 8
+    rank: ClassVar[int] = 9
 
     frames: int | None = None
     ms: float | None = None
@@ -255,6 +291,7 @@ Op = (
     | FoldMonoOp
     | HighpassOp
     | LowpassOp
+    | TransientShapeOp
     | GateTailOp
     | GainPeakOp
     | GainHitLoudnessOp
@@ -271,6 +308,7 @@ _OPS: dict[str, type] = {
             FoldMonoOp,
             HighpassOp,
             LowpassOp,
+            TransientShapeOp,
             GateTailOp,
             GainPeakOp,
             GainHitLoudnessOp,
@@ -285,6 +323,7 @@ _DSP_OPS = frozenset(
     for op in (
         HighpassOp,
         LowpassOp,
+        TransientShapeOp,
         GateTailOp,
         GainPeakOp,
         GainHitLoudnessOp,
@@ -483,6 +522,21 @@ class Recipe:
                 audio = dsp.lowpass(audio, op.cutoff_hz, op.order).samples
                 record = replace(
                     record, lpf=True, lpf_cutoff_hz=op.cutoff_hz, lpf_order=op.order
+                )
+            elif isinstance(op, TransientShapeOp):
+                shaped = dsp.transient_shape(
+                    audio, op.attack_db, op.sustain_db, op.fast_ms, op.slow_ms
+                )
+                audio = shaped.samples
+                record = replace(
+                    record,
+                    transient_shape=True,
+                    transient_attack_db=op.attack_db,
+                    transient_sustain_db=op.sustain_db,
+                    transient_fast_ms=op.fast_ms,
+                    transient_slow_ms=op.slow_ms,
+                    transient_max_gain_db=shaped.max_gain_db,
+                    transient_min_gain_db=shaped.min_gain_db,
                 )
             elif isinstance(op, GateTailOp):
                 gated = dsp.gate_tail(

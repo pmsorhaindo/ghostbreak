@@ -98,7 +98,7 @@ class ProcessingRecord:
 
 @dataclass(frozen=True)
 class DspProcessingRecord(ProcessingRecord):
-    """``ProcessingRecord`` plus the F5-D DSP ops (#105).
+    """``ProcessingRecord`` plus the F5-D and F5-E DSP ops (#105).
 
     Recipes without a DSP op keep returning a plain ``ProcessingRecord``, so
     the records of the existing import flags do not change shape.
@@ -110,6 +110,13 @@ class DspProcessingRecord(ProcessingRecord):
     lpf: bool = False
     lpf_cutoff_hz: float | None = None
     lpf_order: int | None = None
+    transient_shape: bool = False
+    transient_attack_db: float | None = None
+    transient_sustain_db: float | None = None
+    transient_fast_ms: float | None = None
+    transient_slow_ms: float | None = None
+    transient_max_gain_db: float | None = None
+    transient_min_gain_db: float | None = None
     gate_tail: bool = False
     gate_frame: int | None = None
     gate_fade_frames: int | None = None

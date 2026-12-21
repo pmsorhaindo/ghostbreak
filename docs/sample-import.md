@@ -140,11 +140,11 @@ All of the following default to **off**. With every option left at its default, 
 
 Every enabled step records its parameters on `ImportedSample.processing` (trim frame, fade length, fold decision and reason, leading-silence values, display key).
 
-### Recipes (#105, F5-C, F5-D)
+### Recipes (#105, F5-C, F5-D, F5-E)
 
 The flags above are shorthand for a versioned `Recipe` (`ghostbreak.samples.recipe`), and `import_samples` always runs through one. `Recipe.from_flags(...)` builds it, or pass `import_samples(..., recipe=Recipe(...))` directly. Passing `recipe` together with any of the processing flags is an error. Output is byte-identical to the flag-only importer (golden digests in `tests/sample_recipe_golden.json`).
 
-A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`. `Recipe.to_json()` is canonical (sorted keys, no whitespace); `Recipe.from_json` / `Recipe.load` validate strictly and raise `RecipeError` (a `ValueError`) for an unknown schema, version, op or parameter, a wrongly typed parameter, a duplicate op, or ops out of order. Version 1 has ten ops, always in this order (`Recipe` refuses anything else):
+A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`. `Recipe.to_json()` is canonical (sorted keys, no whitespace); `Recipe.from_json` / `Recipe.load` validate strictly and raise `RecipeError` (a `ValueError`) for an unknown schema, version, op or parameter, a wrongly typed parameter, a duplicate op, or ops out of order. Version 1 has eleven ops, always in this order (`Recipe` refuses anything else):
 
 | Op | Parameters | Flag |
 | --- | --- | --- |
@@ -153,21 +153,29 @@ A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`.
 | `fold_mono` | none | `fold_mono` |
 | `hpf` | `cutoff_hz` (10–20000, required), `order` (int 1–8, default 2) | none (F5-D) |
 | `lpf` | `cutoff_hz` (10–20000, required), `order` (int 1–8, default 2) | none (F5-D) |
+| `transient_shape` | `attack_db` (−12…+12, default 0), `sustain_db` (−12…+12, default 0), `fast_ms` (0.1–20, default 5), `slow_ms` (5–500, default 50; must exceed `fast_ms`) | none (F5-E) |
 | `gate_tail` | `threshold_db` (−120…−6, default −60), `hold_ms` (0–500, default 10), `release_ms` (1–500, default 10) | none (F5-D) |
 | `gain_peak` | `target_db` (−60…0 dBFS, required) | none (F5-D) |
 | `gain_hit_loudness` | `target_db` (−70…0, required) | none (F5-D) |
 | `pad_leading` | exactly one of `frames` (1–44100) or `ms` (up to 1000) | none (F5-D) |
 | `short_names` | none | `short_names` |
 
-The flags only ever build the first three and the last op. The F5-D DSP ops exist only in a recipe you write; no flag or default recipe adds one, and `pad_leading` in particular stays opt-in until the #21 blind listen decides. A recipe may not have an `hpf` cutoff at or above its `lpf` cutoff, or hold both gain ops. Numbers are validated as finite reals in range (bools and strings are refused) and stored as floats, so `30` and `30.0` serialise the same.
+The flags only ever build the first three and the last op. The DSP ops (F5-D and `transient_shape`) exist only in a recipe you write; no flag or default recipe adds one, and `pad_leading` in particular stays opt-in until the #21 blind listen decides. A recipe may not have an `hpf` cutoff at or above its `lpf` cutoff, or hold both gain ops. Numbers are validated as finite reals in range (bools and strings are refused) and stored as floats, so `30` and `30.0` serialise the same.
 
 - `hpf` / `lpf` are zero-phase Butterworth filters (`scipy.signal.sosfiltfilt`), so a hit keeps its transient where it was. `order` is per pass and the forward-backward run squares the magnitude: the net response is −6 dB at `cutoff_hz` and `12 × order` dB per octave steep.
 - `gain_peak` scales so the peak over all channels is exactly `target_db` dBFS. Silent files are refused, like `trim_tail`.
 - `gain_hit_loudness` scales so `hit_loudness_db` (the loudest 50 ms block of K-weighted channel-sum mean-square, no gating) equals `target_db`. If that would clip, the gain is capped at a 0 dBFS peak and `hit_loudness_limited` is recorded.
+- `transient_shape` is a dual-envelope transient shaper that re-balances a hit's onset against its decaying tail. The detector is the per-frame peak over all channels, held for 10 ms (looking back only) to flatten the rectified waveform. A fast and a slow one-pole envelope (`fast_ms`, `slow_ms`) follow it, both starting from silence so a hit on frame 0 still counts as an onset. Where the fast envelope is above the slow one the signal is rising, and the gap in dB (saturating at 6 dB) weights `attack_db`. Where it is below, the signal is decaying and the gap weights `sustain_db`. The gain curve is smoothed over about 1 ms. One curve drives every channel, so a stereo image does not shift. Notes:
+  - `attack_db` and `sustain_db` both at 0 returns an exact copy. Steady tones and DC have equal envelopes and are left at unity once they settle (about five slow time constants).
+  - Gain stays within ±12 dB, so output is always finite. Silence stays silent, and any length from one frame up works. Length never changes.
+  - Nothing limits the output, so a boost can pass full scale. Follow it with `gain_peak` (or `gain_hit_loudness`, which caps at 0 dBFS).
+  - It sees a decay only if the tail falls faster than the slow envelope follows. With the defaults a decay constant of about 100 ms or less is shaped fully; a much longer tail has a small fast/slow gap and `sustain_db` affects it only weakly. Shorten `slow_ms` for longer tails.
+  - Below about 100 Hz the held detector still ripples a little within each cycle, so extreme settings on bass-only material can add slight gain modulation. Use `hpf` or lower settings there.
+  - The record gains `transient_shape`, the four parameters, and `transient_max_gain_db` / `transient_min_gain_db`, the largest and smallest gain actually applied.
 - `gate_tail` closes `hold_ms` after the last frame above `threshold_db` relative to the peak, then fades to digital silence with a raised cosine over `release_ms`. Length never changes. A file that never gets quiet is left alone (`gate_frame` is `None`).
 - `pad_leading` prepends digital silence. If `leading_silence` ran first, its reported onset and leading-silence values are moved by the padding so they describe the output.
 
-Recipes with a DSP op record it on `ImportedSample.processing` as a `DspProcessingRecord` (a `ProcessingRecord` plus the per-op fields). Recipes without one still produce a plain `ProcessingRecord`, unchanged. An empty recipe is the default import. The transient shaper and `pitch_resample` do not exist yet.
+Recipes with a DSP op record it on `ImportedSample.processing` as a `DspProcessingRecord` (a `ProcessingRecord` plus the per-op fields). Recipes without one still produce a plain `ProcessingRecord`, unchanged. An empty recipe is the default import. `pitch_resample` does not exist yet.
 
 ### RAM note (INFERRED) and hardware check (#82)
 
