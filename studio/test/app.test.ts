@@ -45,7 +45,7 @@ describe("app shell", () => {
     expect(root.querySelector("[data-testid='tab-playback']")?.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("activates the pattern rating tab and keeps the #130 recipe tab reserved", () => {
+  it("activates the pattern rating and recipe editor tabs", () => {
     const root = document.createElement("div");
     mountApp(root, ctx);
     const rating = root.querySelector<HTMLButtonElement>("[data-testid='tab-rating']")!;
@@ -53,7 +53,11 @@ describe("app shell", () => {
     expect(rating.textContent).toBe("Pattern rating");
     rating.click();
     expect(root.querySelector("section[data-view='rating']")).not.toBeNull();
-    expect(root.querySelector<HTMLButtonElement>("[data-testid='tab-recipe']")!.textContent).toContain("#130");
-    expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating"]);
+    const recipe = root.querySelector<HTMLButtonElement>("[data-testid='tab-recipe']")!;
+    expect(recipe.disabled).toBe(false);
+    expect(recipe.textContent).toBe("Recipe editor");
+    recipe.click();
+    expect(root.querySelector("section[data-view='recipe']")).not.toBeNull();
+    expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating", "recipe"]);
   });
 });

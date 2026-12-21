@@ -2,20 +2,10 @@ import { clear, h } from "./dom.js";
 import { layoutView } from "./views/layoutView.js";
 import { playbackView } from "./views/playbackView.js";
 import { ratingView } from "./views/ratingView.js";
+import { recipeView } from "./views/recipeView.js";
 import type { StudioView, ViewContext } from "./views/types.js";
 
-/** Later frontiers add a view here: #130 recipe editor. */
-export const VIEWS: StudioView[] = [
-  layoutView,
-  playbackView,
-  ratingView,
-  {
-    id: "recipe",
-    title: "Recipe editor",
-    planned: "#130",
-    render: () => h("section", { className: "view" }, h("p", {}, "Planned in #130.")),
-  },
-];
+export const VIEWS: StudioView[] = [layoutView, playbackView, ratingView, recipeView];
 
 export function mountApp(root: HTMLElement, ctx: ViewContext, views: StudioView[] = VIEWS): void {
   const nav = h("nav", { className: "tabs", role: "tablist" });

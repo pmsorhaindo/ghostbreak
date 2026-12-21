@@ -18,11 +18,19 @@ Views so far:
   the 8-track kit), runs blind A/B trials via `rating.pair` / `rating.vote`, and
   shows preference / learned-weight summaries from `prefs.*` and
   `rating.summary`. All DSP and Bradley–Terry maths stay in Python.
+- **Sample-processing recipe editor** (#130, Frontier 5) builds a
+  `ghostbreak.recipe` v1 document (hpf / lpf / gain / gate / transient /
+  pitch_resample / opt-in `pad_leading`), live-auditions before/after via
+  `process.preview` over `gb-audio://`, and commits into a set `AUDIO` pool with
+  `process.commit`. Recipe presets and `KitFlags.recipe` JSON load into the
+  builder; DSP stays in Python. `pad_leading` remains off by default
+  ([padding-policy.md](../docs/padding-policy.md)).
 
 Octatrack binary marker writes (`markers.work` / `.ot`) remain gated until
 hardware capture (#110 / #111). Layout and slice playback are plan-only or
 read-only; pattern rating only appends the private ratings log and writes the
-weights JSON. The app says so.
+weights JSON; the recipe editor only caches preview WAVs and (on commit) writes
+one pool file with `ProcessingRecord` provenance. The app says so.
 
 ## Run it
 
@@ -81,7 +89,6 @@ UPDATE_FIXTURES=1 npx vitest run test/sidecar.integration.test.ts
 | `src/renderer/` | The UI. `app.ts` holds the view list; add a `StudioView` there |
 | `test/` | Vitest tests and fixtures |
 
-To add a view for #130 (recipe editor), add its methods to `ALLOWED_METHODS` in
-`src/shared/protocol.ts`, a typed wrapper in `src/renderer/api.ts`, and a
-`StudioView` in `src/renderer/views/`. That tab is already reserved in
+To add another view, allow-list its RPC methods in `src/shared/protocol.ts`, add
+typed wrappers in `src/renderer/api.ts`, and register a `StudioView` in
 `src/renderer/app.ts`.

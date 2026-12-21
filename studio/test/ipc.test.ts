@@ -11,7 +11,7 @@ describe("createRpcHandler", () => {
     expect(call).toHaveBeenCalledWith("kit.layout", { a: 1 });
   });
 
-  it("exposes Frontier 3 layout methods and Frontier 1 rating methods", () => {
+  it("exposes Frontier 3/1/5 studio methods and refuses the rest", () => {
     expect([...ALLOWED_METHODS]).toEqual([
       "kit.layout",
       "kit.chain_preview",
@@ -24,8 +24,11 @@ describe("createRpcHandler", () => {
       "prefs.fit",
       "prefs.get",
       "prefs.reload",
+      "process.preview",
+      "process.commit",
     ]);
     expect(isAllowedMethod("pattern.render")).toBe(true);
+    expect(isAllowedMethod("process.preview")).toBe(true);
     expect(isAllowedMethod("generate.bank")).toBe(false);
     expect(isAllowedMethod(42)).toBe(false);
   });

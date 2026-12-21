@@ -10,6 +10,10 @@ import type {
   PreferencesResult,
   PrefsFitParams,
   PrefsParams,
+  ProcessCommitParams,
+  ProcessCommitResult,
+  ProcessPreviewParams,
+  ProcessPreviewResult,
   RatingListParams,
   RatingListResult,
   RatingPairParams,
@@ -90,5 +94,21 @@ export class StudioApi {
 
   async prefsReload(params: PrefsParams = {}): Promise<PreferencesResult> {
     return unwrap<PreferencesResult>(await this.bridge.rpc("prefs.reload", params));
+  }
+
+  async processPreview(params: ProcessPreviewParams): Promise<ProcessPreviewResult> {
+    const result = unwrap<ProcessPreviewResult>(await this.bridge.rpc("process.preview", params));
+    if (result.schema !== "ghostbreak.process-preview") {
+      throw new StudioRpcError(-32603, "unexpected process.preview result", result.schema);
+    }
+    return result;
+  }
+
+  async processCommit(params: ProcessCommitParams): Promise<ProcessCommitResult> {
+    const result = unwrap<ProcessCommitResult>(await this.bridge.rpc("process.commit", params));
+    if (result.schema !== "ghostbreak.process-commit") {
+      throw new StudioRpcError(-32603, "unexpected process.commit result", result.schema);
+    }
+    return result;
   }
 }

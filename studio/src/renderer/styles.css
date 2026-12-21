@@ -36,4 +36,15 @@ canvas { width: 100%; max-width: 960px; height: 160px; background: #0c0e13; bord
 .weights { list-style: none; padding: 0; margin: 0 0 12px; font-family: ui-monospace, monospace; font-size: 12px; }
 .weights li { padding: 2px 0; border-bottom: 1px solid #262a35; }
 table.candidates td:nth-child(2) { white-space: nowrap; }
-@media (max-width: 720px) { .ab-panels { grid-template-columns: 1fr; } }
+.pad-policy { border: 1px solid #3d5a80; background: #152033; color: #b8d0f0; padding: 10px 14px; border-radius: 8px; margin: 12px 0; font-size: 13px; }
+.op-grid { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 8px 0 16px; font-size: 13px; }
+.op { color: #c5cbd8; }
+.recipe-json { background: #0c0e13; border: 1px solid #262a35; border-radius: 6px; padding: 10px 12px; font-family: ui-monospace, monospace; font-size: 12px; overflow: auto; max-height: 220px; white-space: pre-wrap; }
+.metrics-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.metrics-panel { border: 1px solid #333949; border-radius: 8px; padding: 10px 12px; background: #171a22; }
+.metrics-panel h4 { margin: 0 0 6px; font-size: 13px; color: #9aa3b5; text-transform: uppercase; letter-spacing: 0.04em; }
+table.metrics th { width: 40%; color: #9aa3b5; font-weight: normal; }
+@media (max-width: 720px) {
+  .ab-panels { grid-template-columns: 1fr; }
+  .metrics-grid { grid-template-columns: 1fr; }
+}

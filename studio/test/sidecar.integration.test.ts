@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, existsSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,11 +11,14 @@ import type {
   LayoutComparison,
   PatternRenderResult,
   PreferencesResult,
+  ProcessCommitResult,
+  ProcessPreviewResult,
   RatingPairResult,
   RatingSummary,
   SlicePlayback,
 } from "../src/shared/wire";
 import { KIT_PRESETS, manyHits } from "../src/renderer/presets";
+import { EMPTY_RECIPE } from "../src/renderer/recipeModel";
 import { buildComparisonModel } from "../src/renderer/layoutModel";
 import { loadFixture } from "./helpers/fixtures";
 import { realSidecarCommand } from "./helpers/sidecar";
@@ -52,6 +55,18 @@ const PAIR = {
   style: "jungle",
   groove_intensity: 0.5,
   session_id: "studio",
+} as const;
+const PROCESS_PREVIEW = {
+  source: { kind: "synthetic", family: "bright-clean", role: "snare", seed: 3 },
+  recipe: {
+    schema: "ghostbreak.recipe",
+    version: 1,
+    ops: [
+      { op: "hpf", cutoff_hz: 120.0, order: 2 },
+      { op: "gain_peak", target_db: -6.0 },
+    ],
+  },
+  bit_depth: 24,
 } as const;
 
 function stripCachePaths(value: unknown): unknown {
@@ -248,5 +263,51 @@ suite("real ghostbreak-rpc sidecar", () => {
     const error = await client.call("generate.candidates", { count: 99 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RpcCallError);
     expect((error as RpcCallError).code).toBe(-32602);
+  });
+
+  it("process.preview matches the fixture, serves gb-audio cache WAVs, and keeps pad_leading off by default", async () => {
+    const result = await client.call<ProcessPreviewResult>("process.preview", PROCESS_PREVIEW);
+    expect(result.schema).toBe("ghostbreak.process-preview");
+    expect(result.read_only).toBe(true);
+    expect(result.pad_leading).toBe(false);
+    expect(result.recipe.ops.map((op) => op.op)).toEqual(["hpf", "gain_peak"]);
+    const name = cacheWavName(result.path);
+    expect(name).toBe(`${result.sha256}.wav`);
+    expect(existsSync(result.path)).toBe(true);
+    expect(audioUrlForPath(result.path)).toBe(`gb-audio://cache/${result.sha256}.wav`);
+    expect(result.after.peak).toBeCloseTo(result.peak, 6);
+    expect(result.before.peak).toBeGreaterThan(result.after.peak);
+    expectFixture("process-preview.json", fixturePayload(result));
+
+    const empty = await client.call<ProcessPreviewResult>("process.preview", {
+      source: PROCESS_PREVIEW.source,
+      recipe: EMPTY_RECIPE,
+    });
+    expect(empty.pad_leading).toBe(false);
+    expect(empty.recipe_name).toBe("default");
+    expect(empty.sha256).not.toBe(result.sha256);
+  });
+
+  it("process.commit imports into a temp AUDIO pool without enabling pad_leading", async () => {
+    const pool = join(cache, "set", "AUDIO");
+    mkdirSync(pool, { recursive: true });
+    const result = await client.call<ProcessCommitResult>("process.commit", {
+      source: PROCESS_PREVIEW.source,
+      audio_pool: pool,
+      recipe: EMPTY_RECIPE,
+      bit_depth: 24,
+      container: "wav",
+    });
+    expect(result.schema).toBe("ghostbreak.process-commit");
+    expect(result.pad_leading).toBe(false);
+    expect(result.recipe).toEqual(EMPTY_RECIPE);
+    expect(result.project_path.startsWith("../AUDIO/")).toBe(true);
+    expect(existsSync(result.path)).toBe(true);
+
+    const rejected = await client
+      .call("process.preview", { source: PROCESS_PREVIEW.source, recipe: { schema: "ghostbreak.recipe", version: 1, ops: [{ op: "nope" }] } })
+      .catch((e: unknown) => e);
+    expect(rejected).toBeInstanceOf(RpcCallError);
+    expect((rejected as RpcCallError).code).toBe(-32602);
   });
 });
