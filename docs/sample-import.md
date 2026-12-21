@@ -170,6 +170,7 @@ The flags only ever build the first three and the last op. The DSP ops (F5-D, `t
   - Silence stays silent at the new length. Any input from one frame up works, and the output always has at least one frame. Non-finite audio, more than two channels and an empty file are refused.
   - `semitones` must be a finite number in −24…+24 (bools and strings are refused). Length is `round(frames / ratio)`: down to a quarter at +24, up to four times at −24.
   - Nothing limits the output and the kernel can overshoot a full-scale input by a fraction of a percent, so follow it with `gain_peak` when headroom matters.
+  - A `leading_silence` report made earlier in the recipe is moved with the audio: `onset_frame`, `onset_ms`, `leading_silence_frames` and `leading_silence_ms` are divided by `ratio`, so they still point at the hit in the repitched output (at +12 an onset at 200 ms reports 100 ms). A later `pad_leading` then adds its padding on top, as before. The report is scaled the same whether or not `leading_silence` also trimmed.
   - The record gains `pitch_resample`, `pitch_semitones`, `pitch_ratio`, `pitch_frames_in` and `pitch_frames_out`.
 - `hpf` / `lpf` are zero-phase Butterworth filters (`scipy.signal.sosfiltfilt`), so a hit keeps its transient where it was. `order` is per pass and the forward-backward run squares the magnitude: the net response is −6 dB at `cutoff_hz` and `12 × order` dB per octave steep.
 - `gain_peak` scales so the peak over all channels is exactly `target_db` dBFS. Silent files are refused, like `trim_tail`.

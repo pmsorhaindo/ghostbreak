@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from audio_factory import write_pcm_wav
+from ghostbreak.onset.detectors import detect
 from ghostbreak.samples import Recipe, RecipeError, dsp
 from ghostbreak.samples.audio import read_audio
 from ghostbreak.samples.pool import import_samples
@@ -24,6 +25,7 @@ from ghostbreak.samples.recipe import (
     FoldMonoOp,
     GainPeakOp,
     HighpassOp,
+    LeadingSilenceOp,
     PadLeadingOp,
     PitchResampleOp,
     ShortNamesOp,
@@ -545,3 +547,162 @@ def test_import_flags_without_the_op_are_unchanged(tmp_path: Path) -> None:
     plain = import_samples([source], tmp_path / "a" / "AUDIO")
     assert plain.samples[0].byte_copied
     assert not hasattr(plain.samples[0].processing, "pitch_resample")
+
+
+# --- leading-silence report composes with the repitch ----------------------------
+
+
+# A fixed amplitude threshold lands a little off the detector's onset when the
+# attack is stretched, so compare to the first audible sample within ~0.3 ms.
+_FIRST_SOUND_SLACK = 12
+
+
+def _delayed_hit(lead_s: float = 0.2, channels: int = 1) -> np.ndarray:
+    frames = int(RATE * 0.6)
+    audio = np.zeros((frames, channels))
+    start = int(round(lead_s * RATE))
+    t = np.arange(frames - start) / RATE
+    audio[start:] = (0.8 * np.exp(-t / 0.1) * np.sin(2.0 * np.pi * 300.0 * t))[:, None]
+    return audio
+
+
+def _run(audio: np.ndarray, *ops: object):
+    return Recipe(tuple(ops)).apply(audio, source_name="hit.wav", pool_name=None)  # type: ignore[arg-type]
+
+
+def _detected_onset_frame(audio: np.ndarray) -> int:
+    onset = detect(np.mean(audio, axis=1)).first_transient_s
+    assert onset is not None
+    return int(round(onset * RATE))
+
+
+@pytest.mark.parametrize("semitones", [12.0, -12.0, 7.0, -5.0, 24.0, -24.0, 0.37])
+def test_leading_silence_report_describes_the_repitched_audio(semitones: float) -> None:
+    audio = _delayed_hit()
+    _, before = _run(audio, LeadingSilenceOp())
+    out, record = _run(audio, LeadingSilenceOp(), PitchResampleOp(semitones=semitones))
+    ratio = 2.0 ** (semitones / 12.0)
+
+    assert record.onset_frame == round(before.onset_frame / ratio)
+    assert record.leading_silence_frames == round(before.leading_silence_frames / ratio)
+    assert record.onset_ms == pytest.approx(before.onset_ms / ratio)
+    assert record.leading_silence_ms == pytest.approx(before.leading_silence_ms / ratio)
+    # The stored offset must index the audio the recipe returned: the onset
+    # detector run on the output agrees to within a few frames (~0.1 ms).
+    assert abs(record.onset_frame - _detected_onset_frame(out)) <= 5
+    assert record.onset_ms == pytest.approx(record.onset_frame * 1000.0 / RATE, abs=0.05)
+    first_sound = int(np.flatnonzero(np.abs(out[:, 0]) > 0.01)[0])
+    assert abs(record.onset_frame - first_sound) <= _FIRST_SOUND_SLACK
+
+
+def test_the_reported_example_halves_the_onset_at_plus_twelve() -> None:
+    audio = _delayed_hit()
+    _, before = _run(audio, LeadingSilenceOp())
+    _, record = _run(audio, LeadingSilenceOp(), PitchResampleOp(semitones=12.0))
+    assert before.onset_frame is not None and before.onset_ms is not None
+    assert record.onset_frame == round(before.onset_frame / 2)
+    assert record.onset_ms == pytest.approx(before.onset_ms / 2.0)
+    assert record.onset_ms < 0.6 * before.onset_ms
+
+
+def test_down_shift_doubles_the_onset() -> None:
+    audio = _delayed_hit()
+    _, before = _run(audio, LeadingSilenceOp())
+    _, record = _run(audio, LeadingSilenceOp(), PitchResampleOp(semitones=-12.0))
+    assert record.onset_frame == 2 * before.onset_frame
+    assert record.onset_ms == pytest.approx(2.0 * before.onset_ms)
+
+
+def test_zero_semitones_leaves_the_report_exactly_as_it_was() -> None:
+    audio = _delayed_hit()
+    _, before = _run(audio, LeadingSilenceOp())
+    _, record = _run(audio, LeadingSilenceOp(), PitchResampleOp(semitones=0.0))
+    for field in ("onset_frame", "onset_ms", "leading_silence_frames", "leading_silence_ms"):
+        assert getattr(record, field) == getattr(before, field), field
+    assert record.report_leading_silence is True
+
+
+@pytest.mark.parametrize("semitones", [12.0, -12.0, 0.0, 7.0, -3.5])
+@pytest.mark.parametrize("pad", [1, 100, 441])
+def test_pad_leading_composes_with_the_repitched_report(semitones: float, pad: int) -> None:
+    audio = _delayed_hit()
+    _, pitched = _run(audio, LeadingSilenceOp(), PitchResampleOp(semitones=semitones))
+    out, padded = _run(
+        audio, LeadingSilenceOp(), PitchResampleOp(semitones=semitones), PadLeadingOp(frames=pad)
+    )
+    assert padded.onset_frame == pitched.onset_frame + pad
+    assert padded.leading_silence_frames == pitched.leading_silence_frames + pad
+    assert padded.onset_ms == pytest.approx(pitched.onset_ms + pad * 1000.0 / RATE)
+    assert padded.leading_silence_ms == pytest.approx(pitched.leading_silence_ms + pad * 1000.0 / RATE)
+    assert np.all(out[:pad] == 0.0)
+    assert abs(padded.onset_frame - _detected_onset_frame(out)) <= 5
+    first_sound = int(np.flatnonzero(np.abs(out[:, 0]) > 0.01)[0])
+    assert abs(padded.onset_frame - first_sound) <= _FIRST_SOUND_SLACK
+    assert padded.pitch_frames_out == pitched.pitch_frames_out
+    assert padded.pad_leading_frames == pad
+
+
+def test_the_reported_pad_example_lands_on_the_real_first_sound() -> None:
+    audio = _delayed_hit()
+    out, record = _run(
+        audio, LeadingSilenceOp(), PitchResampleOp(semitones=12.0), PadLeadingOp(frames=100)
+    )
+    # Not the old (unscaled onset + pad); the scaled onset + pad.
+    _, unscaled = _run(audio, LeadingSilenceOp())
+    assert record.onset_frame != unscaled.onset_frame + 100
+    assert record.onset_frame == round(unscaled.onset_frame / 2) + 100
+    assert abs(record.onset_frame - int(np.flatnonzero(np.abs(out[:, 0]) > 0.01)[0])) <= _FIRST_SOUND_SLACK
+
+
+def test_stereo_report_is_remapped_the_same_way() -> None:
+    mono = _delayed_hit()
+    stereo = np.repeat(mono, 2, axis=1)
+    _, mono_record = _run(mono, LeadingSilenceOp(), PitchResampleOp(semitones=7.0))
+    _, stereo_record = _run(stereo, LeadingSilenceOp(), PitchResampleOp(semitones=7.0))
+    assert stereo_record.onset_frame == mono_record.onset_frame
+    assert stereo_record.onset_ms == mono_record.onset_ms
+
+
+def test_a_file_with_no_onset_keeps_a_none_report() -> None:
+    silent = np.zeros((RATE // 2, 1))
+    out, record = _run(silent, LeadingSilenceOp(), PitchResampleOp(semitones=12.0), PadLeadingOp(frames=10))
+    assert record.report_leading_silence is True
+    assert record.onset_frame is None and record.onset_ms is None
+    assert record.leading_silence_frames is None and record.leading_silence_ms is None
+    assert np.all(out == 0.0)
+
+
+def test_pitch_without_a_leading_silence_op_adds_no_report() -> None:
+    _, record = _run(_delayed_hit(), PitchResampleOp(semitones=12.0))
+    assert record.report_leading_silence is False
+    assert record.onset_frame is None and record.onset_ms is None
+
+
+@pytest.mark.parametrize("semitones", [12.0, -12.0])
+def test_trim_leading_keeps_the_same_report_as_without_trimming(semitones: float) -> None:
+    # The report is measured on the audio the op saw, trim or not, so the
+    # repitch scales it the same way in both cases.
+    audio = _delayed_hit()
+    kept, plain = _run(audio, LeadingSilenceOp(trim=False), PitchResampleOp(semitones=semitones))
+    trimmed, record = _run(audio, LeadingSilenceOp(trim=True), PitchResampleOp(semitones=semitones))
+    assert record.leading_trimmed is True
+    assert len(trimmed) < len(kept)
+    for field in ("onset_frame", "onset_ms", "leading_silence_frames", "leading_silence_ms"):
+        assert getattr(record, field) == getattr(plain, field), field
+
+
+def test_report_survives_a_full_recipe_through_the_importer(tmp_path: Path) -> None:
+    pcm = np.round(_delayed_hit()[:, 0] * 8388607.0).astype(np.int32)
+    source = tmp_path / "src" / "hit.wav"
+    source.parent.mkdir()
+    write_pcm_wav(source, pcm, RATE)
+    recipe = Recipe(
+        (LeadingSilenceOp(), PitchResampleOp(semitones=12.0), GainPeakOp(target_db=-3.0), PadLeadingOp(frames=100))
+    )
+    sample = import_samples([source], tmp_path / "set" / "AUDIO", recipe=recipe, dither_seed=1).samples[0]
+    written = read_audio(sample.pool_path).samples
+    record = sample.processing
+    assert isinstance(record, DspProcessingRecord)
+    first_sound = int(np.flatnonzero(np.abs(written[:, 0]) > 0.01)[0])
+    assert abs(record.onset_frame - first_sound) <= _FIRST_SOUND_SLACK
+    assert abs(record.onset_frame - _detected_onset_frame(written)) <= 5

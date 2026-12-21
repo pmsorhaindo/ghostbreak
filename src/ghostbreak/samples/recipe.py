@@ -543,6 +543,7 @@ class Recipe:
             elif isinstance(op, PitchResampleOp):
                 pitched = dsp.pitch_resample(audio, op.semitones)
                 audio = pitched.samples
+                record = _scale_leading_report(record, pitched.ratio)
                 record = replace(
                     record,
                     pitch_resample=True,
@@ -649,6 +650,23 @@ class Recipe:
             trim_leading=False,
             leading_trimmed=False,
         )
+
+
+def _scale_leading_report(record: ProcessingRecord, ratio: float) -> ProcessingRecord:
+    """Move a leading-silence report to where a repitch puts it.
+
+    A repitch by ``ratio`` moves every instant ``t`` to ``t / ratio``.
+    """
+
+    if not record.report_leading_silence or record.onset_frame is None or ratio == 1.0:
+        return record
+    return replace(
+        record,
+        onset_frame=int(round(record.onset_frame / ratio)),
+        onset_ms=record.onset_ms / ratio,
+        leading_silence_frames=int(round(record.leading_silence_frames / ratio)),
+        leading_silence_ms=record.leading_silence_ms / ratio,
+    )
 
 
 def _shift_leading_report(record: ProcessingRecord, frames: int) -> ProcessingRecord:
