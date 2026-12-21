@@ -8,8 +8,9 @@ is the shared `ghostbreak.learning.bt`.
 
 Ratings are private: the default log is `data/private/ratings/pattern-ab.jsonl`
 (gitignored), next to but never the same file as the kit log `kit-ab.jsonl`.
-See #36 before committing or publishing anything derived from them. There is no
-CLI, audio rendering or RPC here yet (F1-D, F1-F, F1-H).
+See #36 before committing or publishing anything derived from them. The CLI is
+described under [Command line](#command-line); 8-track rendering and the RPC
+methods are still to come (F1-F, F1-H).
 
 ## Record
 
@@ -72,4 +73,63 @@ model.to_json()                                   # weights document, "space": "
 through `play_order` (+1 A preferred, −1 B, 0 tie); skips return `None` and are
 counted in `rejected_count`. `fit_pattern_preferences` accepts a log path, a
 store, or an iterable of pairs and records, and returns the prior when there
-are no ratings. Writing the weights file is left to the CLI (F1-D).
+are no ratings. Writing the weights file is the job of `ghostbreak-learn`.
+
+## Command line
+
+### `ghostbreak-audition patterns`
+
+```sh
+ghostbreak-audition patterns --seed 7 --pairs 4
+```
+
+Blind, level-matched A/B sessions on `PatternDocument`s, the pattern twin of the
+kit session in [audition.md](audition.md). Kit flags (`--kits`, `--pool`,
+`--synthetic`, `--features`) do not exist here.
+
+1. `--pairs N` (1 to 15, default 4) candidate pairs come from one seeded bank of
+   `N + 1` patterns in `--style` (default `jungle`) with `--groove-intensity`
+   micro-timing (0 to 1, default 0.5). Pair `i` compares bank patterns `i` and
+   `i + 1`. The same flags always give the same pairs.
+2. Both sides of a pair play at the same tempo (`--bpm`, else the first
+   pattern's `bpm_hint`) and `--scale`, through the same synthetic kit
+   (`--kit-family`, `--kit-seed`), so only the pattern differs.
+3. The two renders are level-matched (BS.1770, same as kits) and written to
+   `data/private/audition-sessions/<session>/wav/pair_NN_1.wav` and `_2.wav`.
+   `--session-root` overrides the folder; `--afplay` plays each file on macOS.
+4. A seeded blind mapping (`blind_mapping.json`) assigns patterns to the labels
+   `1` and `2`; it is shown only after the vote. The session adds one repeated
+   pair (same patterns, order re-randomised) to measure consistency.
+5. Vote `1`, `2`, `t` (tie) or `x` (skip), then optional comma-separated tags
+   from `TAGS`. Each vote is appended at once to
+   `data/private/ratings/pattern-ab.jsonl` (`--ratings` overrides it; the kit
+   log is refused), so an interrupted session keeps the votes already given.
+   `--export-only` writes the WAVs and exits without voting.
+
+Errors print `ghostbreak-audition patterns: <message>` and exit 2; unknown flags
+exit 2 through argparse. Tests drive the command with the `input_fn` / `stdin`
+and `play_fn` hooks of `ghostbreak.audition.pattern_cli.main`.
+
+### `ghostbreak-learn --space pattern`
+
+```sh
+ghostbreak-learn --space pattern [--log LOG] [--output OUT] [--prior PRIOR] [--top N] [--skip-corrupt]
+```
+
+Fits `PatternPreferences` from the pattern log (default
+`data/private/ratings/pattern-ab.jsonl`) with `fit_pattern_preferences`, which
+calls `learning.bt.fit`, and writes the weights document to
+`data/private/pattern-weights.json` (`"space": "pattern"`). It prints:
+
+- a `wrote <path> space=pattern samples=… rejected=… held_out_accuracy=…
+  consistency=… lambda=…` line, then ratings read, fitted (with the number of
+  ties), skipped and corrupt;
+- the `--top` (default 5) largest positive and most negative learned weights.
+
+Warnings go to stderr. With no usable ratings (a missing or empty log, or only
+skips) the prior is written and a warning says so, as for kits; this replaces an
+earlier weights file at `--output`. A corrupt log line fails with exit 2 naming
+the file and line unless `--skip-corrupt` is given. `--prior` takes a complete
+JSON object of weights (or a weights document). `--calibration` is kit-only and
+`--top` and `--skip-corrupt` are pattern-only; the wrong combination is an
+argparse error. `--space kit` is the default and behaves exactly as before.

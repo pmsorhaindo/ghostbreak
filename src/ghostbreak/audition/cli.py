@@ -36,18 +36,28 @@ from ghostbreak.samples.features import (
 from ghostbreak.samples.resample import resample_to_44100
 
 
+PATTERNS_COMMAND = "patterns"
+
+
 def main(
     argv: list[str] | None = None,
     *,
     input_fn: InputFn | None = None,
     stdin: TextIO | None = None,
 ) -> int:
+    tokens = sys.argv[1:] if argv is None else list(argv)
+    if tokens[:1] == [PATTERNS_COMMAND]:
+        from ghostbreak.audition.pattern_cli import main as patterns_main
+
+        return patterns_main(tokens[1:], input_fn=input_fn, stdin=stdin)
+
     parser = argparse.ArgumentParser(
         prog="ghostbreak-audition",
         description=(
             "Render kit A/B pairs offline, export level-matched WAV pairs "
             "under data/private/, collect blind votes into the ratings log."
         ),
+        epilog="For pattern A/B rating run: ghostbreak-audition patterns --help",
     )
     parser.add_argument("--seed", type=int, required=True, help="session + pattern seed")
     parser.add_argument(

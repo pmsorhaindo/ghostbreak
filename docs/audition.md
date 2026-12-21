@@ -111,6 +111,12 @@ Workflow:
 Stdin is read through an injectable function so tests can drive the CLI
 without a TTY.
 
+### Pattern audition
+
+`ghostbreak-audition patterns` rates `PatternDocument` pairs instead of kits and
+`ghostbreak-learn --space pattern` fits them. See
+[pattern-ratings.md](pattern-ratings.md#command-line).
+
 ### Ratings log
 
 Each line is JSON with:
