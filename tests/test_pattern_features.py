@@ -439,10 +439,15 @@ def test_constant_features_fall_back_instead_of_exploding() -> None:
 
 
 def test_zero_iqr_with_spread_falls_back_to_std() -> None:
-    docs = [_doc({0: [(1, 100)]})] * 3 + [_doc({0: [(1, 100), (5, 100)]})]
+    # NumPy interpolates percentiles linearly, so with only 4 samples the 75th
+    # percentile lands between the last two values and the IQR is non-zero.
+    # Six copies of the majority value keep Q1 == Q3 while the outlier gives spread.
+    docs = [_doc({0: [(1, 100)]})] * 5 + [_doc({0: [(1, 100), (5, 100)]})]
+    values = [1 / 16] * 5 + [2 / 16]
     entry = compute_calibration(docs)["features"]["density.kick"]
     assert entry["iqr"] == 0.0
-    assert entry["scale"] == pytest.approx(float(np.std([1 / 16] * 3 + [2 / 16])))
+    assert float(np.std(values)) > 0.0
+    assert entry["scale"] == pytest.approx(float(np.std(values)))
     assert entry["scale"] > 1e-8
 
 
