@@ -222,6 +222,7 @@ class Groove:
     seed: int | None = None
     intensity: float | None = None
     pattern_index: int | None = None
+    template_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.source not in GROOVE_SOURCES:
@@ -239,23 +240,39 @@ class Groove:
                 object.__setattr__(self, "intensity", int(self.intensity))
         if self.pattern_index is not None:
             _int_in("groove pattern_index", self.pattern_index, 0, 2**31 - 1)
+        if self.template_id is not None:
+            if not isinstance(self.template_id, str):
+                raise TypeError("groove template_id must be a string or null")
+            if not self.template_id:
+                raise ValueError("groove template_id must not be empty")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "source": self.source,
             "seed": self.seed,
             "intensity": self.intensity,
             "pattern_index": self.pattern_index,
         }
+        # Left out when unset so documents written before template_id existed
+        # keep their content hash.
+        if self.template_id is not None:
+            data["template_id"] = self.template_id
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Groove:
-        _require_keys("groove", data, set(), {"source", "seed", "intensity", "pattern_index"})
+        _require_keys(
+            "groove",
+            data,
+            set(),
+            {"source", "seed", "intensity", "pattern_index", "template_id"},
+        )
         return cls(
             source=data.get("source", "none"),
             seed=data.get("seed"),
             intensity=data.get("intensity"),
             pattern_index=data.get("pattern_index"),
+            template_id=data.get("template_id"),
         )
 
 
@@ -542,6 +559,7 @@ def pattern_json_schema() -> dict[str, Any]:
             "seed": nullable(integer),
             "intensity": nullable({"type": "number", "minimum": 0, "maximum": 1}),
             "pattern_index": nullable(ranged(0, 2**31 - 1)),
+            "template_id": nullable({"type": "string", "minLength": 1}),
         },
     }
     provenance = {

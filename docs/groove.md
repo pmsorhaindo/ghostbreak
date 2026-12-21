@@ -11,6 +11,11 @@ listening starting points. None of the presets were measured.
 | house | +3 | 0 | +1 | 0 | 0 | ±1 |
 | groovier techno | +4 | 0 | 0 | −1 | +1 | ±1 |
 
+Each row is a built-in `GrooveTemplate` (swing, kick/snare/hat/perc push-pull and
+jitter) whose id is the style name. `groove_offsets` picks the template for
+`pattern.style`. Pass `template=` to use another one, built-in or your own,
+whatever the pattern's style.
+
 Swing delays every instrument on even sixteenths (2, 4, …, 16 in each bar).
 The instrument columns give only the extra push/pull. A DnB kick on step 8
 gets +2 ticks of swing and zero extra ticks at full intensity.
@@ -34,6 +39,18 @@ from ghostbreak.generator import generate_bank, groove_offsets
 pattern = generate_bank(seed=37)[1]
 offsets = groove_offsets(pattern, seed=37, intensity=0.5, pattern_index=1)
 ```
+
+```python
+from ghostbreak.generator import GrooveTemplate, get_template
+
+loose = GrooveTemplate("loose", swing=4, push_pull=(0, 1, -1, 0), jitter=2)
+groove_offsets(pattern, seed=37, template=loose)
+groove_offsets(pattern, seed=37, template=get_template("jungle"))
+```
+
+Documents from `generate_pattern_bank` with groove record the template in
+`groove.template_id`. The key is left out when unset, so earlier documents
+keep their ids.
 
 Only existing hits with non-zero offsets appear, keyed by zero-based track
 and one-based step. The groove RNG uses its own seed and the zero-based

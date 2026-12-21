@@ -145,6 +145,40 @@ class TestRoundTrip:
             PatternDocument.from_break("nope")  # type: ignore[arg-type]
 
 
+class TestGrooveTemplateId:
+    def test_generated_documents_record_the_style_template_and_round_trip(self) -> None:
+        from ghostbreak.generator import get_template
+        from ghostbreak.model.generate import generate_pattern_bank
+
+        docs = generate_pattern_bank(7, 8, groove_intensity=0.5)
+        for doc in docs:
+            assert doc.groove.template_id == get_template(doc.style).id
+            payload = json.loads(doc.to_json())
+            assert payload["groove"]["template_id"] == doc.style
+            _validator().validate(payload)
+            assert PatternDocument.from_json(doc.to_json()) == doc
+        plain = generate_pattern_bank(7, 2)
+        assert all(d.groove.template_id is None for d in plain)
+        assert all("template_id" not in json.loads(d.to_json())["groove"] for d in plain)
+
+    def test_template_id_is_part_of_identity_but_absent_ids_are_unchanged(self) -> None:
+        base = _doc()
+        assert base.groove.template_id is None
+        tagged = replace(base, groove=Groove("generated", seed=1, template_id="house"))
+        other = replace(base, groove=Groove("generated", seed=1, template_id="jungle"))
+        assert len({tagged.id, other.id}) == 2
+        assert PatternDocument.from_json(tagged.to_json()) == tagged
+
+    def test_schema_accepts_null_and_rejects_empty_template_id(self) -> None:
+        payload = json.loads(_doc().to_json())
+        for value in ("house", None):
+            payload["groove"]["template_id"] = value
+            _validator().validate(payload)
+        payload["groove"]["template_id"] = ""
+        with pytest.raises(ValidationError):
+            _validator().validate(payload)
+
+
 class TestWriterOutput:
     def test_unchanged_golden_bytes(self) -> None:
         patterns = _bank()
@@ -327,8 +361,10 @@ class TestModel:
         assert Step.from_dict(step.to_dict()) == step
         track = Track(2, (step,), "hat")
         assert Track.from_dict(track.to_dict()) == track
-        groove = Groove("generated", 1, 0.5, 3)
+        groove = Groove("generated", 1, 0.5, 3, "jungle")
         assert Groove.from_dict(groove.to_dict()) == groove
+        assert groove.to_dict()["template_id"] == "jungle"
+        assert "template_id" not in Groove("generated", 1, 0.5, 3).to_dict()
         prov = Provenance("g", 4, "a" * 64)
         assert Provenance.from_dict(prov.to_dict()) == prov
 
@@ -357,6 +393,7 @@ class TestModel:
             lambda: Track(-1, ()),
             lambda: Groove("sometimes"),
             lambda: Groove(intensity=1.5),
+            lambda: Groove(template_id=""),
             lambda: Provenance(parent_id="XYZ"),
             lambda: PatternDocument("x", 0, ()),
             lambda: PatternDocument("x", 120, (), length=65),
@@ -382,6 +419,7 @@ class TestModel:
             lambda: PatternDocument("x", 120, (), meta={1: 2}),
             lambda: PatternDocument("x", 120, (), meta={"a": object()}),
             lambda: Groove(seed=1.5),  # type: ignore[arg-type]
+            lambda: Groove(template_id=3),  # type: ignore[arg-type]
         ],
     )
     def test_rejects_wrong_types(self, make) -> None:
