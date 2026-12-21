@@ -68,6 +68,7 @@ After it loads, save the project on the MKII and copy it back. That save is the 
 - [`ghostbreak-rpc`](docs/rpc.md) is a JSON-RPC 2.0 sidecar over stdio (NDJSON) for the studio app, with `pattern.render`, `generate.bank` and `locks.registry`, and golden render fixtures (#100).
 - [`ghostbreak-audition`](docs/audition.md) renders breaks offline, level-matches kit A/B pairs to −14 LUFS, and logs blind votes under `data/private/` (#80).
 - [Kit-per-bank writer](docs/kit-banks-run-sheet.md) (`ghostbreak-banks --kits N`) copies the same breaks into banks 1..N, one kit per bank (#82).
+- [Kit layout planner](docs/kit-layout.md) compares `one-slot-per-hit` (the default) with `layout="chain"` slot and RAM budgets. Plan only, nothing is written (#106 F3-C).
 - [`generate_bank(seed)`](docs/break-generator.md) returns 16 distinct 4-bar breaks in memory by default (#37).
 - The [milestone-1 writer](docs/project-writer.md) (`ghostbreak-project`) uses the [sample importer](docs/sample-import.md) to copy three one-shots at 44.1 kHz and writes one 64-step break in a new set. Playback on the MKII with the updated Flex trim ends still needs confirmation.
 

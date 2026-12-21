@@ -166,8 +166,8 @@ not needed for chains.
 **Acceptance for building the writer.** Only after A17–A19 are recorded
 should a `markers.work` slice writer, a STRT lock writer or `.ot` support be
 considered. A passing playback test on the unit must follow, with the chain
-slice order compared against `ChainManifest`. Until then the planner (F3-C)
-only reports budgets.
+slice order compared against `ChainManifest`. Until then the planner (F3-C,
+[`kitlayout`](../kit-layout.md)) only reports budgets.
 
 ## Recommendation
 
