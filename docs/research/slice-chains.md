@@ -69,7 +69,7 @@ which leaves 60,397,977 bytes. Whether 24-bit Flex samples stay 24-bit in
 RAM is *unknown*, so both depths are shown.
 
 **Slots per kit bank.** `Kit` allows 4 core roles (kick, snare, hat, optional
-perc) and 6 variant roles ([kits](../kits.md)), so a bank needs 4 to 10 distinct
+perc) and 6 variant roles ([kits](../kits.md)), so a bank needs 3 to 10 distinct
 hits. Banks take disjoint slot ranges.
 
 | Layout | Slots per bank | Banks that fit in 128 | Total slots at 16 banks |
@@ -136,7 +136,9 @@ zero_cross_window=0)` returns the WAV bytes and a `ChainManifest`.
   `manifest_id`. The same inputs always give the same bytes.
 
 Offsets are frames from the start of the file (a stereo frame counts once),
-the unit `markers.work` uses for `trim_start` and `trim_end`. A disabled
+the unit `markers.work` uses for `trim_start` and `trim_end`. The manifest's
+slice `end` is exclusive. Whether the device's slice ends are exclusive or
+inclusive is **unverified** until A17. A disabled
 slice loop point is `0xFFFFFFFF` in `markers.work`, so the manifest's `None`
 maps to that value. Whether the slice array uses start/end pairs, starts
 only, or something else is exactly what A17 will show.
@@ -155,7 +157,7 @@ Start from a chain built by `build_chain` (for example 16 hits with
 | Scenario | Action | Diff to take | Settles |
 | --- | --- | --- | --- |
 | A17 | CREATE SLICE GRID 16 on the chain's Flex slot, SAVE. | `markers.work` before and after. | Where the slice array sits in the 784-byte slot record, the entry width, whether positions are start/end or start only, the count field, and how a grid fills 64 entries. Also the Flex sample length limit. |
-| A18 | Delete slices down to 8, SAVE. | `markers.work` before and after A17. | Whether unused entries are zeroed, whether the count changes, and whether the array is compacted. |
+| A18 | Delete slices down to 8, SAVE. | `markers.work` saved after A17 against the one saved after A18. | Whether unused entries are zeroed, whether the count changes, and whether the array is compacted. |
 | A19 | Turn SLIC on, lock STRT to slices 1, 2 and 16 on three trigs, also set LEN with SLIC, SAVE. | Bank file and `markers.work` before and after. | The STRT p-lock byte and value mapping, the SLIC flag, LEN's behaviour with slices. Also confirm that slice playback uses the written positions and not the grid. |
 
 The same session also covers TRIG COUNT and a conditional trig. Those are

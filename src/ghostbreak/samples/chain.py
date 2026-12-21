@@ -8,7 +8,10 @@ any project file: the slice marker encoding is still unverified on hardware
 (#110, scenarios A17-A19).
 
 Frame offsets are measured in sample frames from the start of the chain WAV.
-A stereo frame counts once. For slice ``i``:
+A stereo frame counts once. Whether the Octatrack stores slice ends as
+exclusive, inclusive or not at all is unverified until capture A17 (#110); the
+manifest uses an exclusive ``end`` and a converter must translate. For slice
+``i``:
 
 * ``start`` is the first frame of the hit.
 * ``end`` is one past the last frame of the hit (exclusive), so
@@ -41,6 +44,8 @@ MAX_SLICES = 64
 # slice array may hold any count from 1 to MAX_SLICES, so builds are not
 # limited to these.
 SLICE_GRID_COUNTS = (2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64)
+# Canonical 44-byte header written by ``encode_wav``: RIFF, fmt and data chunks.
+WAV_HEADER_BYTES = 44
 MANIFEST_SCHEMA = "ghostbreak.slice-chain"
 MANIFEST_VERSION = 1
 # markers.work stores frame positions as big-endian u32.
@@ -190,12 +195,20 @@ class ChainManifest:
         _require_int(self.channels, "channels", minimum=1)
         if self.channels not in (1, 2):
             raise ChainError("channels must be 1 or 2")
-        if self.bits not in _PCM_LIMITS or isinstance(self.bits, bool):
+        if isinstance(self.bits, bool) or not isinstance(self.bits, int):
+            raise ChainError("bits must be the integer 16 or 24")
+        if self.bits not in _PCM_LIMITS:
             raise ChainError("bits must be 16 or 24")
         _require_int(self.guard_frames, "guard_frames", minimum=0)
         _require_int(self.zero_cross_window, "zero_cross_window", minimum=0)
         _require_int(self.total_frames, "total_frames", minimum=1, maximum=MAX_FRAME_OFFSET)
         _require_int(self.wav_bytes, "wav_bytes", minimum=1)
+        expected = WAV_HEADER_BYTES + self.total_frames * self.channels * (self.bits // 8)
+        if self.wav_bytes != expected:
+            raise ChainError(
+                f"wav_bytes is {self.wav_bytes}, but {self.total_frames} frames of "
+                f"{self.channels} channel(s) at {self.bits}-bit make {expected}"
+            )
         if not _is_sha256(self.wav_sha256):
             raise ChainError("wav_sha256 must be 64 lowercase hex digits")
         slices = tuple(self.slices)
@@ -349,7 +362,7 @@ def build_chain(
     """
 
     _require_int(sample_rate, "sample_rate", minimum=1)
-    if isinstance(bits, bool) or bits not in _PCM_LIMITS:
+    if isinstance(bits, bool) or not isinstance(bits, int) or bits not in _PCM_LIMITS:
         raise ChainError("bits must be 16 or 24")
     _require_int(guard_frames, "guard_frames", minimum=0)
     _require_int(zero_cross_window, "zero_cross_window", minimum=0)

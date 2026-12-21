@@ -53,6 +53,11 @@ def shift_slice(entry: dict, by: int) -> None:
         entry["loop"] += by
 
 
+def set_total_frames(data: dict, total: int) -> None:
+    data["total_frames"] = total
+    data["wav_bytes"] = 44 + total * data["channels"] * data["bits"] // 8
+
+
 def decode(chain: Chain) -> tuple[np.ndarray, int, int, int]:
     with wave.open(io.BytesIO(chain.wav), "rb") as handle:
         channels = handle.getnchannels()
@@ -85,6 +90,12 @@ class TestWavFraming:
         assert m.total_frames == 414
         assert m.wav_bytes == len(wav)
         assert m.wav_sha256 == hashlib.sha256(wav).hexdigest()
+
+    @pytest.mark.parametrize(("bits", "channels", "frames"), [(16, 1, 7), (24, 1, 7), (24, 2, 5)])
+    def test_wav_size_matches_geometry_for_odd_frame_counts(self, bits, channels, frames) -> None:
+        pcm = np.ones((frames, channels), dtype=np.int32)
+        chain = build_chain([ChainHit("a", pcm)], bits=bits)
+        assert len(chain.wav) == 44 + frames * channels * bits // 8
 
     def test_stereo_24_bit_at_custom_rate(self) -> None:
         hits = [
@@ -365,8 +376,10 @@ class TestManifestSerialisation:
             (lambda d: d.pop("wav_sha256"), "missing"),
             (lambda d: d.update(slices={}), "list"),
             (lambda d: d.update(slices=[]), "1 to 64"),
-            (lambda d: d.update(total_frames=d["total_frames"] + 1), "total_frames"),
+            (lambda d: set_total_frames(d, d["total_frames"] + 1), "total_frames"),
             (lambda d: d.update(bits=32), "bits"),
+            (lambda d: d.update(bits=16.0), "bits"),
+            (lambda d: d.update(wav_bytes=d["wav_bytes"] + 1), "wav_bytes"),
             (lambda d: d.update(channels=3), "channels"),
             (lambda d: d.update(wav_sha256="XYZ"), "wav_sha256"),
             (lambda d: shift_slice(d["slices"][1], 1), "starts at"),
@@ -402,7 +415,7 @@ class TestManifestSerialisation:
         extra["end"] += 5
         extra["source"]["hit_id"] = "overflow"
         data["slices"].append(extra)
-        data["total_frames"] = extra["end"]
+        set_total_frames(data, extra["end"])
         with pytest.raises(ChainError, match="1 to 64"):
             ChainManifest.from_json(data)
 
@@ -457,7 +470,7 @@ class TestBuildValidation:
         with pytest.raises(ChainError, match="16-bit range"):
             build_chain([ChainHit("a", np.array([[-32769]], dtype=np.int32))], bits=16)
 
-    @pytest.mark.parametrize("bits", [8, 32, 0, True])
+    @pytest.mark.parametrize("bits", [8, 32, 0, True, 16.0, 24.0, np.int64(16)])
     def test_bad_bits(self, bits) -> None:
         with pytest.raises(ChainError, match="bits"):
             build_chain(kit([4]), bits=bits)
