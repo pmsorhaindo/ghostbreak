@@ -81,5 +81,6 @@ error issue, so the report can show by how much. Invalid inputs raise
 compact, ASCII). A plan document carries its inputs and parameters.
 `LayoutPlan.from_json` re-plans those inputs and rejects a document whose
 outputs differ. `plan_id()` is the SHA-256 of the canonical bytes. The
-document has `schema` and `version`, so the `kit.layout` RPC method (F3-F) can
-return it unchanged.
+document has `schema` and `version`, and the `kit.layout` RPC method returns it
+unchanged (see [`rpc.md`](rpc.md#kitlayout)). `kit.chain_preview` serves the
+same slice offsets for playback, read-only.

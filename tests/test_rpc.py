@@ -231,7 +231,13 @@ class TestBatch:
 
 class TestParity:
     def test_every_method_has_a_parity_case(self) -> None:
-        assert set(METHODS) == {"pattern.render", "generate.bank", "locks.registry"}
+        assert set(METHODS) == {
+            "pattern.render",
+            "generate.bank",
+            "locks.registry",
+            "kit.layout",
+            "kit.chain_preview",
+        }
 
     def test_methods_target_public_functions(self) -> None:
         assert METHODS["pattern.render"].target is render_pattern
