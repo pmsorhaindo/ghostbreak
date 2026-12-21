@@ -218,6 +218,10 @@ def test_banks_cli_groove_needs_micro_timing_flag(library, capsys) -> None:
     assert "micro_timing=True" in capsys.readouterr().err
     assert not (card / "CLI").exists()
 
+    assert banks_main([*base, "--micro-timing"]) == 0
+    data = bytearray((card / "CLI" / "TEST" / "bank01.work").read_bytes())
+    assert any(_read_offsets(data, i) for i in range(16))
+
 
 @pytest.mark.parametrize(("tracks", "groove_seed"), [(3, 0), (4, None)])
 def test_written_offsets_and_preflight(library, tracks, groove_seed) -> None:

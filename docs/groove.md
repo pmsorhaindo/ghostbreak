@@ -63,7 +63,8 @@ with amp VOL locks, trig counts or conditions. The writers put an amp VOL
 lock on every hit.
 
 Under `<card-folder>`, write three fresh sets with the same seed, kit and
-tempo at intensities 0, 0.5 and 1. Follow the [bank run sheet](full-bank-run-sheet.md)
+tempo at intensities 0, 0.5 and 1, passing `micro_timing=True` (or `--micro-timing`
+on `ghostbreak-banks`) for the nonzero ones. Follow the [bank run sheet](full-bank-run-sheet.md)
 on the spare card. Compare the same patterns by ear. Check the loop from
 step 64 to step 1, verify offsets on pages 2–4 of each 64-step pattern
 and listen for the same accents and quiet hits from the velocity locks.
