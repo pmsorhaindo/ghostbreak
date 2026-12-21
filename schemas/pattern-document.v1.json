@@ -190,7 +190,7 @@
   "$id": "https://github.com/pmsorhaindo/ghostbreak/schemas/pattern-document.v1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "One ghostbreak pattern. id is the SHA-256 hex digest of the canonical JSON (sorted keys, compact separators) without id and meta.",
+  "description": "One ghostbreak pattern. id is the SHA-256 hex digest of the canonical JSON (sorted keys, compact separators) without id and meta. JSON Schema cannot express every rule. The Python loader also requires: unique track indexes in ascending order, step seq values forming 0..n-1 across the document, every step <= length, id equal to the content hash, and integer fields written without a fractional part (draft 2020-12 accepts 120.0 as an integer). Consumers that only run JSON Schema must check these themselves.",
   "properties": {
     "bpm_hint": {
       "maximum": 2147483647,
