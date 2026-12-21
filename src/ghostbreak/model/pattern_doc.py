@@ -27,6 +27,7 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from pathlib import Path
 from typing import Any
 
@@ -141,7 +142,7 @@ class Step:
             if not key:
                 raise ValueError("lock names must not be empty")
             locks[key] = _int_in(f"lock {key}", value, 0, MAX_LOCK_VALUE)
-        object.__setattr__(self, "locks", locks)
+        object.__setattr__(self, "locks", MappingProxyType(locks))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -329,7 +330,7 @@ class PatternDocument:
             raise TypeError("groove must be a Groove")
         if not isinstance(self.provenance, Provenance):
             raise TypeError("provenance must be a Provenance")
-        object.__setattr__(self, "meta", _json_object("meta", self.meta))
+        object.__setattr__(self, "meta", MappingProxyType(_json_object("meta", self.meta)))
 
     @property
     def id(self) -> str:
@@ -469,14 +470,19 @@ class PatternDocument:
         return Break(self.style, self.bpm_hint, tuple(hit for _, hit in ordered))
 
     def offsets(self) -> dict[tuple[int, int], int]:
-        """Non-zero micro-timing as ``{(track, step): ticks}`` for the writers."""
+        """Non-zero micro-timing as ``{(track, step): ticks}`` for the writers.
 
-        return {
-            (track.index, step.step): step.micro_ticks
-            for track in self.tracks
-            for step in track.steps
-            if step.micro_ticks
-        }
+        Raises if two trigs on the same track and step disagree, because the
+        writers take one offset per (track, step).
+        """
+
+        seen: dict[tuple[int, int], int] = {}
+        for track in self.tracks:
+            for step in track.steps:
+                key = (track.index, step.step)
+                if seen.setdefault(key, step.micro_ticks) != step.micro_ticks:
+                    raise ValueError(f"conflicting micro_ticks for track/step {key}")
+        return {key: ticks for key, ticks in seen.items() if ticks}
 
 
 def _reject_constant(name: str) -> Any:
@@ -553,7 +559,13 @@ def pattern_json_schema() -> dict[str, Any]:
         "title": "PatternDocument v1",
         "description": (
             "One ghostbreak pattern. id is the SHA-256 hex digest of the canonical "
-            "JSON (sorted keys, compact separators) without id and meta."
+            "JSON (sorted keys, compact separators) without id and meta. "
+            "JSON Schema cannot express every rule. The Python loader also "
+            "requires: unique track indexes in ascending order, step seq "
+            "values forming 0..n-1 across the document, every step <= length, "
+            "id equal to the content hash, and integer fields written without "
+            "a fractional part (draft 2020-12 accepts 120.0 as an integer). "
+            "Consumers that only run JSON Schema must check these themselves."
         ),
         "type": "object",
         "additionalProperties": False,

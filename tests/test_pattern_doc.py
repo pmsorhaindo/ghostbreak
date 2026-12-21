@@ -410,6 +410,39 @@ class TestModel:
             PatternDocument.from_json("[]")
 
 
+class TestHardening:
+    def test_locks_and_meta_are_read_only(self) -> None:
+        step = Step(1, 1, 0, locks={"x": 1})
+        before = PatternDocument("a", 1, (Track(0, (step,)),)).id
+        with pytest.raises(TypeError):
+            step.locks["x"] = 2  # type: ignore[index]
+        with pytest.raises(TypeError):
+            _doc().meta["name"] = "other"  # type: ignore[index]
+        assert PatternDocument("a", 1, (Track(0, (step,)),)).id == before
+
+    def test_conflicting_offsets_raise(self) -> None:
+        doc = PatternDocument(
+            "a", 1, (Track(0, (Step(1, 9, 0, micro_ticks=2), Step(1, 8, 1, micro_ticks=3))),)
+        )
+        with pytest.raises(ValueError, match="conflicting"):
+            doc.offsets()
+
+    def test_agreeing_duplicate_offsets_are_fine(self) -> None:
+        doc = PatternDocument(
+            "a", 1, (Track(0, (Step(1, 9, 0, micro_ticks=2), Step(1, 8, 1, micro_ticks=2))),)
+        )
+        assert doc.offsets() == {(0, 1): 2}
+
+    def test_schema_documents_the_rules_it_cannot_express(self) -> None:
+        schema = json.loads(SCHEMA_PATH.read_text())
+        assert "Consumers that only run JSON Schema" in schema["description"]
+        payload = json.loads(_doc().to_json())
+        payload["tracks"][0]["steps"][0]["seq"] = 999
+        _validator().validate(payload)
+        with pytest.raises(ValueError):
+            PatternDocument.from_dict(payload)
+
+
 class TestSchema:
     def test_committed_schema_is_fresh(self) -> None:
         assert SCHEMA_PATH.is_file()
@@ -498,7 +531,7 @@ class TestSchema:
             lambda d: d.update(meta=[]),
         ],
     )
-    def test_schema_and_loader_reject_the_same_payloads(self, mutate) -> None:
+    def test_schema_and_loader_both_reject_schema_level_violations(self, mutate) -> None:
         payload = copy.deepcopy(json.loads(_doc().to_json()))
         mutate(payload)
         with pytest.raises(ValidationError):
