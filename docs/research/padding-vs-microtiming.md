@@ -1,6 +1,7 @@
 # Padding versus micro-timing (#21)
 
 **Round to the nearest tick and use micro-timing. Keep padding opt-in.**
+Product rule for recipes and RPC: [padding-policy.md](../padding-policy.md).
 This replaces #13's “pad beyond ±23” rule. At 1X, every whole-tick delay
 from 0 to 23 fits on the original step. At +24 use the next step. At +29
 use that step plus 5 ticks. For any delay or advance, choose the nearest

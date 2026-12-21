@@ -16,18 +16,24 @@ RPC method                Python function
 ``prefs.get``             ``ghostbreak.patterns.learn.load_pattern_fit``
 ``prefs.reload``          ``ghostbreak.patterns.learn.load_pattern_fit``
 ``generate.candidates``   ``ghostbreak.model.generate.generate_pattern_bank``
+``process.preview``       ``ghostbreak.samples.recipe_preview.preview_recipe``
+``process.commit``        ``ghostbreak.samples.recipe_preview.commit_recipe``
 ========================  ==============================================
 
 Handlers only convert JSON params to arguments and results back to JSON.
-Audio is never returned. ``pattern.render`` and ``kit.chain_preview`` answer
-with the cache path. ``kit.layout`` is plan only and ``kit.chain_preview``
-writes only its cached WAV: neither touches ``.ot``, ``markers.work`` or kit
-banks.
+Audio is never returned. ``pattern.render``, ``kit.chain_preview`` and
+``process.preview`` answer with the cache path. ``kit.layout`` is plan only
+and ``kit.chain_preview`` / ``process.preview`` write only their cached WAV:
+neither touches ``.ot``, ``markers.work`` or kit banks.
 
 ``rating.*``, ``prefs.*`` and ``generate.candidates`` are the pattern rating
 and learning loop (#104, F1-H). The ratings log and weights file are server
 settings, not params. They append votes and write the weights JSON only; none
 of them reaches a ``.ot``, bank, marker or p-lock writer.
+
+``process.preview`` / ``process.commit`` are Frontier 5's recipe audition and
+import (#105, F5-H). Preview is cache-only; commit writes one processed pool
+file through ``import_samples``. ``pad_leading`` stays opt-in.
 """
 
 from __future__ import annotations
@@ -57,9 +63,10 @@ from ghostbreak.patterns.ratings import (
     scan_pattern_ratings,
 )
 from ghostbreak.project.lockregistry import lock_registry
-from ghostbreak.rpc import pattern_learning
+from ghostbreak.rpc import pattern_learning, process as process_rpc
 from ghostbreak.rpc.errors import invalid_params
 from ghostbreak.rpc.params import take
+from ghostbreak.samples.recipe_preview import commit_recipe, preview_recipe
 
 
 @dataclass(frozen=True)
@@ -199,5 +206,7 @@ METHODS: dict[str, Method] = {
         Method(
             "generate.candidates", generate_pattern_bank, pattern_learning.generate_candidates
         ),
+        Method("process.preview", preview_recipe, process_rpc.process_preview),
+        Method("process.commit", commit_recipe, process_rpc.process_commit),
     )
 }

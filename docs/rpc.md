@@ -19,10 +19,11 @@ four application codes from the JSON-RPC server range, listed under
 
 ## Privacy
 
-- Audio never crosses the pipe. `pattern.render` and `kit.chain_preview` write
-  `<cache-dir>/<sha256>.wav` and return its path. The cache defaults to
-  `$GHOSTBREAK_STUDIO_CACHE`, then `data/private/studio-cache/` (git-ignored).
-  The folder is a server setting, not an RPC param.
+- Audio never crosses the pipe. `pattern.render`, `kit.chain_preview` and
+  `process.preview` write `<cache-dir>/<sha256>.wav` and return its path. The
+  cache defaults to `$GHOSTBREAK_STUDIO_CACHE`, then
+  `data/private/studio-cache/` (git-ignored). The folder is a server setting,
+  not an RPC param.
 - The pattern ratings log (`--ratings`, default
   `data/private/ratings/pattern-ab.jsonl`) and the learned weights file
   (`--weights`, default `data/private/pattern-weights.json`) are server
@@ -53,6 +54,8 @@ Each method calls one public Python function and only converts JSON.
 | `prefs.get` | `ghostbreak.patterns.learn.load_pattern_fit` | optional `top` | the current preferences, or `available: false` |
 | `prefs.reload` | `ghostbreak.patterns.learn.load_pattern_fit` | optional `top` | the preferences re-read from the weights file |
 | `generate.candidates` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed`, `count`, `styles`, `groove`, `rank`, `preview` | seeded `candidates`, ranked when preferences exist |
+| `process.preview` | `ghostbreak.samples.recipe_preview.preview_recipe` | `source`, optional `recipe`, `bit_depth` (24) | cached preview WAV, before/after metrics, recipe provenance |
+| `process.commit` | `ghostbreak.samples.recipe_preview.commit_recipe` | `source`, `audio_pool`, optional `recipe`, `bit_depth`, `container`, `dither_seed` | one imported pool file with `ProcessingRecord` provenance |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
@@ -429,6 +432,113 @@ Each candidate: `index` (generation order), `rank` (1 is best, or `null`),
 `preview` (a `pattern.render` result, or `null`). The same params and the same
 log give the same response. Feed two candidates to `rating.pair`'s
 `pattern_a` and `pattern_b` to rate them.
+
+## Recipe preview and commit (#105, F5-H)
+
+`process.preview` and `process.commit` expose Frontier 5's versioned
+sample-processing recipes to the Electron recipe editor (#130). All DSP stays
+in Python (`samples/recipe.py`); the app sends a recipe document, plays the
+cached preview WAV over `gb-audio://`, and commits into a set's `AUDIO` pool.
+Neither method writes `.ot`, banks, markers or p-locks. `pad_leading` stays
+opt-in until the [#21](https://github.com/pmsorhaindo/ghostbreak/issues/21)
+blind listen decides — see [padding-policy.md](padding-policy.md).
+
+### Source
+
+`source` is either:
+
+| Form | Meaning |
+| --- | --- |
+| string | Absolute or relative path of a readable WAV/AIFF on the sidecar host. The source file is never modified. |
+| `{"kind": "path", "path": "..."}` | Same as the string form. |
+| `{"kind": "synthetic", "family", "role", "seed"}` | A synthetic one-shot from `ghostbreak.samples.synth`. Every key is optional: defaults are `bright-clean`, `kick`, `0` (the same family/seed defaults as `pattern.render`). |
+
+Unknown source keys or kinds are `-32602`. Synthetic refs never carry a
+filesystem path across the pipe as an input; path sources may, and result
+paths are never logged.
+
+### Recipe
+
+`recipe` is a `ghostbreak.recipe` v1 document
+(`{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`), or omitted
+for the empty recipe (`name` `"default"`). Validation is strict: unknown ops,
+wrong types, duplicates and out-of-order ops are `-32602` with
+`error.data.detail`. See [sample-import.md](sample-import.md#recipes-105-f5-c-f5-d-f5-e-f5-f-f5-g).
+
+### `process.preview`
+
+Params: `source` (required), optional `recipe`, optional `bit_depth` (`16` or
+`24`, default `24`).
+
+Applies the recipe in memory, encodes a PCM WAV (undithered, so the same
+inputs give the same bytes) and stores it as `<cache-dir>/<sha256>.wav`. A
+corrupt cache file is rewritten. The source is never written.
+
+Result, `schema` `"ghostbreak.process-preview"`, `version` `1`:
+
+| Key | Meaning |
+| --- | --- |
+| `read_only` | Always `true`. |
+| `path` | Absolute path of the cached WAV. Never logged. Compatible with Studio's `gb-audio://cache/<sha256>.wav`. |
+| `sha256`, `wav_bytes` | Hash and size of that file. The name is `<sha256>.wav`. |
+| `sample_rate`, `channels`, `bit_depth`, `frames`, `duration_s`, `peak`, `rms`, `loudness_db` | After metrics (peak/RMS linear full-scale; `loudness_db` is `hit_loudness_db`, or `null` when silent). |
+| `before`, `after` | The same metric object for the prepared source and the processed output. |
+| `recipe`, `recipe_name`, `recipe_fingerprint` | The validated recipe document plus its canonical name and SHA-256. |
+| `processing` | The `ProcessingRecord` / `DspProcessingRecord` from `Recipe.apply` (F5-G provenance when the recipe uses a DSP op). |
+| `pad_leading` | `true` only when the recipe includes a `pad_leading` op. Default recipes are `false`. |
+| `source` | The resolved source descriptor (`kind`, and either `path`/`name` or `family`/`role`/`seed`/`name`). |
+
+Example:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"process.preview",
+ "params":{
+   "source":{"kind":"synthetic","role":"snare","seed":3},
+   "recipe":{"schema":"ghostbreak.recipe","version":1,
+             "ops":[{"op":"hpf","cutoff_hz":120,"order":2},
+                    {"op":"gain_peak","target_db":-6}]}
+ }}
+```
+
+### `process.commit`
+
+Params: `source` and `audio_pool` (required), optional `recipe`, `bit_depth`
+(`16` or `24`, or omit to keep the importer default), `container`
+(`"wav"` / `"aiff"`, default `"wav"`) and `dither_seed` (integer ≥ 0).
+
+`audio_pool` must be the set's `AUDIO` folder or a folder inside it (same
+rule as `import_samples`). The method calls `import_samples(..., recipe=)` so
+pool naming, byte-copy / convert behaviour and `ProcessingRecord` provenance
+match a CLI import. Synthetic sources are materialised to a temporary WAV
+first; path sources are never modified. No `.ot`, bank, marker or p-lock
+writer is called.
+
+Result, `schema` `"ghostbreak.process-commit"`, `version` `1`:
+
+| Key | Meaning |
+| --- | --- |
+| `path` | Absolute path of the pool file that was written. Never logged. |
+| `project_path` | The `../AUDIO/...` string a project writer would store. |
+| `source_name`, `source_sha256` | Source file name and manifest digest. |
+| `sha256` | SHA-256 of the written pool bytes. |
+| `sample_rate`, `channels`, `bit_depth`, `frames`, `duration_s`, `container` | Pool file format. |
+| `byte_copied`, `dither_applied` | As `ImportedSample`. |
+| `recipe`, `recipe_name`, `recipe_fingerprint`, `processing`, `pad_leading`, `source` | As `process.preview`. |
+
+Example:
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"process.commit",
+ "params":{
+   "source":"/data/samples/kick.wav",
+   "audio_pool":"/card/AUDIO",
+   "recipe":{"schema":"ghostbreak.recipe","version":1,"ops":[]}
+ }}
+```
+
+An empty or omitted recipe is the default import: no `pad_leading`, and
+flag-equivalent recipes keep the pool names and bytes the importer always
+produced.
 
 ## Golden fixtures
 
