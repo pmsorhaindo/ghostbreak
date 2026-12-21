@@ -331,6 +331,16 @@ class TestParity:
         assert wav.stat().st_mtime_ns == mtime
         assert [p.name for p in wav.parent.iterdir()] == [wav.name]
 
+    def test_corrupt_cache_file_is_rewritten(self, server: RpcServer) -> None:
+        params = {"pattern": _doc().to_dict()}
+        result = _call(server, _request("pattern.render", params))["result"]
+        wav = Path(result["path"])
+        good = wav.read_bytes()
+        wav.write_bytes(b"corrupt")
+        again = _call(server, _request("pattern.render", params))["result"]
+        assert again == result
+        assert wav.read_bytes() == good
+
     def test_render_defaults_to_studio_cache(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -409,6 +419,12 @@ class TestLogHygiene:
         assert responses[-1]["result"]["path"] not in text
         assert str(tmp_path) not in text
         assert "Traceback" not in text
+
+    def test_filter_scrubs_extra_fields(self) -> None:
+        record = logging.LogRecord("x", logging.INFO, "f", 1, "ok", None, None)
+        record.rpc = {"id": "/tmp/a"}
+        rpc_server._PathSafeFilter().filter(record)
+        assert record.rpc == {"id": "<redacted>"}
 
     def test_scrub_redacts(self) -> None:
         assert rpc_server.scrub({"a/b": ["c:\\d", "ok", {"k": "../x"}]}) == {

@@ -59,6 +59,8 @@ class _PathSafeFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = scrub(record.getMessage())
         record.args = None
+        if hasattr(record, "rpc"):
+            record.rpc = scrub(record.rpc)
         record.exc_info = None
         record.exc_text = None
         record.stack_info = None
