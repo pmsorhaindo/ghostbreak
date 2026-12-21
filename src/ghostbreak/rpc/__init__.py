@@ -6,6 +6,10 @@ from ghostbreak.rpc.errors import (
     INVALID_REQUEST,
     METHOD_NOT_FOUND,
     PARSE_ERROR,
+    RATINGS_LOG_CORRUPT,
+    STORE_ERROR,
+    TRIAL_ALREADY_RATED,
+    TRIAL_NOT_FOUND,
     RpcError,
 )
 from ghostbreak.rpc.methods import METHODS, Context, Method
@@ -20,7 +24,11 @@ __all__ = [
     "METHOD_NOT_FOUND",
     "Method",
     "PARSE_ERROR",
+    "RATINGS_LOG_CORRUPT",
     "RpcError",
     "RpcServer",
+    "STORE_ERROR",
+    "TRIAL_ALREADY_RATED",
+    "TRIAL_NOT_FOUND",
     "main",
 ]

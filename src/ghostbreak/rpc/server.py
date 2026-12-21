@@ -7,7 +7,8 @@ response. EOF on stdin ends the loop with exit status 0.
 Diagnostics go to stderr as JSON lines. Log records carry only method names
 from the method table, numeric or non-path ids, status codes and timings.
 Anything path-like is redacted, tracebacks and exception messages are never
-logged, and result paths (``pattern.render``, ``kit.chain_preview``) are never logged.
+logged, and result paths (``pattern.render``, ``kit.chain_preview``,
+``rating.pair``, ``generate.candidates`` previews) are never logged.
 """
 
 from __future__ import annotations
@@ -96,10 +97,19 @@ def _emit(level: int, event: str, **fields: Any) -> None:
 class RpcServer:
     """Dispatches JSON-RPC requests to :data:`ghostbreak.rpc.methods.METHODS`."""
 
-    def __init__(self, cache_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        cache_dir: str | Path | None = None,
+        ratings_path: str | Path | None = None,
+        weights_path: str | Path | None = None,
+    ) -> None:
         if cache_dir is None and os.environ.get(CACHE_ENV):
             cache_dir = os.environ[CACHE_ENV]
-        self.context = Context(cache_dir=None if cache_dir is None else Path(cache_dir))
+        self.context = Context(
+            cache_dir=None if cache_dir is None else Path(cache_dir),
+            ratings_path=None if ratings_path is None else Path(ratings_path),
+            weights_path=None if weights_path is None else Path(weights_path),
+        )
 
     def handle_line(self, line: bytes | str) -> str | None:
         """Handle one input line. Returns the response line, or ``None`` for none."""
@@ -256,6 +266,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=f"render cache folder (default ${CACHE_ENV} or data/private/studio-cache)",
     )
+    parser.add_argument(
+        "--ratings",
+        type=Path,
+        default=None,
+        help="pattern ratings log for rating.* and prefs.* (default data/private/ratings/pattern-ab.jsonl)",
+    )
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=None,
+        help="pattern weights file for prefs.* (default data/private/pattern-weights.json)",
+    )
     parser.add_argument("--quiet", action="store_true", help="only log warnings")
     return parser
 
@@ -267,7 +289,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Keep stray prints from libraries off the protocol channel.
     sys.stdout = sys.stderr
     try:
-        return RpcServer(args.cache_dir).serve(sys.stdin.buffer, out)
+        return RpcServer(args.cache_dir, args.ratings, args.weights).serve(sys.stdin.buffer, out)
     except KeyboardInterrupt:
         return 130
 

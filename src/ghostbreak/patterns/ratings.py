@@ -47,6 +47,7 @@ from ghostbreak.patterns.features import (
     PATTERN_FEATURE_SCHEMA_VERSION,
     PATTERN_FEATURE_SPACE,
     SPACE_NAME,
+    pattern_feature_vector,
     pattern_scales,
     standardised_pattern_difference,
 )
@@ -511,6 +512,19 @@ class PatternPreferences(bt.FitResult):
                 f"difference length {z.shape[0]} != feature dimension {w.shape[0]}"
             )
         return float(np.dot(w, z))
+
+    def utility(
+        self, pattern: PatternDocument, scales: np.ndarray | None = None
+    ) -> float:
+        """Return ``wᵀ φ(pattern) / scale``, the pattern's Bradley–Terry utility.
+
+        Only differences matter: ``utility(a) − utility(b)`` equals
+        ``score(standardised_pattern_difference(a, b))``.
+        """
+
+        scale = pattern_scales() if scales is None else np.asarray(scales, dtype=np.float64)
+        w = PATTERN_FEATURE_SPACE.prior_vector(self.weights)
+        return float(np.dot(w, pattern_feature_vector(pattern) / scale))
 
     def probability_a_preferred(
         self,
