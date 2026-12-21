@@ -45,6 +45,9 @@ from ghostbreak.samples.selection import (
 )
 
 MAX_KITS = 16
+LAYOUT_ONE_SLOT_PER_HIT = "one-slot-per-hit"
+LAYOUT_CHAIN = "chain"
+LAYOUTS = (LAYOUT_ONE_SLOT_PER_HIT, LAYOUT_CHAIN)
 MAX_FLEX_SLOTS = 128
 POOL_FOLDER_LIMIT = 1024
 DEFAULT_FLEX_RAM_MB = 64.0
@@ -200,14 +203,26 @@ def write_kit_banks(
     kit_manifests: Sequence[Kit] | None = None,
     variants: bool = False,
     flex_ram_budget_mb: float = DEFAULT_FLEX_RAM_MB,
+    layout: str = LAYOUT_ONE_SLOT_PER_HIT,
 ) -> WrittenSet:
     """Write the same generated breaks into banks 1..N, one kit per bank.
 
     ``kits=1`` without variant locks is byte-identical to :func:`write_bank`.
     Part saved/edited flag bytes ``0x9B4AE``–``0x9B4B2`` stay as the fresh
     writer leaves them today.
+
+    ``layout`` must be ``"one-slot-per-hit"``. ``"chain"`` can be planned with
+    :func:`ghostbreak.project.kitlayout.plan_layout` but not written: the slice
+    marker encoding is unverified on hardware (#106, #110).
     """
 
+    if layout == LAYOUT_CHAIN:
+        raise ValueError(
+            "layout='chain' is plan-only (ghostbreak.project.kitlayout.plan_layout); "
+            "the slice marker encoding is unverified on hardware"
+        )
+    if layout != LAYOUT_ONE_SLOT_PER_HIT:
+        raise ValueError(f"layout must be one of {LAYOUTS}, got {layout!r}")
     if isinstance(kits, bool) or not isinstance(kits, int) or not 1 <= kits <= MAX_KITS:
         raise ValueError(f"kits must be an integer from 1 to {MAX_KITS}")
 
