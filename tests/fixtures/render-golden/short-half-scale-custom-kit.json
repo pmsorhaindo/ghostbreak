@@ -1,0 +1,217 @@
+{
+  "description": "Hand-built 16-step pattern at 1/2X with a tempo override, explicit micro-ticks and a custom track-to-voice map that voices track 4.",
+  "expected": {
+    "bit_depth": 24,
+    "channels": 2,
+    "frames": 470400,
+    "peak": 0.567099,
+    "peak_tolerance": 0.0005,
+    "render_version": 1,
+    "rms": 0.061211,
+    "rms_tolerance": 0.0005,
+    "sample_rate": 44100,
+    "sha256": "ff23a28e17c80614dc2e4cfa9a67dc2063c29480f883d2086b6cb3b18081d753"
+  },
+  "name": "short-half-scale-custom-kit",
+  "request": {
+    "kit": {
+      "family": "bright-clean",
+      "kind": "synthetic",
+      "seed": 2,
+      "tracks": {
+        "0": "kick",
+        "1": "ghost_snare",
+        "2": "shaker",
+        "4": "clap"
+      }
+    },
+    "pattern": {
+      "bpm_hint": 100,
+      "groove": {
+        "intensity": null,
+        "pattern_index": null,
+        "seed": null,
+        "source": "explicit"
+      },
+      "id": "60c3c4f4605b68baca410c45b56da575420c4e6ab84310d7e96350ec0c65be89",
+      "length": 16,
+      "meta": {},
+      "provenance": {
+        "generator": "render-golden",
+        "parent_id": null,
+        "seed": null
+      },
+      "schema": "ghostbreak.pattern/1",
+      "style": "golden-short",
+      "tracks": [
+        {
+          "index": 0,
+          "name": "kick",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 0,
+              "slice": null,
+              "step": 1,
+              "trig_count": 1,
+              "velocity": 120
+            },
+            {
+              "locks": {},
+              "micro_ticks": -2,
+              "sample_lock": null,
+              "seq": 1,
+              "slice": null,
+              "step": 9,
+              "trig_count": 1,
+              "velocity": 110
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "snare",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 2,
+              "slice": null,
+              "step": 5,
+              "trig_count": 1,
+              "velocity": 118
+            },
+            {
+              "locks": {},
+              "micro_ticks": 4,
+              "sample_lock": null,
+              "seq": 3,
+              "slice": null,
+              "step": 13,
+              "trig_count": 1,
+              "velocity": 100
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "name": "hat",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": -1,
+              "sample_lock": null,
+              "seq": 4,
+              "slice": null,
+              "step": 1,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 5,
+              "slice": null,
+              "step": 3,
+              "trig_count": 1,
+              "velocity": 84
+            },
+            {
+              "locks": {},
+              "micro_ticks": 1,
+              "sample_lock": null,
+              "seq": 6,
+              "slice": null,
+              "step": 5,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": -1,
+              "sample_lock": null,
+              "seq": 7,
+              "slice": null,
+              "step": 7,
+              "trig_count": 1,
+              "velocity": 84
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 8,
+              "slice": null,
+              "step": 9,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 1,
+              "sample_lock": null,
+              "seq": 9,
+              "slice": null,
+              "step": 11,
+              "trig_count": 1,
+              "velocity": 84
+            },
+            {
+              "locks": {},
+              "micro_ticks": -1,
+              "sample_lock": null,
+              "seq": 10,
+              "slice": null,
+              "step": 13,
+              "trig_count": 1,
+              "velocity": 68
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 11,
+              "slice": null,
+              "step": 15,
+              "trig_count": 1,
+              "velocity": 84
+            }
+          ]
+        },
+        {
+          "index": 4,
+          "name": "clap",
+          "steps": [
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 12,
+              "slice": null,
+              "step": 8,
+              "trig_count": 1,
+              "velocity": 96
+            },
+            {
+              "locks": {},
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 13,
+              "slice": null,
+              "step": 16,
+              "trig_count": 1,
+              "velocity": 80
+            }
+          ]
+        }
+      ]
+    },
+    "scale": "1/2X",
+    "tempo": 90
+  },
+  "schema": "ghostbreak.render-golden/1"
+}

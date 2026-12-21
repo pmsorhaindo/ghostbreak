@@ -26,6 +26,7 @@ ghostbreak-banks = "ghostbreak.project.kitbanks:main"
 ghostbreak-swap = "ghostbreak.project.swap_cli:main"
 ghostbreak-audition = "ghostbreak.audition.cli:main"
 ghostbreak-learn = "ghostbreak.kits.preferences:main"
+ghostbreak-rpc = "ghostbreak.rpc.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
