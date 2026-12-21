@@ -59,11 +59,12 @@ Only the selected sources are imported. Each unique copy supplies its actual
 ## Four kits in the plan only
 
 This is fallback (a) for #39. The [milestone notes](project-writer.md)
-label `0x8EE7` but only describe a zero value. The
-[format notes](research/octatrack_file_format.md#5-pattern--part-sizes-and-offsets)
-give field order. The offset and encoding for switching Parts are **unknown
-for MKII OS 1.40C**. The writer leaves those bytes unchanged and writes no
-sample locks. Playback of the full bank still needs a hardware check.
+and the [format notes](research/octatrack_file_format.md#5-pattern--part-sizes-and-offsets)
+place the pattern's Part assignment at `0x8EE7`. Only the value 0 (Part 1)
+is captured on hardware ([kit pipeline](research/kit-pipeline.md)). The values for
+switching to Parts 2–4 are **unverified for MKII OS 1.40C**. The writer leaves
+`0x8EE7` at 0 and writes no sample locks. Playback of the full bank still needs
+a hardware check.
 
 ```python
 from ghostbreak.generator import generate_bank
