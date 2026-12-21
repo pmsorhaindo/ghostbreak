@@ -96,6 +96,34 @@ class ProcessingRecord:
     source_name: str | None = None
 
 
+@dataclass(frozen=True)
+class DspProcessingRecord(ProcessingRecord):
+    """``ProcessingRecord`` plus the F5-D DSP ops (#105).
+
+    Recipes without a DSP op keep returning a plain ``ProcessingRecord``, so
+    the records of the existing import flags do not change shape.
+    """
+
+    hpf: bool = False
+    hpf_cutoff_hz: float | None = None
+    hpf_order: int | None = None
+    lpf: bool = False
+    lpf_cutoff_hz: float | None = None
+    lpf_order: int | None = None
+    gate_tail: bool = False
+    gate_frame: int | None = None
+    gate_fade_frames: int | None = None
+    gain_peak: bool = False
+    gain_peak_db: float | None = None
+    gain_hit_loudness: bool = False
+    hit_loudness_before_db: float | None = None
+    hit_loudness_after_db: float | None = None
+    hit_loudness_gain_db: float | None = None
+    hit_loudness_limited: bool = False
+    pad_leading: bool = False
+    pad_leading_frames: int | None = None
+
+
 def trim_tail(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> TailTrim:
     """Cut after the last loud frame or at −60 dB, with a 5 ms raised-cosine fade.
 
@@ -104,7 +132,7 @@ def trim_tail(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> TailTrim:
     count. The noise floor comes from ``measure_envelope``.
     """
 
-    audio = _as_framed(samples)
+    audio = as_framed(samples)
     envelope = measure_envelope(audio, sample_rate)
     floor_db = envelope.noise_floor_db
     if floor_db is None:
@@ -183,7 +211,7 @@ def _forward_hold(level: np.ndarray, window: int) -> np.ndarray:
 def fold_mono(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> MonoFold:
     """Fold to mono only when L/R correlation and fold loss pass the gates."""
 
-    audio = _as_framed(samples)
+    audio = as_framed(samples)
     if audio.shape[1] == 1:
         return MonoFold(
             samples=audio,
@@ -258,7 +286,7 @@ def report_leading_silence(
 ) -> LeadingSilence:
     """Measure onset with #22's detector; optionally cut to 1 ms before it."""
 
-    audio = _as_framed(samples)
+    audio = as_framed(samples)
     mono = np.mean(audio, axis=1)
     if sample_rate != TARGET_RATE:
         raise ValueError("leading-silence report expects 44.1 kHz audio")
@@ -326,7 +354,7 @@ def display_key(name: str) -> str:
     return _display_key(name)
 
 
-def _as_framed(samples: np.ndarray) -> np.ndarray:
+def as_framed(samples: np.ndarray) -> np.ndarray:
     audio = np.asarray(samples, dtype=np.float64)
     if audio.ndim == 1:
         audio = audio[:, None]
