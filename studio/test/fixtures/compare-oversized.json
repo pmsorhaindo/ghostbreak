@@ -1,0 +1,3125 @@
+{
+ "chain": {
+  "budget": {
+   "chain_count": 2,
+   "fits": true,
+   "fits_slots": true,
+   "flex_slots_free": 126,
+   "flex_slots_used": 2,
+   "guard_frames_total": 4352,
+   "hit_count": 70,
+   "kit_count": 1,
+   "kits": [
+    {
+     "chains": 2,
+     "frames": 805852,
+     "hit_count": 70,
+     "kit_index": 0,
+     "name": "big-pool",
+     "ram_bytes_16bit": 3223408,
+     "ram_bytes_24bit": 4835112,
+     "slot_end": 2,
+     "slot_start": 1,
+     "slots": 2
+    }
+   ],
+   "layout": "chain",
+   "max_slices": 64,
+   "ram": {
+    "budget_bytes": 67108864,
+    "bytes_16bit": 3223408,
+    "bytes_24bit": 4835112,
+    "fits_16bit": true,
+    "fits_24bit": true,
+    "margin": 0.1,
+    "usable_bytes": 60397977
+   },
+   "slices_per_chain": [
+    64,
+    6
+   ],
+   "slot_limit": 128,
+   "slot_type": "flex",
+   "slots_over": 0,
+   "slots_used": 2,
+   "static_slots_free": 128,
+   "static_slots_used": 0,
+   "total_frames": 805852,
+   "wav_bytes_total": 3223496
+  },
+  "flex_ram_budget_mb": 64,
+  "flex_ram_margin": 0.1,
+  "guard_frames": 64,
+  "issues": [
+   {
+    "code": "chain-split",
+    "kit_index": 0,
+    "message": "kit 'big-pool': 70 44100 Hz 16-bit stereo hits exceed 64 slices and split across 2 chains",
+    "severity": "warning"
+   },
+   {
+    "code": "chain-unverified",
+    "kit_index": null,
+    "message": "plan only: the slice marker encoding, STRT locks and the Flex sample length limit are unverified on hardware (#110, A17-A19), so no writer accepts layout='chain'",
+    "severity": "info"
+   }
+  ],
+  "kits": [
+   {
+    "hits": [
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8000,
+      "hit_id": "hit/001.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8100,
+      "hit_id": "hit/002.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8200,
+      "hit_id": "hit/003.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8300,
+      "hit_id": "hit/004.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8400,
+      "hit_id": "hit/005.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8500,
+      "hit_id": "hit/006.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8600,
+      "hit_id": "hit/007.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8700,
+      "hit_id": "hit/008.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8800,
+      "hit_id": "hit/009.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8900,
+      "hit_id": "hit/010.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9000,
+      "hit_id": "hit/011.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9100,
+      "hit_id": "hit/012.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9200,
+      "hit_id": "hit/013.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9300,
+      "hit_id": "hit/014.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9400,
+      "hit_id": "hit/015.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9500,
+      "hit_id": "hit/016.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9600,
+      "hit_id": "hit/017.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9700,
+      "hit_id": "hit/018.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9800,
+      "hit_id": "hit/019.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9900,
+      "hit_id": "hit/020.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10000,
+      "hit_id": "hit/021.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10100,
+      "hit_id": "hit/022.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10200,
+      "hit_id": "hit/023.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10300,
+      "hit_id": "hit/024.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10400,
+      "hit_id": "hit/025.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10500,
+      "hit_id": "hit/026.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10600,
+      "hit_id": "hit/027.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10700,
+      "hit_id": "hit/028.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10800,
+      "hit_id": "hit/029.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10900,
+      "hit_id": "hit/030.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11000,
+      "hit_id": "hit/031.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11100,
+      "hit_id": "hit/032.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11200,
+      "hit_id": "hit/033.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11300,
+      "hit_id": "hit/034.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11400,
+      "hit_id": "hit/035.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11500,
+      "hit_id": "hit/036.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11600,
+      "hit_id": "hit/037.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11700,
+      "hit_id": "hit/038.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11800,
+      "hit_id": "hit/039.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11900,
+      "hit_id": "hit/040.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12000,
+      "hit_id": "hit/041.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12100,
+      "hit_id": "hit/042.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12200,
+      "hit_id": "hit/043.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12300,
+      "hit_id": "hit/044.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12400,
+      "hit_id": "hit/045.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12500,
+      "hit_id": "hit/046.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12600,
+      "hit_id": "hit/047.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12700,
+      "hit_id": "hit/048.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12800,
+      "hit_id": "hit/049.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12900,
+      "hit_id": "hit/050.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13000,
+      "hit_id": "hit/051.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13100,
+      "hit_id": "hit/052.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13200,
+      "hit_id": "hit/053.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13300,
+      "hit_id": "hit/054.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13400,
+      "hit_id": "hit/055.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13500,
+      "hit_id": "hit/056.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13600,
+      "hit_id": "hit/057.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13700,
+      "hit_id": "hit/058.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13800,
+      "hit_id": "hit/059.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13900,
+      "hit_id": "hit/060.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14000,
+      "hit_id": "hit/061.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14100,
+      "hit_id": "hit/062.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14200,
+      "hit_id": "hit/063.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14300,
+      "hit_id": "hit/064.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14400,
+      "hit_id": "hit/065.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14500,
+      "hit_id": "hit/066.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14600,
+      "hit_id": "hit/067.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14700,
+      "hit_id": "hit/068.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14800,
+      "hit_id": "hit/069.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14900,
+      "hit_id": "hit/070.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     }
+    ],
+    "name": "big-pool"
+   }
+  ],
+  "layout": "chain",
+  "max_slices": 64,
+  "schema": "ghostbreak.kit-layout",
+  "slot_type": "flex",
+  "slots": [
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 717632,
+    "guard_frames": 4032,
+    "hit_ids": [
+     "hit/001.wav",
+     "hit/002.wav",
+     "hit/003.wav",
+     "hit/004.wav",
+     "hit/005.wav",
+     "hit/006.wav",
+     "hit/007.wav",
+     "hit/008.wav",
+     "hit/009.wav",
+     "hit/010.wav",
+     "hit/011.wav",
+     "hit/012.wav",
+     "hit/013.wav",
+     "hit/014.wav",
+     "hit/015.wav",
+     "hit/016.wav",
+     "hit/017.wav",
+     "hit/018.wav",
+     "hit/019.wav",
+     "hit/020.wav",
+     "hit/021.wav",
+     "hit/022.wav",
+     "hit/023.wav",
+     "hit/024.wav",
+     "hit/025.wav",
+     "hit/026.wav",
+     "hit/027.wav",
+     "hit/028.wav",
+     "hit/029.wav",
+     "hit/030.wav",
+     "hit/031.wav",
+     "hit/032.wav",
+     "hit/033.wav",
+     "hit/034.wav",
+     "hit/035.wav",
+     "hit/036.wav",
+     "hit/037.wav",
+     "hit/038.wav",
+     "hit/039.wav",
+     "hit/040.wav",
+     "hit/041.wav",
+     "hit/042.wav",
+     "hit/043.wav",
+     "hit/044.wav",
+     "hit/045.wav",
+     "hit/046.wav",
+     "hit/047.wav",
+     "hit/048.wav",
+     "hit/049.wav",
+     "hit/050.wav",
+     "hit/051.wav",
+     "hit/052.wav",
+     "hit/053.wav",
+     "hit/054.wav",
+     "hit/055.wav",
+     "hit/056.wav",
+     "hit/057.wav",
+     "hit/058.wav",
+     "hit/059.wav",
+     "hit/060.wav",
+     "hit/061.wav",
+     "hit/062.wav",
+     "hit/063.wav",
+     "hit/064.wav"
+    ],
+    "kit_index": 0,
+    "placements": [
+     {
+      "end": 8000,
+      "hit_id": "hit/001.wav",
+      "slice_index": 0,
+      "start": 0
+     },
+     {
+      "end": 16164,
+      "hit_id": "hit/002.wav",
+      "slice_index": 1,
+      "start": 8064
+     },
+     {
+      "end": 24428,
+      "hit_id": "hit/003.wav",
+      "slice_index": 2,
+      "start": 16228
+     },
+     {
+      "end": 32792,
+      "hit_id": "hit/004.wav",
+      "slice_index": 3,
+      "start": 24492
+     },
+     {
+      "end": 41256,
+      "hit_id": "hit/005.wav",
+      "slice_index": 4,
+      "start": 32856
+     },
+     {
+      "end": 49820,
+      "hit_id": "hit/006.wav",
+      "slice_index": 5,
+      "start": 41320
+     },
+     {
+      "end": 58484,
+      "hit_id": "hit/007.wav",
+      "slice_index": 6,
+      "start": 49884
+     },
+     {
+      "end": 67248,
+      "hit_id": "hit/008.wav",
+      "slice_index": 7,
+      "start": 58548
+     },
+     {
+      "end": 76112,
+      "hit_id": "hit/009.wav",
+      "slice_index": 8,
+      "start": 67312
+     },
+     {
+      "end": 85076,
+      "hit_id": "hit/010.wav",
+      "slice_index": 9,
+      "start": 76176
+     },
+     {
+      "end": 94140,
+      "hit_id": "hit/011.wav",
+      "slice_index": 10,
+      "start": 85140
+     },
+     {
+      "end": 103304,
+      "hit_id": "hit/012.wav",
+      "slice_index": 11,
+      "start": 94204
+     },
+     {
+      "end": 112568,
+      "hit_id": "hit/013.wav",
+      "slice_index": 12,
+      "start": 103368
+     },
+     {
+      "end": 121932,
+      "hit_id": "hit/014.wav",
+      "slice_index": 13,
+      "start": 112632
+     },
+     {
+      "end": 131396,
+      "hit_id": "hit/015.wav",
+      "slice_index": 14,
+      "start": 121996
+     },
+     {
+      "end": 140960,
+      "hit_id": "hit/016.wav",
+      "slice_index": 15,
+      "start": 131460
+     },
+     {
+      "end": 150624,
+      "hit_id": "hit/017.wav",
+      "slice_index": 16,
+      "start": 141024
+     },
+     {
+      "end": 160388,
+      "hit_id": "hit/018.wav",
+      "slice_index": 17,
+      "start": 150688
+     },
+     {
+      "end": 170252,
+      "hit_id": "hit/019.wav",
+      "slice_index": 18,
+      "start": 160452
+     },
+     {
+      "end": 180216,
+      "hit_id": "hit/020.wav",
+      "slice_index": 19,
+      "start": 170316
+     },
+     {
+      "end": 190280,
+      "hit_id": "hit/021.wav",
+      "slice_index": 20,
+      "start": 180280
+     },
+     {
+      "end": 200444,
+      "hit_id": "hit/022.wav",
+      "slice_index": 21,
+      "start": 190344
+     },
+     {
+      "end": 210708,
+      "hit_id": "hit/023.wav",
+      "slice_index": 22,
+      "start": 200508
+     },
+     {
+      "end": 221072,
+      "hit_id": "hit/024.wav",
+      "slice_index": 23,
+      "start": 210772
+     },
+     {
+      "end": 231536,
+      "hit_id": "hit/025.wav",
+      "slice_index": 24,
+      "start": 221136
+     },
+     {
+      "end": 242100,
+      "hit_id": "hit/026.wav",
+      "slice_index": 25,
+      "start": 231600
+     },
+     {
+      "end": 252764,
+      "hit_id": "hit/027.wav",
+      "slice_index": 26,
+      "start": 242164
+     },
+     {
+      "end": 263528,
+      "hit_id": "hit/028.wav",
+      "slice_index": 27,
+      "start": 252828
+     },
+     {
+      "end": 274392,
+      "hit_id": "hit/029.wav",
+      "slice_index": 28,
+      "start": 263592
+     },
+     {
+      "end": 285356,
+      "hit_id": "hit/030.wav",
+      "slice_index": 29,
+      "start": 274456
+     },
+     {
+      "end": 296420,
+      "hit_id": "hit/031.wav",
+      "slice_index": 30,
+      "start": 285420
+     },
+     {
+      "end": 307584,
+      "hit_id": "hit/032.wav",
+      "slice_index": 31,
+      "start": 296484
+     },
+     {
+      "end": 318848,
+      "hit_id": "hit/033.wav",
+      "slice_index": 32,
+      "start": 307648
+     },
+     {
+      "end": 330212,
+      "hit_id": "hit/034.wav",
+      "slice_index": 33,
+      "start": 318912
+     },
+     {
+      "end": 341676,
+      "hit_id": "hit/035.wav",
+      "slice_index": 34,
+      "start": 330276
+     },
+     {
+      "end": 353240,
+      "hit_id": "hit/036.wav",
+      "slice_index": 35,
+      "start": 341740
+     },
+     {
+      "end": 364904,
+      "hit_id": "hit/037.wav",
+      "slice_index": 36,
+      "start": 353304
+     },
+     {
+      "end": 376668,
+      "hit_id": "hit/038.wav",
+      "slice_index": 37,
+      "start": 364968
+     },
+     {
+      "end": 388532,
+      "hit_id": "hit/039.wav",
+      "slice_index": 38,
+      "start": 376732
+     },
+     {
+      "end": 400496,
+      "hit_id": "hit/040.wav",
+      "slice_index": 39,
+      "start": 388596
+     },
+     {
+      "end": 412560,
+      "hit_id": "hit/041.wav",
+      "slice_index": 40,
+      "start": 400560
+     },
+     {
+      "end": 424724,
+      "hit_id": "hit/042.wav",
+      "slice_index": 41,
+      "start": 412624
+     },
+     {
+      "end": 436988,
+      "hit_id": "hit/043.wav",
+      "slice_index": 42,
+      "start": 424788
+     },
+     {
+      "end": 449352,
+      "hit_id": "hit/044.wav",
+      "slice_index": 43,
+      "start": 437052
+     },
+     {
+      "end": 461816,
+      "hit_id": "hit/045.wav",
+      "slice_index": 44,
+      "start": 449416
+     },
+     {
+      "end": 474380,
+      "hit_id": "hit/046.wav",
+      "slice_index": 45,
+      "start": 461880
+     },
+     {
+      "end": 487044,
+      "hit_id": "hit/047.wav",
+      "slice_index": 46,
+      "start": 474444
+     },
+     {
+      "end": 499808,
+      "hit_id": "hit/048.wav",
+      "slice_index": 47,
+      "start": 487108
+     },
+     {
+      "end": 512672,
+      "hit_id": "hit/049.wav",
+      "slice_index": 48,
+      "start": 499872
+     },
+     {
+      "end": 525636,
+      "hit_id": "hit/050.wav",
+      "slice_index": 49,
+      "start": 512736
+     },
+     {
+      "end": 538700,
+      "hit_id": "hit/051.wav",
+      "slice_index": 50,
+      "start": 525700
+     },
+     {
+      "end": 551864,
+      "hit_id": "hit/052.wav",
+      "slice_index": 51,
+      "start": 538764
+     },
+     {
+      "end": 565128,
+      "hit_id": "hit/053.wav",
+      "slice_index": 52,
+      "start": 551928
+     },
+     {
+      "end": 578492,
+      "hit_id": "hit/054.wav",
+      "slice_index": 53,
+      "start": 565192
+     },
+     {
+      "end": 591956,
+      "hit_id": "hit/055.wav",
+      "slice_index": 54,
+      "start": 578556
+     },
+     {
+      "end": 605520,
+      "hit_id": "hit/056.wav",
+      "slice_index": 55,
+      "start": 592020
+     },
+     {
+      "end": 619184,
+      "hit_id": "hit/057.wav",
+      "slice_index": 56,
+      "start": 605584
+     },
+     {
+      "end": 632948,
+      "hit_id": "hit/058.wav",
+      "slice_index": 57,
+      "start": 619248
+     },
+     {
+      "end": 646812,
+      "hit_id": "hit/059.wav",
+      "slice_index": 58,
+      "start": 633012
+     },
+     {
+      "end": 660776,
+      "hit_id": "hit/060.wav",
+      "slice_index": 59,
+      "start": 646876
+     },
+     {
+      "end": 674840,
+      "hit_id": "hit/061.wav",
+      "slice_index": 60,
+      "start": 660840
+     },
+     {
+      "end": 689004,
+      "hit_id": "hit/062.wav",
+      "slice_index": 61,
+      "start": 674904
+     },
+     {
+      "end": 703268,
+      "hit_id": "hit/063.wav",
+      "slice_index": 62,
+      "start": 689068
+     },
+     {
+      "end": 717632,
+      "hit_id": "hit/064.wav",
+      "slice_index": 63,
+      "start": 703332
+     }
+    ],
+    "ram_bytes_16bit": 2870528,
+    "ram_bytes_24bit": 4305792,
+    "sample_rate": 44100,
+    "slot": 1,
+    "slot_type": "flex",
+    "wav_bytes": 2870572
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 88220,
+    "guard_frames": 320,
+    "hit_ids": [
+     "hit/065.wav",
+     "hit/066.wav",
+     "hit/067.wav",
+     "hit/068.wav",
+     "hit/069.wav",
+     "hit/070.wav"
+    ],
+    "kit_index": 0,
+    "placements": [
+     {
+      "end": 14400,
+      "hit_id": "hit/065.wav",
+      "slice_index": 0,
+      "start": 0
+     },
+     {
+      "end": 28964,
+      "hit_id": "hit/066.wav",
+      "slice_index": 1,
+      "start": 14464
+     },
+     {
+      "end": 43628,
+      "hit_id": "hit/067.wav",
+      "slice_index": 2,
+      "start": 29028
+     },
+     {
+      "end": 58392,
+      "hit_id": "hit/068.wav",
+      "slice_index": 3,
+      "start": 43692
+     },
+     {
+      "end": 73256,
+      "hit_id": "hit/069.wav",
+      "slice_index": 4,
+      "start": 58456
+     },
+     {
+      "end": 88220,
+      "hit_id": "hit/070.wav",
+      "slice_index": 5,
+      "start": 73320
+     }
+    ],
+    "ram_bytes_16bit": 352880,
+    "ram_bytes_24bit": 529320,
+    "sample_rate": 44100,
+    "slot": 2,
+    "slot_type": "flex",
+    "wav_bytes": 352924
+   }
+  ],
+  "version": 1
+ },
+ "one_slot_per_hit": {
+  "budget": {
+   "chain_count": 0,
+   "fits": true,
+   "fits_slots": true,
+   "flex_slots_free": 58,
+   "flex_slots_used": 70,
+   "guard_frames_total": 0,
+   "hit_count": 70,
+   "kit_count": 1,
+   "kits": [
+    {
+     "chains": 0,
+     "frames": 801500,
+     "hit_count": 70,
+     "kit_index": 0,
+     "name": "big-pool",
+     "ram_bytes_16bit": 3206000,
+     "ram_bytes_24bit": 4809000,
+     "slot_end": 70,
+     "slot_start": 1,
+     "slots": 70
+    }
+   ],
+   "layout": "one-slot-per-hit",
+   "max_slices": 64,
+   "ram": {
+    "budget_bytes": 67108864,
+    "bytes_16bit": 3206000,
+    "bytes_24bit": 4809000,
+    "fits_16bit": true,
+    "fits_24bit": true,
+    "margin": 0.1,
+    "usable_bytes": 60397977
+   },
+   "slices_per_chain": [],
+   "slot_limit": 128,
+   "slot_type": "flex",
+   "slots_over": 0,
+   "slots_used": 70,
+   "static_slots_free": 128,
+   "static_slots_used": 0,
+   "total_frames": 801500,
+   "wav_bytes_total": 3209080
+  },
+  "flex_ram_budget_mb": 64,
+  "flex_ram_margin": 0.1,
+  "guard_frames": 64,
+  "issues": [],
+  "kits": [
+   {
+    "hits": [
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8000,
+      "hit_id": "hit/001.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8100,
+      "hit_id": "hit/002.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8200,
+      "hit_id": "hit/003.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8300,
+      "hit_id": "hit/004.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8400,
+      "hit_id": "hit/005.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8500,
+      "hit_id": "hit/006.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8600,
+      "hit_id": "hit/007.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8700,
+      "hit_id": "hit/008.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8800,
+      "hit_id": "hit/009.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 8900,
+      "hit_id": "hit/010.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9000,
+      "hit_id": "hit/011.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9100,
+      "hit_id": "hit/012.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9200,
+      "hit_id": "hit/013.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9300,
+      "hit_id": "hit/014.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9400,
+      "hit_id": "hit/015.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9500,
+      "hit_id": "hit/016.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9600,
+      "hit_id": "hit/017.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9700,
+      "hit_id": "hit/018.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9800,
+      "hit_id": "hit/019.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 9900,
+      "hit_id": "hit/020.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10000,
+      "hit_id": "hit/021.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10100,
+      "hit_id": "hit/022.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10200,
+      "hit_id": "hit/023.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10300,
+      "hit_id": "hit/024.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10400,
+      "hit_id": "hit/025.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10500,
+      "hit_id": "hit/026.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10600,
+      "hit_id": "hit/027.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10700,
+      "hit_id": "hit/028.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10800,
+      "hit_id": "hit/029.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 10900,
+      "hit_id": "hit/030.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11000,
+      "hit_id": "hit/031.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11100,
+      "hit_id": "hit/032.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11200,
+      "hit_id": "hit/033.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11300,
+      "hit_id": "hit/034.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11400,
+      "hit_id": "hit/035.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11500,
+      "hit_id": "hit/036.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11600,
+      "hit_id": "hit/037.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11700,
+      "hit_id": "hit/038.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11800,
+      "hit_id": "hit/039.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 11900,
+      "hit_id": "hit/040.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12000,
+      "hit_id": "hit/041.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12100,
+      "hit_id": "hit/042.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12200,
+      "hit_id": "hit/043.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12300,
+      "hit_id": "hit/044.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12400,
+      "hit_id": "hit/045.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12500,
+      "hit_id": "hit/046.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12600,
+      "hit_id": "hit/047.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12700,
+      "hit_id": "hit/048.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12800,
+      "hit_id": "hit/049.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 12900,
+      "hit_id": "hit/050.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13000,
+      "hit_id": "hit/051.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13100,
+      "hit_id": "hit/052.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13200,
+      "hit_id": "hit/053.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13300,
+      "hit_id": "hit/054.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13400,
+      "hit_id": "hit/055.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13500,
+      "hit_id": "hit/056.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13600,
+      "hit_id": "hit/057.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13700,
+      "hit_id": "hit/058.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13800,
+      "hit_id": "hit/059.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 13900,
+      "hit_id": "hit/060.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14000,
+      "hit_id": "hit/061.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14100,
+      "hit_id": "hit/062.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14200,
+      "hit_id": "hit/063.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14300,
+      "hit_id": "hit/064.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14400,
+      "hit_id": "hit/065.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14500,
+      "hit_id": "hit/066.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14600,
+      "hit_id": "hit/067.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14700,
+      "hit_id": "hit/068.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14800,
+      "hit_id": "hit/069.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 14900,
+      "hit_id": "hit/070.wav",
+      "path": null,
+      "roles": [],
+      "sample_rate": 44100
+     }
+    ],
+    "name": "big-pool"
+   }
+  ],
+  "layout": "one-slot-per-hit",
+  "max_slices": 64,
+  "schema": "ghostbreak.kit-layout",
+  "slot_type": "flex",
+  "slots": [
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/001.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 32000,
+    "ram_bytes_24bit": 48000,
+    "sample_rate": 44100,
+    "slot": 1,
+    "slot_type": "flex",
+    "wav_bytes": 32044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/002.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 32400,
+    "ram_bytes_24bit": 48600,
+    "sample_rate": 44100,
+    "slot": 2,
+    "slot_type": "flex",
+    "wav_bytes": 32444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/003.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 32800,
+    "ram_bytes_24bit": 49200,
+    "sample_rate": 44100,
+    "slot": 3,
+    "slot_type": "flex",
+    "wav_bytes": 32844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/004.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 33200,
+    "ram_bytes_24bit": 49800,
+    "sample_rate": 44100,
+    "slot": 4,
+    "slot_type": "flex",
+    "wav_bytes": 33244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/005.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 33600,
+    "ram_bytes_24bit": 50400,
+    "sample_rate": 44100,
+    "slot": 5,
+    "slot_type": "flex",
+    "wav_bytes": 33644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/006.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 34000,
+    "ram_bytes_24bit": 51000,
+    "sample_rate": 44100,
+    "slot": 6,
+    "slot_type": "flex",
+    "wav_bytes": 34044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/007.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 34400,
+    "ram_bytes_24bit": 51600,
+    "sample_rate": 44100,
+    "slot": 7,
+    "slot_type": "flex",
+    "wav_bytes": 34444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/008.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 34800,
+    "ram_bytes_24bit": 52200,
+    "sample_rate": 44100,
+    "slot": 8,
+    "slot_type": "flex",
+    "wav_bytes": 34844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/009.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 35200,
+    "ram_bytes_24bit": 52800,
+    "sample_rate": 44100,
+    "slot": 9,
+    "slot_type": "flex",
+    "wav_bytes": 35244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 8900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/010.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 35600,
+    "ram_bytes_24bit": 53400,
+    "sample_rate": 44100,
+    "slot": 10,
+    "slot_type": "flex",
+    "wav_bytes": 35644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/011.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 36000,
+    "ram_bytes_24bit": 54000,
+    "sample_rate": 44100,
+    "slot": 11,
+    "slot_type": "flex",
+    "wav_bytes": 36044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/012.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 36400,
+    "ram_bytes_24bit": 54600,
+    "sample_rate": 44100,
+    "slot": 12,
+    "slot_type": "flex",
+    "wav_bytes": 36444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/013.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 36800,
+    "ram_bytes_24bit": 55200,
+    "sample_rate": 44100,
+    "slot": 13,
+    "slot_type": "flex",
+    "wav_bytes": 36844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/014.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 37200,
+    "ram_bytes_24bit": 55800,
+    "sample_rate": 44100,
+    "slot": 14,
+    "slot_type": "flex",
+    "wav_bytes": 37244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/015.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 37600,
+    "ram_bytes_24bit": 56400,
+    "sample_rate": 44100,
+    "slot": 15,
+    "slot_type": "flex",
+    "wav_bytes": 37644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/016.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 38000,
+    "ram_bytes_24bit": 57000,
+    "sample_rate": 44100,
+    "slot": 16,
+    "slot_type": "flex",
+    "wav_bytes": 38044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/017.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 38400,
+    "ram_bytes_24bit": 57600,
+    "sample_rate": 44100,
+    "slot": 17,
+    "slot_type": "flex",
+    "wav_bytes": 38444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/018.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 38800,
+    "ram_bytes_24bit": 58200,
+    "sample_rate": 44100,
+    "slot": 18,
+    "slot_type": "flex",
+    "wav_bytes": 38844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/019.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 39200,
+    "ram_bytes_24bit": 58800,
+    "sample_rate": 44100,
+    "slot": 19,
+    "slot_type": "flex",
+    "wav_bytes": 39244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 9900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/020.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 39600,
+    "ram_bytes_24bit": 59400,
+    "sample_rate": 44100,
+    "slot": 20,
+    "slot_type": "flex",
+    "wav_bytes": 39644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/021.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 40000,
+    "ram_bytes_24bit": 60000,
+    "sample_rate": 44100,
+    "slot": 21,
+    "slot_type": "flex",
+    "wav_bytes": 40044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/022.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 40400,
+    "ram_bytes_24bit": 60600,
+    "sample_rate": 44100,
+    "slot": 22,
+    "slot_type": "flex",
+    "wav_bytes": 40444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/023.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 40800,
+    "ram_bytes_24bit": 61200,
+    "sample_rate": 44100,
+    "slot": 23,
+    "slot_type": "flex",
+    "wav_bytes": 40844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/024.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 41200,
+    "ram_bytes_24bit": 61800,
+    "sample_rate": 44100,
+    "slot": 24,
+    "slot_type": "flex",
+    "wav_bytes": 41244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/025.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 41600,
+    "ram_bytes_24bit": 62400,
+    "sample_rate": 44100,
+    "slot": 25,
+    "slot_type": "flex",
+    "wav_bytes": 41644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/026.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 42000,
+    "ram_bytes_24bit": 63000,
+    "sample_rate": 44100,
+    "slot": 26,
+    "slot_type": "flex",
+    "wav_bytes": 42044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/027.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 42400,
+    "ram_bytes_24bit": 63600,
+    "sample_rate": 44100,
+    "slot": 27,
+    "slot_type": "flex",
+    "wav_bytes": 42444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/028.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 42800,
+    "ram_bytes_24bit": 64200,
+    "sample_rate": 44100,
+    "slot": 28,
+    "slot_type": "flex",
+    "wav_bytes": 42844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/029.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 43200,
+    "ram_bytes_24bit": 64800,
+    "sample_rate": 44100,
+    "slot": 29,
+    "slot_type": "flex",
+    "wav_bytes": 43244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 10900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/030.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 43600,
+    "ram_bytes_24bit": 65400,
+    "sample_rate": 44100,
+    "slot": 30,
+    "slot_type": "flex",
+    "wav_bytes": 43644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/031.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 44000,
+    "ram_bytes_24bit": 66000,
+    "sample_rate": 44100,
+    "slot": 31,
+    "slot_type": "flex",
+    "wav_bytes": 44044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/032.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 44400,
+    "ram_bytes_24bit": 66600,
+    "sample_rate": 44100,
+    "slot": 32,
+    "slot_type": "flex",
+    "wav_bytes": 44444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/033.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 44800,
+    "ram_bytes_24bit": 67200,
+    "sample_rate": 44100,
+    "slot": 33,
+    "slot_type": "flex",
+    "wav_bytes": 44844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/034.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 45200,
+    "ram_bytes_24bit": 67800,
+    "sample_rate": 44100,
+    "slot": 34,
+    "slot_type": "flex",
+    "wav_bytes": 45244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/035.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 45600,
+    "ram_bytes_24bit": 68400,
+    "sample_rate": 44100,
+    "slot": 35,
+    "slot_type": "flex",
+    "wav_bytes": 45644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/036.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 46000,
+    "ram_bytes_24bit": 69000,
+    "sample_rate": 44100,
+    "slot": 36,
+    "slot_type": "flex",
+    "wav_bytes": 46044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/037.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 46400,
+    "ram_bytes_24bit": 69600,
+    "sample_rate": 44100,
+    "slot": 37,
+    "slot_type": "flex",
+    "wav_bytes": 46444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/038.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 46800,
+    "ram_bytes_24bit": 70200,
+    "sample_rate": 44100,
+    "slot": 38,
+    "slot_type": "flex",
+    "wav_bytes": 46844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/039.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 47200,
+    "ram_bytes_24bit": 70800,
+    "sample_rate": 44100,
+    "slot": 39,
+    "slot_type": "flex",
+    "wav_bytes": 47244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 11900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/040.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 47600,
+    "ram_bytes_24bit": 71400,
+    "sample_rate": 44100,
+    "slot": 40,
+    "slot_type": "flex",
+    "wav_bytes": 47644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/041.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 48000,
+    "ram_bytes_24bit": 72000,
+    "sample_rate": 44100,
+    "slot": 41,
+    "slot_type": "flex",
+    "wav_bytes": 48044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/042.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 48400,
+    "ram_bytes_24bit": 72600,
+    "sample_rate": 44100,
+    "slot": 42,
+    "slot_type": "flex",
+    "wav_bytes": 48444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/043.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 48800,
+    "ram_bytes_24bit": 73200,
+    "sample_rate": 44100,
+    "slot": 43,
+    "slot_type": "flex",
+    "wav_bytes": 48844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/044.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 49200,
+    "ram_bytes_24bit": 73800,
+    "sample_rate": 44100,
+    "slot": 44,
+    "slot_type": "flex",
+    "wav_bytes": 49244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/045.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 49600,
+    "ram_bytes_24bit": 74400,
+    "sample_rate": 44100,
+    "slot": 45,
+    "slot_type": "flex",
+    "wav_bytes": 49644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/046.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 50000,
+    "ram_bytes_24bit": 75000,
+    "sample_rate": 44100,
+    "slot": 46,
+    "slot_type": "flex",
+    "wav_bytes": 50044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/047.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 50400,
+    "ram_bytes_24bit": 75600,
+    "sample_rate": 44100,
+    "slot": 47,
+    "slot_type": "flex",
+    "wav_bytes": 50444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/048.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 50800,
+    "ram_bytes_24bit": 76200,
+    "sample_rate": 44100,
+    "slot": 48,
+    "slot_type": "flex",
+    "wav_bytes": 50844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/049.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 51200,
+    "ram_bytes_24bit": 76800,
+    "sample_rate": 44100,
+    "slot": 49,
+    "slot_type": "flex",
+    "wav_bytes": 51244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 12900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/050.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 51600,
+    "ram_bytes_24bit": 77400,
+    "sample_rate": 44100,
+    "slot": 50,
+    "slot_type": "flex",
+    "wav_bytes": 51644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/051.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 52000,
+    "ram_bytes_24bit": 78000,
+    "sample_rate": 44100,
+    "slot": 51,
+    "slot_type": "flex",
+    "wav_bytes": 52044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/052.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 52400,
+    "ram_bytes_24bit": 78600,
+    "sample_rate": 44100,
+    "slot": 52,
+    "slot_type": "flex",
+    "wav_bytes": 52444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/053.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 52800,
+    "ram_bytes_24bit": 79200,
+    "sample_rate": 44100,
+    "slot": 53,
+    "slot_type": "flex",
+    "wav_bytes": 52844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/054.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 53200,
+    "ram_bytes_24bit": 79800,
+    "sample_rate": 44100,
+    "slot": 54,
+    "slot_type": "flex",
+    "wav_bytes": 53244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/055.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 53600,
+    "ram_bytes_24bit": 80400,
+    "sample_rate": 44100,
+    "slot": 55,
+    "slot_type": "flex",
+    "wav_bytes": 53644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/056.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 54000,
+    "ram_bytes_24bit": 81000,
+    "sample_rate": 44100,
+    "slot": 56,
+    "slot_type": "flex",
+    "wav_bytes": 54044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/057.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 54400,
+    "ram_bytes_24bit": 81600,
+    "sample_rate": 44100,
+    "slot": 57,
+    "slot_type": "flex",
+    "wav_bytes": 54444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/058.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 54800,
+    "ram_bytes_24bit": 82200,
+    "sample_rate": 44100,
+    "slot": 58,
+    "slot_type": "flex",
+    "wav_bytes": 54844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/059.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 55200,
+    "ram_bytes_24bit": 82800,
+    "sample_rate": 44100,
+    "slot": 59,
+    "slot_type": "flex",
+    "wav_bytes": 55244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 13900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/060.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 55600,
+    "ram_bytes_24bit": 83400,
+    "sample_rate": 44100,
+    "slot": 60,
+    "slot_type": "flex",
+    "wav_bytes": 55644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/061.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 56000,
+    "ram_bytes_24bit": 84000,
+    "sample_rate": 44100,
+    "slot": 61,
+    "slot_type": "flex",
+    "wav_bytes": 56044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14100,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/062.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 56400,
+    "ram_bytes_24bit": 84600,
+    "sample_rate": 44100,
+    "slot": 62,
+    "slot_type": "flex",
+    "wav_bytes": 56444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14200,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/063.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 56800,
+    "ram_bytes_24bit": 85200,
+    "sample_rate": 44100,
+    "slot": 63,
+    "slot_type": "flex",
+    "wav_bytes": 56844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14300,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/064.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 57200,
+    "ram_bytes_24bit": 85800,
+    "sample_rate": 44100,
+    "slot": 64,
+    "slot_type": "flex",
+    "wav_bytes": 57244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14400,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/065.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 57600,
+    "ram_bytes_24bit": 86400,
+    "sample_rate": 44100,
+    "slot": 65,
+    "slot_type": "flex",
+    "wav_bytes": 57644
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14500,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/066.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 58000,
+    "ram_bytes_24bit": 87000,
+    "sample_rate": 44100,
+    "slot": 66,
+    "slot_type": "flex",
+    "wav_bytes": 58044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14600,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/067.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 58400,
+    "ram_bytes_24bit": 87600,
+    "sample_rate": 44100,
+    "slot": 67,
+    "slot_type": "flex",
+    "wav_bytes": 58444
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14700,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/068.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 58800,
+    "ram_bytes_24bit": 88200,
+    "sample_rate": 44100,
+    "slot": 68,
+    "slot_type": "flex",
+    "wav_bytes": 58844
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14800,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/069.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 59200,
+    "ram_bytes_24bit": 88800,
+    "sample_rate": 44100,
+    "slot": 69,
+    "slot_type": "flex",
+    "wav_bytes": 59244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 14900,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hit/070.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 59600,
+    "ram_bytes_24bit": 89400,
+    "sample_rate": 44100,
+    "slot": 70,
+    "slot_type": "flex",
+    "wav_bytes": 59644
+   }
+  ],
+  "version": 1
+ },
+ "ram_delta_16bit": 17408,
+ "ram_delta_24bit": 26112,
+ "schema": "ghostbreak.kit-layout-comparison",
+ "slots_saved": 68,
+ "version": 1
+}

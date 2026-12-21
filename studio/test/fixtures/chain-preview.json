@@ -1,0 +1,140 @@
+{
+ "bit_depth": 16,
+ "channels": 1,
+ "duration_s": 1.3883446712018142,
+ "guard_frames": 64,
+ "manifest": {
+  "bits": 16,
+  "channels": 1,
+  "guard_frames": 64,
+  "sample_rate": 44100,
+  "schema": "ghostbreak.slice-chain",
+  "slices": [
+   {
+    "end": 23373,
+    "index": 0,
+    "loop": null,
+    "source": {
+     "hit_id": "kick",
+     "pcm_sha256": "942f715094e4b8b67e3f4c3128809e11ee2be1363edc88ed0477aeef1f87d590",
+     "role": "kick",
+     "source_frames": 23373,
+     "source_path": null,
+     "source_sha256": null,
+     "trim_head": 0,
+     "trim_tail": 0
+    },
+    "start": 0
+   },
+   {
+    "end": 41518,
+    "index": 1,
+    "loop": null,
+    "source": {
+     "hit_id": "snare",
+     "pcm_sha256": "cf914f3e90037064e8f31ca1003eb8c3b9959c23fa6bc3d78ff5b44c6a6dbb2f",
+     "role": "snare",
+     "source_frames": 18081,
+     "source_path": null,
+     "source_sha256": null,
+     "trim_head": 0,
+     "trim_tail": 0
+    },
+    "start": 23437
+   },
+   {
+    "end": 54988,
+    "index": 2,
+    "loop": null,
+    "source": {
+     "hit_id": "closed_hat",
+     "pcm_sha256": "b3a139c3ee8309244b0ead524b74bc14ebb460b4d8748660a8d757986807df22",
+     "role": "closed_hat",
+     "source_frames": 13406,
+     "source_path": null,
+     "source_sha256": null,
+     "trim_head": 0,
+     "trim_tail": 0
+    },
+    "start": 41582
+   },
+   {
+    "end": 61226,
+    "index": 3,
+    "loop": null,
+    "source": {
+     "hit_id": "rim",
+     "pcm_sha256": "7c232a2a9619dc1d161af14985e0f16315bc0b1b9ccb330fc1a806d52cf190df",
+     "role": "rim",
+     "source_frames": 6174,
+     "source_path": null,
+     "source_sha256": null,
+     "trim_head": 0,
+     "trim_tail": 0
+    },
+    "start": 55052
+   }
+  ],
+  "total_frames": 61226,
+  "version": 1,
+  "wav_bytes": 122496,
+  "wav_sha256": "e61295a7781959e6fc2c407c3f1a00e6ffaa41073ddd10fbc518a2129d577fa9",
+  "zero_cross_window": 0
+ },
+ "manifest_id": "1ec69bd069d21ae532559ad6d1a6ca16f3215904e5833f0944719eb4e37875f7",
+ "path": "/cache/e61295a7781959e6fc2c407c3f1a00e6ffaa41073ddd10fbc518a2129d577fa9.wav",
+ "read_only": true,
+ "sample_rate": 44100,
+ "schema": "ghostbreak.slice-playback",
+ "slice_count": 4,
+ "slices": [
+  {
+   "duration_s": 0.53,
+   "end_frame": 23373,
+   "frames": 23373,
+   "hit_id": "kick",
+   "index": 0,
+   "loop_frame": null,
+   "role": "kick",
+   "start_frame": 0,
+   "start_s": 0
+  },
+  {
+   "duration_s": 0.41,
+   "end_frame": 41518,
+   "frames": 18081,
+   "hit_id": "snare",
+   "index": 1,
+   "loop_frame": null,
+   "role": "snare",
+   "start_frame": 23437,
+   "start_s": 0.5314512471655328
+  },
+  {
+   "duration_s": 0.3039909297052154,
+   "end_frame": 54988,
+   "frames": 13406,
+   "hit_id": "closed_hat",
+   "index": 2,
+   "loop_frame": null,
+   "role": "closed_hat",
+   "start_frame": 41582,
+   "start_s": 0.9429024943310658
+  },
+  {
+   "duration_s": 0.14,
+   "end_frame": 61226,
+   "frames": 6174,
+   "hit_id": "rim",
+   "index": 3,
+   "loop_frame": null,
+   "role": "rim",
+   "start_frame": 55052,
+   "start_s": 1.248344671201814
+  }
+ ],
+ "total_frames": 61226,
+ "version": 1,
+ "wav_bytes": 122496,
+ "wav_sha256": "e61295a7781959e6fc2c407c3f1a00e6ffaa41073ddd10fbc518a2129d577fa9"
+}

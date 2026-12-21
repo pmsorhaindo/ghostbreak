@@ -1,0 +1,31 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+body { margin: 0; background: #12141a; color: #e6e8ee; }
+header { display: flex; align-items: center; gap: 24px; padding: 12px 20px; border-bottom: 1px solid #262a35; }
+h1 { font-size: 18px; margin: 0; }
+h2 { margin-top: 0; }
+h3 { margin: 20px 0 6px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: #9aa3b5; }
+main { padding: 20px; max-width: 1100px; }
+.tabs { display: flex; gap: 6px; }
+button, select, input, textarea { background: #1c2029; color: inherit; border: 1px solid #333949; border-radius: 6px; padding: 6px 10px; font: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+button[aria-selected="true"] { border-color: #8fb3ff; background: #243049; }
+button.playing { border-color: #ffbe50; }
+textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; }
+.form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 12px 0; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #9aa3b5; }
+.actions { display: flex; gap: 8px; margin: 12px 0; }
+.muted { color: #9aa3b5; font-size: 13px; }
+.gate-notice { border: 1px solid #b8862f; background: #2b2412; color: #f1d9a0; padding: 10px 14px; border-radius: 8px; margin: 12px 0; font-size: 13px; }
+.status.error { color: #ff8f8f; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 8px 0; }
+th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid #262a35; }
+th.active { color: #ffbe50; }
+fieldset.switcher { border: 1px solid #333949; border-radius: 8px; margin: 16px 0; display: flex; gap: 20px; }
+.issues { list-style: none; padding: 0; }
+.issue { padding: 4px 0; font-size: 13px; }
+.badge { display: inline-block; min-width: 56px; text-align: center; border-radius: 4px; padding: 0 6px; margin-right: 8px; font-size: 11px; text-transform: uppercase; background: #333949; }
+.issue.warning .badge { background: #7a5b14; }
+.issue.error .badge { background: #8a2d2d; }
+.layout-tag { color: #9aa3b5; font-size: 11px; margin-right: 6px; }
+canvas { width: 100%; max-width: 960px; height: 160px; background: #0c0e13; border: 1px solid #262a35; border-radius: 6px; cursor: pointer; display: block; margin: 12px 0; }

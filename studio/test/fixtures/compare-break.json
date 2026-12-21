@@ -1,0 +1,345 @@
+{
+ "chain": {
+  "budget": {
+   "chain_count": 1,
+   "fits": true,
+   "fits_slots": true,
+   "flex_slots_free": 127,
+   "flex_slots_used": 1,
+   "guard_frames_total": 192,
+   "hit_count": 4,
+   "kit_count": 1,
+   "kits": [
+    {
+     "chains": 1,
+     "frames": 50242,
+     "hit_count": 4,
+     "kit_index": 0,
+     "name": "break-a",
+     "ram_bytes_16bit": 200968,
+     "ram_bytes_24bit": 301452,
+     "slot_end": 1,
+     "slot_start": 1,
+     "slots": 1
+    }
+   ],
+   "layout": "chain",
+   "max_slices": 64,
+   "ram": {
+    "budget_bytes": 67108864,
+    "bytes_16bit": 200968,
+    "bytes_24bit": 301452,
+    "fits_16bit": true,
+    "fits_24bit": true,
+    "margin": 0.1,
+    "usable_bytes": 60397977
+   },
+   "slices_per_chain": [
+    4
+   ],
+   "slot_limit": 128,
+   "slot_type": "flex",
+   "slots_over": 0,
+   "slots_used": 1,
+   "static_slots_free": 128,
+   "static_slots_used": 0,
+   "total_frames": 50242,
+   "wav_bytes_total": 201012
+  },
+  "flex_ram_budget_mb": 64,
+  "flex_ram_margin": 0.1,
+  "guard_frames": 64,
+  "issues": [
+   {
+    "code": "chain-unverified",
+    "kit_index": null,
+    "message": "plan only: the slice marker encoding, STRT locks and the Flex sample length limit are unverified on hardware (#110, A17-A19), so no writer accepts layout='chain'",
+    "severity": "info"
+   }
+  ],
+  "kits": [
+   {
+    "hits": [
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 22050,
+      "hit_id": "kick/a.wav",
+      "path": null,
+      "roles": [
+       "kick"
+      ],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 18000,
+      "hit_id": "snare/a.wav",
+      "path": null,
+      "roles": [
+       "snare"
+      ],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 4000,
+      "hit_id": "hat/a.wav",
+      "path": null,
+      "roles": [
+       "hat"
+      ],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 6000,
+      "hit_id": "perc/a.wav",
+      "path": null,
+      "roles": [
+       "perc"
+      ],
+      "sample_rate": 44100
+     }
+    ],
+    "name": "break-a"
+   }
+  ],
+  "layout": "chain",
+  "max_slices": 64,
+  "schema": "ghostbreak.kit-layout",
+  "slot_type": "flex",
+  "slots": [
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 50242,
+    "guard_frames": 192,
+    "hit_ids": [
+     "kick/a.wav",
+     "snare/a.wav",
+     "hat/a.wav",
+     "perc/a.wav"
+    ],
+    "kit_index": 0,
+    "placements": [
+     {
+      "end": 22050,
+      "hit_id": "kick/a.wav",
+      "slice_index": 0,
+      "start": 0
+     },
+     {
+      "end": 40114,
+      "hit_id": "snare/a.wav",
+      "slice_index": 1,
+      "start": 22114
+     },
+     {
+      "end": 44178,
+      "hit_id": "hat/a.wav",
+      "slice_index": 2,
+      "start": 40178
+     },
+     {
+      "end": 50242,
+      "hit_id": "perc/a.wav",
+      "slice_index": 3,
+      "start": 44242
+     }
+    ],
+    "ram_bytes_16bit": 200968,
+    "ram_bytes_24bit": 301452,
+    "sample_rate": 44100,
+    "slot": 1,
+    "slot_type": "flex",
+    "wav_bytes": 201012
+   }
+  ],
+  "version": 1
+ },
+ "one_slot_per_hit": {
+  "budget": {
+   "chain_count": 0,
+   "fits": true,
+   "fits_slots": true,
+   "flex_slots_free": 124,
+   "flex_slots_used": 4,
+   "guard_frames_total": 0,
+   "hit_count": 4,
+   "kit_count": 1,
+   "kits": [
+    {
+     "chains": 0,
+     "frames": 50050,
+     "hit_count": 4,
+     "kit_index": 0,
+     "name": "break-a",
+     "ram_bytes_16bit": 200200,
+     "ram_bytes_24bit": 300300,
+     "slot_end": 4,
+     "slot_start": 1,
+     "slots": 4
+    }
+   ],
+   "layout": "one-slot-per-hit",
+   "max_slices": 64,
+   "ram": {
+    "budget_bytes": 67108864,
+    "bytes_16bit": 200200,
+    "bytes_24bit": 300300,
+    "fits_16bit": true,
+    "fits_24bit": true,
+    "margin": 0.1,
+    "usable_bytes": 60397977
+   },
+   "slices_per_chain": [],
+   "slot_limit": 128,
+   "slot_type": "flex",
+   "slots_over": 0,
+   "slots_used": 4,
+   "static_slots_free": 128,
+   "static_slots_used": 0,
+   "total_frames": 50050,
+   "wav_bytes_total": 200376
+  },
+  "flex_ram_budget_mb": 64,
+  "flex_ram_margin": 0.1,
+  "guard_frames": 64,
+  "issues": [],
+  "kits": [
+   {
+    "hits": [
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 22050,
+      "hit_id": "kick/a.wav",
+      "path": null,
+      "roles": [
+       "kick"
+      ],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 18000,
+      "hit_id": "snare/a.wav",
+      "path": null,
+      "roles": [
+       "snare"
+      ],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 4000,
+      "hit_id": "hat/a.wav",
+      "path": null,
+      "roles": [
+       "hat"
+      ],
+      "sample_rate": 44100
+     },
+     {
+      "bits": 16,
+      "channels": 2,
+      "frames": 6000,
+      "hit_id": "perc/a.wav",
+      "path": null,
+      "roles": [
+       "perc"
+      ],
+      "sample_rate": 44100
+     }
+    ],
+    "name": "break-a"
+   }
+  ],
+  "layout": "one-slot-per-hit",
+  "max_slices": 64,
+  "schema": "ghostbreak.kit-layout",
+  "slot_type": "flex",
+  "slots": [
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 22050,
+    "guard_frames": 0,
+    "hit_ids": [
+     "kick/a.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 88200,
+    "ram_bytes_24bit": 132300,
+    "sample_rate": 44100,
+    "slot": 1,
+    "slot_type": "flex",
+    "wav_bytes": 88244
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 18000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "snare/a.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 72000,
+    "ram_bytes_24bit": 108000,
+    "sample_rate": 44100,
+    "slot": 2,
+    "slot_type": "flex",
+    "wav_bytes": 72044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 4000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "hat/a.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 16000,
+    "ram_bytes_24bit": 24000,
+    "sample_rate": 44100,
+    "slot": 3,
+    "slot_type": "flex",
+    "wav_bytes": 16044
+   },
+   {
+    "bits": 16,
+    "channels": 2,
+    "frames": 6000,
+    "guard_frames": 0,
+    "hit_ids": [
+     "perc/a.wav"
+    ],
+    "kit_index": 0,
+    "placements": [],
+    "ram_bytes_16bit": 24000,
+    "ram_bytes_24bit": 36000,
+    "sample_rate": 44100,
+    "slot": 4,
+    "slot_type": "flex",
+    "wav_bytes": 24044
+   }
+  ],
+  "version": 1
+ },
+ "ram_delta_16bit": 768,
+ "ram_delta_24bit": 1152,
+ "schema": "ghostbreak.kit-layout-comparison",
+ "slots_saved": 3,
+ "version": 1
+}
