@@ -11,7 +11,10 @@ Kit spec (JSON object, no filesystem paths)::
     {"kind": "synthetic", "family": "bright-clean", "seed": 0,
      "tracks": {"0": "kick", "1": "snare", "2": "closed_hat", "3": "rim"}}
 
-Every key is optional. Tracks without a voice stay silent.
+Every key is optional. Tracks without a voice stay silent. Without ``tracks``,
+``render_pattern`` voices all eight tracks (:data:`FULL_TRACK_ROLES`);
+``synthetic_kit`` alone keeps the four core tracks, which is what
+``kit.chain_preview`` builds its chain from.
 """
 
 from __future__ import annotations
@@ -42,6 +45,13 @@ DEFAULT_TRACK_ROLES: Mapping[int, str] = {
     2: "closed_hat",
     3: "rim",
 }
+AUX_TRACK_ROLES: Mapping[int, str] = {
+    4: "clap",
+    5: "open_hat",
+    6: "shaker",
+    7: "ghost_snare",
+}
+FULL_TRACK_ROLES: Mapping[int, str] = {**DEFAULT_TRACK_ROLES, **AUX_TRACK_ROLES}
 KIT_KEYS = ("kind", "family", "seed", "tracks")
 MAX_SEED = 2**31 - 1
 
@@ -90,8 +100,16 @@ class _DocumentBreak:
     hits: tuple[Hit, ...]
 
 
-def synthetic_kit(spec: Mapping[str, Any] | None = None) -> dict[int, np.ndarray]:
-    """Build ``{track: float audio}`` from a synthetic kit spec."""
+def synthetic_kit(
+    spec: Mapping[str, Any] | None = None,
+    *,
+    default_roles: Mapping[int, str] = DEFAULT_TRACK_ROLES,
+) -> dict[int, np.ndarray]:
+    """Build ``{track: float audio}`` from a synthetic kit spec.
+
+    ``default_roles`` is the track → role map used when the spec has no
+    ``tracks``. It defaults to the four core tracks.
+    """
 
     if spec is None:
         spec = {}
@@ -113,7 +131,7 @@ def synthetic_kit(spec: Mapping[str, Any] | None = None) -> dict[int, np.ndarray
 
     roles = spec.get("tracks")
     if roles is None:
-        track_roles = dict(DEFAULT_TRACK_ROLES)
+        track_roles = dict(default_roles)
     else:
         if not isinstance(roles, Mapping) or not roles:
             raise ValueError("kit tracks must be a non-empty object")
@@ -190,7 +208,7 @@ def render_pattern(
 
     if scale not in SCALES:
         raise ValueError(f"scale must be one of {SCALES}")
-    voices = synthetic_kit(kit)
+    voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
     audio = render_pattern_audio(document, voices, tempo=tempo, scale=scale)
     data = encode_render(audio)
     digest = hashlib.sha256(data).hexdigest()

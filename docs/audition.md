@@ -63,6 +63,25 @@ with a **2 ms** linear fade starting at the new onset. This mirrors the
 assumed Flex-track monophony (hardware check still open; see the kit-pipeline
 research). Open→closed hat choke on one track is the intended listening test.
 
+### Tracks
+
+The renderer covers all eight tracks, 0 to 7 (`audition.render.TRACK_COUNT`). A
+kit maps a track to float audio; a track without a voice is silent, and a trig
+on a track index outside 0 to 7 is an error. `ROLE_BY_TRACK` names the kit role
+behind each track:
+
+| Track | Role | Source in a manifest kit |
+| --- | --- | --- |
+| 0–3 | `kick`, `snare`, `hat`, `perc` | the core entry of that role |
+| 4–7 | `alt_kick`, `alt_snare`, `alt_hat`, `second_perc` | the variant of that role, else the core entry of track − 4 |
+
+`audition.kit_voices.load_kit_voices` reads a kit's samples this way and leaves
+them at their own level. The synthetic default for `pattern.render` is in
+[rpc.md](rpc.md). Patterns that never trig tracks 4–7 render exactly as they did
+when only tracks 0–3 existed (`RENDER_VERSION` is unchanged). The break-based
+kit audition (`ghostbreak-audition`) still loads the core tracks only, because
+generator breaks never trig the aux tracks.
+
 ### Length
 
 Two full loops of the pattern, then the longest remaining voice tail after

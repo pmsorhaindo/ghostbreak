@@ -37,9 +37,48 @@ _STEP_SECONDS_PER_BPM: dict[str, float] = {
 
 SCALES = tuple(_STEP_SECONDS_PER_BPM)
 
-# Track index → core kit role (generator convention).
-TRACK_ROLES = (0, 1, 2, 3)
-ROLE_BY_TRACK = {0: "kick", 1: "snare", 2: "hat", 3: "perc"}
+TRACK_COUNT = 8  # Octatrack audio tracks; PatternDocument ``MAX_TRACK`` is 7.
+CORE_TRACKS = (0, 1, 2, 3)
+AUX_TRACKS = (4, 5, 6, 7)
+TRACK_ROLES = tuple(range(TRACK_COUNT))
+
+# Track index → kit role. Tracks 0–3 are the generator's core roles. Tracks 4–7
+# are the aux tracks and take the alternate of the core role four tracks below.
+ROLE_BY_TRACK = {
+    0: "kick",
+    1: "snare",
+    2: "hat",
+    3: "perc",
+    4: "alt_kick",
+    5: "alt_snare",
+    6: "alt_hat",
+    7: "second_perc",
+}
+# An aux track whose kit has no alternate plays the core sample it mirrors.
+AUX_FALLBACK_ROLE = {track: ROLE_BY_TRACK[track - 4] for track in AUX_TRACKS}
+
+
+def kit_track_entries(kit: Any) -> dict[int, Any]:
+    """Map track → kit entry for every track a manifest :class:`Kit` can voice.
+
+    ``kit`` exposes ``core`` and ``variants`` role maps. Tracks 0–3 use the core
+    roles. Tracks 4–7 use their alternate role (``alt_kick``, ``alt_snare``,
+    ``alt_hat``, ``second_perc``) and fall back to the core entry they mirror.
+    Tracks the kit cannot voice are left out, so they stay silent.
+    """
+
+    entries: dict[int, Any] = {}
+    for track in CORE_TRACKS:
+        entry = kit.core.get(ROLE_BY_TRACK[track])
+        if entry is not None:
+            entries[track] = entry
+    for track in AUX_TRACKS:
+        entry = kit.variants.get(ROLE_BY_TRACK[track])
+        if entry is None:
+            entry = kit.core.get(AUX_FALLBACK_ROLE[track])
+        if entry is not None:
+            entries[track] = entry
+    return entries
 
 
 def step_duration_s(tempo: float, scale: str = "1X") -> float:
@@ -96,7 +135,7 @@ def render(
 ) -> np.ndarray:
     """Render ``break_`` with in-memory kit voices to float stereo at 44.1 kHz.
 
-    ``kit`` maps track index (0 kick, 1 snare, 2 hat, 3 perc) to float audio of
+    ``kit`` maps track index (0–7; see :data:`ROLE_BY_TRACK`) to float audio of
     shape ``(frames,)`` or ``(frames, channels)``. ``groove`` maps
     ``(track, step)`` to signed #65 ticks; tick duration is always the 1X value
     even when ``scale`` is 1/2X or 1/4X (UNKNOWN on 1.40C).
@@ -121,6 +160,11 @@ def render(
     if not isinstance(kit, Mapping) or not kit:
         raise ValueError("kit must be a non-empty mapping of track → samples")
 
+    for track in kit:
+        if isinstance(track, bool) or not isinstance(track, (int, np.integer)):
+            raise ValueError(f"kit tracks must be integers 0 to {TRACK_COUNT - 1}")
+        if not 0 <= int(track) < TRACK_COUNT:
+            raise ValueError(f"kit tracks must be integers 0 to {TRACK_COUNT - 1}")
     voices = {int(track): _stereo(samples) for track, samples in kit.items()}
     step_s = step_duration_s(tempo, scale)
     tick_s = tick_duration_s(tempo)
@@ -145,6 +189,8 @@ def render(
         loop_origin = loop * loop_frames
         for hit in hits:
             track = int(hit.track)
+            if not 0 <= track < TRACK_COUNT:
+                raise ValueError(f"hit track {track} outside 0..{TRACK_COUNT - 1}")
             if track not in voices:
                 continue
             step = int(hit.step)
