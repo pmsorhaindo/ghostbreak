@@ -232,6 +232,10 @@ function asRecipeDocument(value: unknown): ParsedRecipe {
     if (!isObject(op) || typeof op.op !== "string") {
       return { ok: false, error: "Each op must be an object with an op name." };
     }
+    // The builder has no control for an unknown op and would silently drop it.
+    if (!(RECIPE_OP_ORDER as readonly string[]).includes(op.op)) {
+      return { ok: false, error: `Unknown recipe op "${op.op}".` };
+    }
   }
   return { ok: true, recipe: value as unknown as RecipeDocument };
 }

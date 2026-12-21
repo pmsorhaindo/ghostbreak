@@ -202,6 +202,33 @@ class TestErrorCodes:
         assert "result" in _call(server, _request("generate.bank", {"count": 1}))
 
 
+class TestOutOfRangeNumbers:
+    @pytest.mark.parametrize(
+        "line",
+        [
+            '{"jsonrpc":"2.0","id":1e999,"method":"locks.registry"}',
+            '{"jsonrpc":"2.0","id":1,"method":"pattern.render","params":{"tempo":-1e999}}',
+            '[{"jsonrpc":"2.0","id":1e999,"method":"locks.registry"}]',
+        ],
+    )
+    def test_infinite_number_is_a_parse_error(self, server: RpcServer, line: str) -> None:
+        response = _call(server, line)
+        assert _error(response) == PARSE_ERROR
+        assert response["id"] is None
+
+    def test_server_keeps_serving_afterwards(self, server: RpcServer) -> None:
+        stdin = io.BytesIO(
+            b'{"jsonrpc":"2.0","id":1e999,"method":"nope"}\n'
+            + _request("locks.registry", id=2).encode()
+            + b"\n"
+        )
+        stdout = io.StringIO()
+        assert server.serve(stdin, stdout) == 0
+        responses = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        assert _error(responses[0]) == PARSE_ERROR
+        assert responses[1]["id"] == 2 and "result" in responses[1]
+
+
 class TestBatch:
     def test_batch_returns_array_in_order(self, server: RpcServer) -> None:
         batch = [

@@ -112,6 +112,7 @@ export function renderPlaybackView(ctx: ViewContext): HTMLElement {
       player = ctx.createPlayer(result.sample_rate);
       player.onChange(onState);
       const buffer = await player.load(url, result);
+      if (buffer === null) return;
       playback = result;
       peaks = computePeaks(buffer.getChannelData(0), canvas.width);
       paintResult(result);

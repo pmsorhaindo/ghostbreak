@@ -17,6 +17,8 @@ why) and `-32603` internal error (no detail). The pattern learning methods add
 four application codes from the JSON-RPC server range, listed under
 [Error codes](#error-codes).
 
+`NaN`, `Infinity` and numbers too large for a double (`1e999`) are parse errors.
+
 ## Privacy
 
 - Audio never crosses the pipe. `pattern.render`, `kit.chain_preview` and
@@ -27,7 +29,7 @@ four application codes from the JSON-RPC server range, listed under
 - The pattern ratings log (`--ratings`, default
   `data/private/ratings/pattern-ab.jsonl`) and the learned weights file
   (`--weights`, default `data/private/pattern-weights.json`) are server
-  settings too. No param names a file, and no result returns their location.
+  settings too. No param names either file, and no result returns their location.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
   Path-like strings (the `audition.ratings.is_path_like` rule that

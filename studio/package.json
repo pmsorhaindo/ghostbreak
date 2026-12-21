@@ -5,6 +5,9 @@
   "description": "Electron studio app for Ghostbreak. All planning and audio building stays in the ghostbreak-rpc Python sidecar.",
   "license": "MIT",
   "main": "dist/cjs/main/main.js",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",

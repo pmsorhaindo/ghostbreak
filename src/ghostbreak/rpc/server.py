@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -117,7 +118,9 @@ class RpcServer:
 
         try:
             text = line.decode("utf-8") if isinstance(line, bytes) else line
-            message = json.loads(text, parse_constant=_reject_constant)
+            message = json.loads(
+                text, parse_constant=_reject_constant, parse_float=_finite_float
+            )
         except (UnicodeDecodeError, ValueError, RecursionError):
             _emit(logging.WARNING, "parse error", code=PARSE_ERROR)
             return _dump(_error_response(None, RpcError(PARSE_ERROR)))
@@ -211,6 +214,15 @@ class RpcServer:
 
 def _reject_constant(name: str) -> Any:
     raise ValueError(f"{name} is not valid JSON")
+
+
+def _finite_float(text: str) -> float:
+    """Refuse ``1e999``: it parses to ``inf``, which no response can encode."""
+
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("number is out of range")
+    return value
 
 
 def _valid_id(value: Any) -> bool:
