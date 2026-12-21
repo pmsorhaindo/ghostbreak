@@ -183,6 +183,11 @@ ghostbreak-learn   # reads data/private/ratings/kit-ab.jsonl
 linear preference term to the folklore score; with no file, scoring is
 unchanged.
 
+The model, fit and weights document live in the shared
+`ghostbreak.learning.bt` core (#104); `kits/preferences.py` is the kit
+adapter. Weights files carry a `"space"` field (`"kit"` here); files written
+before it existed load as `"kit"`.
+
 ### Privacy and #36
 
 Weights are numeric coefficients plus fit metadata only — no paths and no

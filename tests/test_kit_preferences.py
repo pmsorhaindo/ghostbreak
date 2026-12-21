@@ -518,3 +518,27 @@ def test_standardise_difference_uses_calibration_iqr() -> None:
 
 def test_default_weights_file_constant() -> None:
     assert WEIGHTS_FILE.as_posix() == "data/private/kit-weights.json"
+
+
+def test_kit_weights_record_space_and_load_legacy_without_it(tmp_path: Path) -> None:
+    result = FitResult(
+        weights=default_prior(),
+        sample_count=0,
+        held_out_accuracy=None,
+        consistency=None,
+        rejected_count=0,
+        lambda_=1.0,
+        log_version=1,
+        calibration_version=CALIBRATION_VERSION,
+        prior_version=1,
+        feature_schema_version=FEATURE_SCHEMA_VERSION,
+    )
+    out = save_weights(result, tmp_path / "kit-weights.json")
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["space"] == "kit"
+
+    del payload["space"]
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_weights(legacy) == default_prior()
+    assert validate_weights_payload(payload)["space"] == "kit"
