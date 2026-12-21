@@ -58,6 +58,8 @@ class PreferencesSchemaError(ValueError):
 
 
 KIT_SPACE_NAME = "kit"
+_PATTERN_RATINGS_DEFAULT = "data/private/ratings/pattern-ab.jsonl"
+_PATTERN_WEIGHTS_DEFAULT = "data/private/pattern-weights.json"
 
 
 def kit_space() -> bt.FeatureSpace:
@@ -290,26 +292,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="ghostbreak-learn",
         description=(
             "Fit private Bradley–Terry kit-scoring weights from "
-            "data/private/ratings/kit-ab.jsonl (#84)."
+            "data/private/ratings/kit-ab.jsonl (#84); with --space pattern, "
+            "pattern-scoring weights from data/private/ratings/pattern-ab.jsonl "
+            "(#104)."
         ),
+    )
+    parser.add_argument(
+        "--space",
+        choices=(KIT_SPACE_NAME, "pattern"),
+        default=KIT_SPACE_NAME,
+        help="preference space to fit (default kit)",
     )
     parser.add_argument(
         "--log",
         type=Path,
-        default=RATINGS_FILE,
-        help=f"ratings JSONL (default {RATINGS_FILE})",
+        default=None,
+        help=f"ratings JSONL (default {RATINGS_FILE}; pattern: {_PATTERN_RATINGS_DEFAULT})",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=WEIGHTS_FILE,
-        help=f"weights JSON (default {WEIGHTS_FILE})",
+        default=None,
+        help=f"weights JSON (default {WEIGHTS_FILE}; pattern: {_PATTERN_WEIGHTS_DEFAULT})",
     )
     parser.add_argument(
         "--calibration",
         type=Path,
-        default=DEFAULT_CALIBRATION,
-        help=f"frozen calibration JSON (default {DEFAULT_CALIBRATION})",
+        default=None,
+        help=f"frozen calibration JSON, kit only (default {DEFAULT_CALIBRATION})",
     )
     parser.add_argument(
         "--prior",
@@ -317,7 +327,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="optional JSON object of prior weights (default: zeros)",
     )
+    parser.add_argument(
+        "--top",
+        type=int,
+        default=None,
+        help="pattern only: weights to list per sign (default 5)",
+    )
+    parser.add_argument(
+        "--skip-corrupt",
+        action="store_true",
+        help="pattern only: ignore corrupt log lines instead of failing",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.space == "pattern":
+        if args.calibration is not None:
+            parser.error("--calibration is only used with --space kit")
+        if args.top is not None and args.top < 1:
+            parser.error("--top must be at least 1")
+        from ghostbreak.patterns.learn import DEFAULT_TOP, run
+
+        return run(
+            log=args.log,
+            output=args.output,
+            prior_path=args.prior,
+            top=DEFAULT_TOP if args.top is None else args.top,
+            skip_corrupt=args.skip_corrupt,
+        )
+    if args.top is not None:
+        parser.error("--top is only used with --space pattern")
+    if args.skip_corrupt:
+        parser.error("--skip-corrupt is only used with --space pattern")
+    if args.log is None:
+        args.log = RATINGS_FILE
+    if args.output is None:
+        args.output = WEIGHTS_FILE
+    if args.calibration is None:
+        args.calibration = DEFAULT_CALIBRATION
 
     prior: Mapping[str, float] | None = None
     if args.prior is not None:
