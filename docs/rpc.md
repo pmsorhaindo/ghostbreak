@@ -188,6 +188,11 @@ covers every invalid input; the detail is for the developer and is never
 logged. Logs hold the method name, id, code and timing only, so a hit name,
 kit name or result path never reaches stderr.
 
+The Electron app in [`studio/`](../studio/README.md) is the first client of
+`kit.layout` and `kit.chain_preview`. Its tests run the real sidecar and keep
+fixtures of both results, so a change to either wire format fails the studio CI
+job until `UPDATE_FIXTURES=1` regenerates them.
+
 ## Golden fixtures
 
 `tests/fixtures/render-golden/*.json` pair `pattern.render` params with the

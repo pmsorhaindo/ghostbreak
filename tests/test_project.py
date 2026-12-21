@@ -523,7 +523,7 @@ def test_failed_import_removes_the_set_it_created(tmp_path: Path) -> None:
 def test_no_personal_paths_or_work_fixtures() -> None:
     root = Path(__file__).resolve().parents[1]
     banned = (b"/Users" + b"/", b"/home" + b"/", b"Octatrack" + b"Backups")
-    skip = {".git", ".venv", "__pycache__", ".pytest_cache"}
+    skip = {".git", ".venv", "__pycache__", ".pytest_cache", "node_modules", "dist"}
     for path in root.rglob("*"):
         if not path.is_file() or skip.intersection(path.parts):
             continue

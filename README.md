@@ -4,6 +4,8 @@ Ghostbreak generates fresh drum breaks as Elektron Octatrack projects, as a rhyt
 
 `ghostbreak-index "<pool>"` builds a [private one-shot index](docs/sample-index.md) from folder and file names, with optional label corrections.
 
+The [Electron studio app](studio/README.md) (`studio/`) is a UI over the `ghostbreak-rpc` sidecar. It has a layout planner and slice playback view so far.
+
 The sample importer writes 44.1 kHz copies into a set's `AUDIO` pool and leaves sources untouched. See [`docs/sample-import.md`](docs/sample-import.md). The milestone-1 project writer puts those copies on three Flex tracks in one 4-bar break. See [`docs/project-writer.md`](docs/project-writer.md).
 
 ## What it is meant to do

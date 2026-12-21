@@ -1,0 +1,22 @@
+{
+  "name": "ghostbreak-studio",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Electron studio app for Ghostbreak. All planning and audio building stays in the ghostbreak-rpc Python sidecar.",
+  "license": "MIT",
+  "main": "dist/cjs/main/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "start": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "^45.0.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}
