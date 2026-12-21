@@ -44,6 +44,10 @@ def _offsets(patterns: list[Break], seed: int = 7) -> list[dict[tuple[int, int],
     ]
 
 
+def micro_has_offsets(micro: list[dict[tuple[int, int], int]]) -> bool:
+    return any(offsets for offsets in micro)
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -144,15 +148,23 @@ class TestRoundTrip:
 class TestWriterOutput:
     def test_unchanged_golden_bytes(self) -> None:
         patterns = _bank()
-        bank = _break_bank(172, [p.hits for p in patterns], SLOTS, micro=_offsets(patterns))
-        assert _sha(bank) == GOLDEN_BANK_WITH_GROOVE
-        plain = _break_bank(172, [p.hits for p in patterns], SLOTS)
+        hits = [p.hits for p in patterns]
+        micro = _offsets(patterns)
+        assert micro_has_offsets(micro)
+        opted_in = _break_bank(172, hits, SLOTS, micro=micro, micro_timing=True)
+        assert _sha(opted_in) == GOLDEN_BANK_WITH_GROOVE
+        plain = _break_bank(172, hits, SLOTS)
         assert _sha(plain) == GOLDEN_BANK_NO_GROOVE
+        gated_off = _break_bank(172, hits, SLOTS, micro=micro)
+        assert gated_off == plain
 
-    def test_bank_from_documents_is_byte_identical(self) -> None:
+    @pytest.mark.parametrize("micro_timing", [False, True])
+    def test_bank_from_documents_is_byte_identical(self, micro_timing: bool) -> None:
         patterns = _bank()
         micro = _offsets(patterns)
-        original = _break_bank(172, [p.hits for p in patterns], SLOTS, micro=micro)
+        original = _break_bank(
+            172, [p.hits for p in patterns], SLOTS, micro=micro, micro_timing=micro_timing
+        )
 
         docs = [
             PatternDocument.from_json(PatternDocument.from_break(p, m).to_json())
@@ -163,8 +175,11 @@ class TestWriterOutput:
             [d.to_break().hits for d in docs],
             SLOTS,
             micro=[d.offsets() for d in docs],
+            micro_timing=micro_timing,
         )
         assert rebuilt == original
+        golden = GOLDEN_BANK_WITH_GROOVE if micro_timing else GOLDEN_BANK_NO_GROOVE
+        assert _sha(rebuilt) == golden
 
     def test_milestone_break_bank_is_byte_identical(self) -> None:
         brk = Break("jungle", 165, four_bar_break())
