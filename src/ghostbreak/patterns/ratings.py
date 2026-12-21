@@ -536,9 +536,10 @@ def fit_pattern_preferences(
 
     ``ratings`` is a log path, a :class:`PatternRatingStore`, or an iterable of
     :class:`AuditionPair` and stored records. Skips are counted in
-    ``rejected_count``. No ratings return exactly the prior. Records made
-    under another feature or calibration version are still fitted (the
-    features are recomputed from their snapshots) and noted in ``warnings``.
+    ``rejected_count``. No ratings return exactly the prior. Features are
+    always recomputed from the stored snapshots with the current extractor, so
+    records made under another feature or calibration version are still
+    fitted; the stored version fields are provenance only.
     """
 
     pairs = _coerce_pairs(ratings)
