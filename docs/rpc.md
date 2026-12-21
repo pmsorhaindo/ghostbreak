@@ -48,8 +48,16 @@ A synthetic kit spec (no paths) is
 Every key is optional. The default maps tracks 0 to 3 to `kick`, `snare`,
 `closed_hat` and `rim`. Families come from `ghostbreak.samples.synth`.
 
-`lock_registry(entries)` accepts any iterable of `LockEntry`, so a later
-`lockspec` module can supply its own table in the same shape.
+`locks.registry` is built from [`project/lockspec.py`](../src/ghostbreak/project/lockspec.py),
+the evidence-graded `KNOWN` / `INFERRED` / `UNKNOWN` map of lock indices 0 to 31
+transcribed from [`research/parameter-locks.md`](research/parameter-locks.md).
+`record` also carries the hardware-known layout facts (`base` 98, `stride` 32,
+`unlocked` 255, `trig_mask_offset` 9, `sample_lock_index` 31 stored as `slot - 1`).
+`tests/test_lockspec.py` fails if the doc table and `lockspec.py` drift apart.
+The registry is metadata only and does not change the writer or preflight.
+
+`lock_registry(entries)` accepts any iterable of `LockEntry`, so another
+table can be supplied in the same shape.
 
 ## Golden fixtures
 

@@ -5,6 +5,7 @@ Keep AMP VOL at 15 as a writer assumption. Wait for Michael's single-save sessio
 Compare all 32 bytes to find each control, test combined locks and check whether default-valued locks survive.
 For steps 1–64 the record starts at `audio track + 98 + 32 × (step − 1)`. Indices start at 0. `0xFF` means unlocked.
 Ranges below describe the controls. W means writer notes, M the manual, H the #6 hardware report and F the format notes.
+The table is mirrored in [lockspec.py](../../src/ghostbreak/project/lockspec.py) and served over RPC `locks.registry` ([rpc.md](../rpc.md)). A test keeps both in step, so edit them together.
 
 | Index | Page | Parameter (FX examples by type) | Status | Source | Manual range or unit |
 | ---: | --- | --- | --- | --- | --- |

@@ -3,8 +3,9 @@
 Each entry says which byte of the 32-byte step record a control is believed
 to use and how much evidence backs that: ``known`` (seen on hardware),
 ``inferred`` (writer layout and manual order) or ``unknown``. ``lock_registry``
-returns plain JSON data. A later ``lockspec`` module can supply its own
-entries to :func:`lock_registry` without changing the shape.
+returns plain JSON data. The evidence columns come from
+:mod:`ghostbreak.project.lockspec`; :func:`lock_registry` also accepts any
+other iterable of :class:`LockEntry` without changing the shape.
 """
 
 from __future__ import annotations
@@ -13,12 +14,18 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ghostbreak.project.bank import PLOCK_BASE, PLOCK_STRIDE, PLOCK_STEPS
-from ghostbreak.project.plocks import PLOCK_DISABLED
+from ghostbreak.project.lockspec import (
+    DOC_PATH,
+    LOCK_INDEX_COUNT,
+    LOCK_SPECS,
+    LockSpec,
+    LockStatus,
+    record_facts,
+)
 
 REGISTRY_SCHEMA = "ghostbreak.locks/1"
-SOURCE_DOC = "docs/research/parameter-locks.md"
-STATUSES = ("known", "inferred", "unknown")
+SOURCE_DOC = DOC_PATH
+STATUSES = tuple(status.value for status in LockStatus)
 WRITER_SUPPORT = ("raw-plock", "velocity", "sample-lock", "none")
 
 
@@ -37,7 +44,7 @@ class LockEntry:
     document_field: str = "locks"
 
     def __post_init__(self) -> None:
-        if not 0 <= self.index < PLOCK_STRIDE:
+        if not 0 <= self.index < LOCK_INDEX_COUNT:
             raise ValueError("lock index must be within the step record")
         if self.status not in STATUSES:
             raise ValueError(f"status must be one of {STATUSES}")
@@ -60,68 +67,65 @@ class LockEntry:
         }
 
 
-def _inferred(
-    index: int, key: str, page: str, label: str, source: str, rng: str, **kw: Any
-) -> LockEntry:
-    return LockEntry(index, key, page, label, "inferred", source, rng, **kw)
+# Tooling bindings per index: (``Step.locks`` key, writer support, document
+# field). The evidence columns come from ``lockspec``. These bindings describe
+# what the current writer does and are not part of the research table.
+_BINDINGS: dict[int, tuple[str, str, str]] = {
+    0: ("ptch", "raw-plock", "locks"),
+    1: ("strt", "raw-plock", "locks"),
+    2: ("len", "raw-plock", "locks"),
+    3: ("rate", "raw-plock", "locks"),
+    4: ("rtrg", "raw-plock", "locks"),
+    5: ("rtim", "raw-plock", "locks"),
+    6: ("spd1", "raw-plock", "locks"),
+    7: ("spd2", "raw-plock", "locks"),
+    8: ("spd3", "raw-plock", "locks"),
+    9: ("dep1", "raw-plock", "locks"),
+    10: ("dep2", "raw-plock", "locks"),
+    11: ("dep3", "raw-plock", "locks"),
+    12: ("atk", "raw-plock", "locks"),
+    13: ("hold", "raw-plock", "locks"),
+    14: ("rel", "raw-plock", "locks"),
+    15: ("vol", "velocity", "locks"),
+    16: ("bal", "raw-plock", "locks"),
+    17: ("amp_n_a", "raw-plock", "locks"),
+    18: ("fx1_a", "raw-plock", "locks"),
+    19: ("fx1_b", "raw-plock", "locks"),
+    20: ("fx1_c", "raw-plock", "locks"),
+    21: ("fx1_d", "raw-plock", "locks"),
+    22: ("fx1_e", "raw-plock", "locks"),
+    23: ("fx1_f", "raw-plock", "locks"),
+    24: ("fx2_a", "raw-plock", "locks"),
+    25: ("fx2_b", "raw-plock", "locks"),
+    26: ("fx2_c", "raw-plock", "locks"),
+    27: ("fx2_d", "raw-plock", "locks"),
+    28: ("fx2_e", "raw-plock", "locks"),
+    29: ("fx2_f", "raw-plock", "locks"),
+    30: ("static_slot", "none", "locks"),
+    31: ("sample_lock", "sample-lock", "sample_lock"),
+}
+
+# The writer's own 0-64 convention for VOL; the research doc lists the range as
+# unknown because no VOL lock has been captured.
+_RANGE_OVERRIDES = {15: "0-64 written, 64 = 0 dB assumed"}
 
 
-def _unknown(
-    index: int,
-    key: str,
-    page: str,
-    label: str,
-    source: str,
-    rng: str = "unknown",
-    **kw: Any,
-) -> LockEntry:
-    return LockEntry(index, key, page, label, "unknown", source, rng, **kw)
+def entry_from_spec(spec: LockSpec) -> LockEntry:
+    key, writer, document_field = _BINDINGS[spec.index]
+    return LockEntry(
+        spec.index,
+        key,
+        spec.page,
+        spec.parameter,
+        spec.status.value,
+        spec.source,
+        _RANGE_OVERRIDES.get(spec.index, spec.range),
+        writer=writer,
+        document_field=document_field,
+    )
 
 
-LOCK_ENTRIES: tuple[LockEntry, ...] = (
-    _inferred(0, "ptch", "Flex SRC", "PTCH", "W, M A.2", "±1 octave, integer semitones"),
-    _inferred(1, "strt", "Flex SRC", "STRT", "W, M A.2, M 13.2.2", "linear start, range unknown, or SL1-SL64"),
-    _inferred(2, "len", "Flex SRC", "LEN", "W, M A.2", "slices or time, range unknown"),
-    _inferred(3, "rate", "Flex SRC", "RATE", "W, M A.2", "negative reverses, zero stops, limits unknown"),
-    _inferred(4, "rtrg", "Flex SRC", "RTRG", "W, M A.2", "retrigs, range unknown"),
-    _inferred(5, "rtim", "Flex SRC", "RTIM", "W, M A.2", "sequencer steps, range unknown"),
-    _inferred(6, "spd1", "LFO", "SPD1", "W, M 11.4.7", "tempo-synced, range unknown"),
-    _inferred(7, "spd2", "LFO", "SPD2", "W, M 11.4.7", "tempo-synced, range unknown"),
-    _inferred(8, "spd3", "LFO", "SPD3", "W, M 11.4.7", "tempo-synced, range unknown"),
-    _inferred(9, "dep1", "LFO", "DEP1", "W, M 11.4.8", "127 allows full excursion, limits unknown"),
-    _inferred(10, "dep2", "LFO", "DEP2", "W, M 11.4.8", "127 allows full excursion, limits unknown"),
-    _inferred(11, "dep3", "LFO", "DEP3", "W, M 11.4.8", "127 allows full excursion, limits unknown"),
-    _inferred(12, "atk", "AMP", "ATK", "W, M 11.4.5", "time, unit unknown"),
-    _inferred(13, "hold", "AMP", "HOLD", "W, M 11.4.5", "steps by default, infinite available"),
-    _inferred(14, "rel", "AMP", "REL", "W, M 11.4.5", "time, unit unknown"),
-    _inferred(15, "vol", "AMP", "VOL (writer-assumed)", "W, M 11.4.5", "0-64 written, 64 = 0 dB assumed", writer="velocity"),
-    _inferred(16, "bal", "AMP", "BAL", "W, M 11.4.5", "unknown"),
-    _unknown(17, "amp_n_a", "AMP", "N/A (XVOL is scene-only)", "W, M 11.4.5, M C.7"),
-    _unknown(18, "fx1_a", "FX1", "Filter A (BASE)", "M B.2, C.7"),
-    _unknown(19, "fx1_b", "FX1", "Filter B (WIDTH)", "M B.2, C.7"),
-    _unknown(20, "fx1_c", "FX1", "Filter C (Q)", "M B.2, C.7"),
-    _unknown(21, "fx1_d", "FX1", "Filter D (DEPTH)", "M B.2, C.7", "negative inverts, limits unknown"),
-    _unknown(22, "fx1_e", "FX1", "Filter E (ATK)", "M B.2, C.7", "time, unit unknown"),
-    _unknown(23, "fx1_f", "FX1", "Filter F (DEC)", "M B.2, C.7", "time, unit unknown"),
-    _unknown(24, "fx2_a", "FX2", "Delay A (TIME)", "M B.12, C.7", "synced, 256th notes (table 1-128)"),
-    _unknown(25, "fx2_b", "FX2", "Delay B (FB)", "M B.12, C.7"),
-    _unknown(26, "fx2_c", "FX2", "Delay C (VOL)", "M B.12, C.7"),
-    _unknown(27, "fx2_d", "FX2", "Delay D (BASE)", "M B.12, C.7"),
-    _unknown(28, "fx2_e", "FX2", "Delay E (WDTH)", "M B.12, C.7"),
-    _unknown(29, "fx2_f", "FX2", "Delay F (SEND)", "M B.12, C.7"),
-    _unknown(30, "static_slot", "Sample", "Static slot? (unconfirmed, stayed FF on Flex)", "F 12, H", writer="none"),
-    LockEntry(
-        31,
-        "sample_lock",
-        "Sample",
-        "Flex sample lock",
-        "known",
-        "H, M 8, 12.6",
-        "Flex sample slots 1-128, stored as slot - 1",
-        writer="sample-lock",
-        document_field="sample_lock",
-    ),
-)
+LOCK_ENTRIES: tuple[LockEntry, ...] = tuple(entry_from_spec(spec) for spec in LOCK_SPECS)
 
 
 def lock_registry(entries: Iterable[LockEntry] | None = None) -> dict[str, Any]:
@@ -138,12 +142,7 @@ def lock_registry(entries: Iterable[LockEntry] | None = None) -> dict[str, Any]:
     return {
         "schema": REGISTRY_SCHEMA,
         "source": SOURCE_DOC,
-        "record": {
-            "base": PLOCK_BASE,
-            "stride": PLOCK_STRIDE,
-            "steps": PLOCK_STEPS,
-            "unlocked": PLOCK_DISABLED,
-        },
+        "record": record_facts(),
         "statuses": list(STATUSES),
         "counts": {
             status: sum(1 for item in ordered if item.status == status)
