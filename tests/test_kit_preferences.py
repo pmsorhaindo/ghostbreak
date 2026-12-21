@@ -14,6 +14,7 @@ from ghostbreak.audition.features import feature_keys
 from ghostbreak.audition.ratings import is_path_like
 from ghostbreak.kits import build_kits, load_preset
 from ghostbreak.kits.preferences import (
+    DEGENERATE_FEATURES_WARNING,
     FEATURE_SCHEMA_VERSION,
     FitResult,
     PreferencesSchemaError,
@@ -465,6 +466,44 @@ def test_cli_writes_private_weights(tmp_path: Path) -> None:
     assert out.is_file()
     payload = json.loads(out.read_text(encoding="utf-8"))
     validate_weights_payload(payload)
+
+
+def test_all_zero_feature_differences_warn(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    dim = len(feature_keys())
+    log_path = _write_log(
+        tmp_path / "zeros.jsonl",
+        [
+            _base_record(kit_a="a" * 64, kit_b="b" * 64, vote="1", delta=[0.0] * dim),
+            _base_record(kit_a="a" * 64, kit_b="c" * 64, vote="2", delta=[0.0] * dim),
+        ],
+    )
+    result = fit(log_path, calibration=_calibration())
+    assert DEGENERATE_FEATURES_WARNING in result.warnings
+    assert all(value == 0.0 for value in result.weights.values())
+
+    cal_path = tmp_path / "calibration.json"
+    cal_path.write_text(json.dumps(_calibration()), encoding="utf-8")
+    out = tmp_path / "data" / "private" / "kit-weights.json"
+    code = learn_main(
+        ["--log", str(log_path), "--output", str(out), "--calibration", str(cal_path)]
+    )
+    assert code == 0
+    assert "all zeros" in capsys.readouterr().err
+
+
+def test_some_nonzero_feature_difference_does_not_warn(tmp_path: Path) -> None:
+    dim = len(feature_keys())
+    log_path = _write_log(
+        tmp_path / "mixed.jsonl",
+        [
+            _base_record(kit_a="a" * 64, kit_b="b" * 64, vote="1", delta=[0.0] * dim),
+            _base_record(
+                kit_a="a" * 64, kit_b="c" * 64, vote="2", delta=[0.3] + [0.0] * (dim - 1)
+            ),
+        ],
+    )
+    result = fit(log_path, calibration=_calibration())
+    assert DEGENERATE_FEATURES_WARNING not in result.warnings
 
 
 def test_standardise_difference_uses_calibration_iqr() -> None:

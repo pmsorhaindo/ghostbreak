@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import time
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from ghostbreak.audition import (
     validate_rating,
     velocity_to_gain_approximate,
 )
+from ghostbreak.audition import cli as audition_cli
 from ghostbreak.audition.cli import main as audition_main
 from ghostbreak.audition.features import FEATURE_FIELDS
 from ghostbreak.audition.render import FADE_S, amp_vol_to_gain_approximate
@@ -207,6 +209,91 @@ def test_cli_mocked_stdin_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyP
         record = validate_rating(json.loads(line))
         assert record["vote"] in {"1", "2", "t", "x"}
         assert "/" not in json.dumps(record)
+
+
+def _cli_records(tmp_path: Path) -> list[dict]:
+    ratings = tmp_path / "data" / "private" / "ratings" / "kit-ab.jsonl"
+    return [
+        validate_rating(json.loads(line))
+        for line in ratings.read_text(encoding="utf-8").strip().splitlines()
+    ]
+
+
+def test_cli_synthetic_logs_nonzero_feature_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    answers = iter(["1", ""] * 4)
+    code = audition_main(
+        ["--seed", "11", "--pairs", "3", "--synthetic", "--session-root", str(tmp_path / "s")],
+        input_fn=lambda prompt: next(answers),
+    )
+    assert code == 0
+    records = _cli_records(tmp_path)
+    assert len(records) == 4
+    for record in records:
+        assert record["kit_a_id"] != record["kit_b_id"]
+        assert any(value != 0.0 for value in record["feature_difference"])
+
+
+def _nested_row(digest: str, scale: float) -> dict:
+    return {
+        "sha256": digest,
+        "timbre": {field: scale * (i + 1) for i, field in enumerate(FEATURE_FIELDS[:11])},
+        "envelope": {"decay_20db_s": scale * 0.1, "decay_40db_s": scale * 0.2},
+    }
+
+
+def test_cli_features_file_feeds_ratings_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    kits = [_kit(seed=1), _kit(seed=2)]
+    rows = [
+        _nested_row(entry.sha256, scale=float(kit.seed))
+        for kit in kits
+        for entry in kit.core.values()
+    ]
+    features = tmp_path / "features.json"
+    features.write_text(json.dumps({"rows": rows}), encoding="utf-8")
+    args = argparse.Namespace(
+        seed=3, pairs=1, kits=["one", "two"], pool=tmp_path, synthetic=False,
+        style="jungle", bpm=None, scale="1X", bars=1, features=features,
+    )
+    by_name = dict(zip(("one", "two"), kits, strict=True))
+    monkeypatch.setattr(audition_cli, "load_kit", by_name.__getitem__)
+    monkeypatch.setattr(
+        audition_cli, "_load_kit_voices", lambda kit, pool: {0: _click(), 1: _click(), 2: _click()}
+    )
+    (pair,) = audition_cli._build_pairs(args)
+    assert pair.features_by_sha is not None
+    diff = feature_difference(pair.kit_a, pair.kit_b, pair.features_by_sha)
+    assert any(value != 0.0 for value in diff)
+    # kick centroid: kit_a scale vs kit_b scale on the first descriptor.
+    expected = float(pair.kit_a.seed) - float(pair.kit_b.seed)
+    assert diff[0] == pytest.approx(expected)
+    # nested envelope fields are read too (decay_20db_s is field index 11).
+    assert diff[11] == pytest.approx(0.1 * expected)
+
+
+def test_cli_missing_features_file_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    kits = {"one": _kit(seed=1), "two": _kit(seed=2)}
+    monkeypatch.setattr(audition_cli, "load_kit", kits.__getitem__)
+    monkeypatch.setattr(
+        audition_cli, "_load_kit_voices", lambda kit, pool: {0: _click()}
+    )
+    code = audition_main(
+        [
+            "--seed", "3", "--pairs", "1", "--kits", "one", "two",
+            "--pool", str(tmp_path), "--features", str(tmp_path / "absent.json"),
+            "--export-only", "--session-root", str(tmp_path / "s"),
+        ]
+    )
+    assert code == 2
+    assert "feature cache not found" in capsys.readouterr().err
 
 
 def test_votes_and_tags_valid_and_unknown_rejected(tmp_path: Path) -> None:
