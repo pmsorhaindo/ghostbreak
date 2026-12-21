@@ -60,6 +60,33 @@ A plan that does not fit is returned, not raised, with `fits=False` and an
 error issue, so the report can show by how much. Invalid inputs raise
 `LayoutError`.
 
+## Recipe-processed hits
+
+A hit can be imported through a sample-processing
+[recipe](sample-import.md#recipes-105-f5-c-f5-d-f5-e-f5-f-f5-g) (#105, F5-G).
+`HitSpec` has two optional fields for it, `recipe` (the recipe's canonical JSON)
+and `source_frames` (its 44.1 kHz frames before the recipe), given together.
+`frames` is then what the recipe leaves (`Recipe.output_shape`). The spec
+refuses a size the recipe cannot produce: exactly that many frames when the
+recipe's length is known (`pitch_resample`, `pad_leading`, the filters and
+gains), at most that many when a trim or mono fold makes it depend on the audio.
+
+- The same source under two recipes, or with and without one, is two hits and
+  takes two slots (or two slices). Give them different `hit_id` values;
+  `kit_spec_from_manifest` uses `<path>#<recipe slug>`.
+- Slots and Flex RAM use the processed `frames`, so a pitch-down costs more RAM
+  than the plain hit and a pitch-up less. Under `"chain"` the variants pack
+  like any other hits.
+- `kit_spec_from_manifest` reads each entry's `flags.recipe`. An entry without
+  one is planned exactly as before, and trim, fold and short-name flags alone
+  change nothing.
+- `KitBudget.recipe_hits` and `SlotBudgetReport.recipe_hit_count` count the
+  recipe-processed hits. Like the two `HitSpec` fields they are left out of the
+  JSON when unset or zero, so a plan without recipes serialises byte for byte as
+  it did, and keeps its `plan_id`.
+
+The planner only counts; no writer applies a recipe to a kit yet.
+
 ## Issues
 
 | Code | Severity | Meaning |
@@ -69,6 +96,8 @@ error issue, so the report can show by how much. Invalid inputs raise
 | `non-standard-rate` | warning | A hit is not 44.1 kHz. The importer resamples; plan with post-import frames. |
 | `mixed-core-roles` | warning | Kits differ in core roles. `plan_kit_banks` would reject the set. |
 | `static-slices-unverified` | warning | Chain layout on Static slots. |
+| `recipe-variants` | info | A source is imported under more than one recipe, so each variant takes its own slot. |
+| `recipe-size-bound` | info | A recipe-processed hit uses a trim or mono fold, so its planned frames, and the RAM estimate, are an upper bound. |
 | `no-perc` | info | A kick, snare and hat kit without perc. Track 4 has no default sample and its trigs are skipped. |
 | `chain-unverified` | info | Every chain plan. Nothing can write it yet. |
 | `slots-exceeded` | error | More than 128 slots of the chosen type. |

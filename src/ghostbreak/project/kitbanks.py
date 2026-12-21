@@ -37,6 +37,7 @@ from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.audio import probe
 from ghostbreak.samples.index import DEFAULT_INDEX
 from ghostbreak.samples.process import short_names as allocate_short_names
+from ghostbreak.samples.recipe import Recipe
 from ghostbreak.samples.resample import TARGET_RATE
 from ghostbreak.samples.selection import (
     _import_sources,
@@ -414,6 +415,7 @@ def _check_budgets_for_pool(
     source_pool: str | Path,
     *,
     budget_mb: float,
+    recipe: Recipe | None = None,
 ) -> FlexRamEstimate:
     root = Path(source_pool).resolve()
     # Reuse #74 pool-boundary checks: refuse escapes before probing.
@@ -423,14 +425,21 @@ def _check_budgets_for_pool(
     if any(not source.is_file() for source in absolute):
         missing = next(source for source in absolute if not source.is_file())
         raise ValueError(f"sample does not exist: {missing}")
-    frame_channels = [_estimate_imported_size(source) for source in absolute]
+    frame_channels = [_estimate_imported_size(source, recipe) for source in absolute]
     return check_pre_import_budgets(
         len(relative_paths), frame_channels, budget_mb=budget_mb
     )
 
 
-def _estimate_imported_size(source: Path) -> tuple[int, int]:
-    """Predict post-import frames/channels for Flex RAM (44.1 kHz PCM)."""
+def _estimate_imported_size(
+    source: Path, recipe: Recipe | None = None
+) -> tuple[int, int]:
+    """Predict post-import frames/channels for Flex RAM (44.1 kHz PCM).
+
+    With a ``recipe`` the frames are those it leaves, or at most that many when
+    a trim or mono fold makes the size depend on the audio, so the estimate
+    never undercounts. ``None`` predicts the plain import, as before.
+    """
 
     info = probe(source)
     if info.frames < 1:
@@ -441,6 +450,8 @@ def _estimate_imported_size(source: Path) -> tuple[int, int]:
         frames = info.frames
     else:
         frames = max(1, int(round(info.frames * TARGET_RATE / info.sample_rate)))
+    if recipe is not None:
+        frames = recipe.output_shape(frames, info.channels).frames
     return frames, info.channels
 
 
@@ -450,8 +461,12 @@ def _import_sharded(
     audio_dir: str | Path,
     *,
     short_names: bool,
+    recipe: Recipe | None = None,
 ) -> tuple[tuple[ImportedSample, ...], dict[tuple[int, Path], int]]:
-    """Import each kit into ``AUDIO/kitNN/``, sharding folders at 1,024 entries."""
+    """Import each kit into ``AUDIO/kitNN/``, sharding folders at 1,024 entries.
+
+    ``recipe`` processes every file in the batch; ``None`` is the plain import.
+    """
 
     root = Path(source_pool).resolve()
     audio = Path(audio_dir)
@@ -494,6 +509,7 @@ def _import_sharded(
                 [stem for _, stem in batch],
                 root,
                 folder,
+                recipe,
             )
             for path, sample in zip((p for p, _ in batch), imported, strict=True):
                 slot = len(copies) + 1
@@ -525,14 +541,19 @@ def _import_named_batch(
     stems: Sequence[str | None],
     source_root: Path,
     dest_dir: Path,
+    recipe: Recipe | None = None,
 ) -> tuple[ImportedSample, ...]:
-    """Import sources into ``dest_dir``, optionally forcing short pool names."""
+    """Import sources into ``dest_dir``, optionally forcing short pool names.
+
+    Short stems are final, so a recipe imported under them gets the
+    ``short_names`` op and adds no name tag (the display key has no room).
+    """
 
     sources = [source_root / path for path in relative_paths]
     if any(not source.resolve().is_relative_to(source_root) for source in sources):
         raise ValueError("indexed source resolves outside the source pool")
     if all(stem is None for stem in stems):
-        return _import_sources(relative_paths, source_root, dest_dir)
+        return _import_sources(relative_paths, source_root, dest_dir, recipe)
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -550,7 +571,8 @@ def _import_named_batch(
         # relative names are the short stems, still outside AUDIO.
         staged_root = Path(tmp)
         relative = [path.relative_to(staged_root) for path in staged]
-        return _import_sources(relative, staged_root, dest_dir)
+        staged_recipe = None if recipe is None else recipe.with_short_names()
+        return _import_sources(relative, staged_root, dest_dir, staged_recipe)
 
 
 def _variant_path_for_hit(

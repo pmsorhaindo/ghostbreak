@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
-from typing import Sequence
+from dataclasses import asdict, dataclass, fields
+from typing import Any, ClassVar, Mapping, Sequence
 
 import numpy as np
 from scipy.ndimage import maximum_filter1d
@@ -95,6 +95,44 @@ class ProcessingRecord:
     display_key: str | None = None
     source_name: str | None = None
 
+    # Recipe provenance (F5-G) is a real field only on ``DspProcessingRecord``.
+    # Plain records have none, so ``asdict`` of a flag-only import keeps the
+    # shape it had before recipes were named; these read as ``None`` there.
+    recipe_name: ClassVar[str | None] = None
+    recipe_fingerprint: ClassVar[str | None] = None
+    recipe_json: ClassVar[str | None] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Every field as plain JSON types. ``from_dict`` rebuilds an equal record."""
+
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, document: Mapping[str, Any]) -> ProcessingRecord:
+        """Rebuild a record from ``to_dict`` output, refusing unknown keys.
+
+        A document with only the base keys is a plain ``ProcessingRecord``; one
+        with any DSP or provenance key is a ``DspProcessingRecord``, which
+        must carry every DSP key. The provenance keys may be absent, as in a
+        record written before recipes were named; they then read as ``None``.
+        """
+
+        if not isinstance(document, Mapping):
+            raise ValueError("processing record must be a JSON object")
+        base = {field.name for field in fields(ProcessingRecord)}
+        full = {field.name for field in fields(DspProcessingRecord)}
+        keys = set(document)
+        unknown = sorted(keys - full)
+        if unknown:
+            raise ValueError(f"processing record has unknown key(s): {', '.join(unknown)}")
+        if keys <= base:
+            return ProcessingRecord(**document)
+        optional = {"recipe_name", "recipe_fingerprint", "recipe_json"}
+        missing = sorted(full - keys - optional)
+        if missing:
+            raise ValueError(f"processing record is missing key(s): {', '.join(missing)}")
+        return DspProcessingRecord(**document)
+
 
 @dataclass(frozen=True)
 class DspProcessingRecord(ProcessingRecord):
@@ -102,6 +140,11 @@ class DspProcessingRecord(ProcessingRecord):
 
     Recipes without a DSP op keep returning a plain ``ProcessingRecord``, so
     the records of the existing import flags do not change shape.
+
+    ``recipe_name``, ``recipe_fingerprint`` and ``recipe_json`` (F5-G) say
+    which recipe made the file: the readable name, the SHA-256 of the
+    canonical JSON, and that JSON itself. ``Recipe.from_record`` checks the
+    three agree and returns the recipe.
     """
 
     pitch_resample: bool = False
@@ -134,6 +177,9 @@ class DspProcessingRecord(ProcessingRecord):
     hit_loudness_limited: bool = False
     pad_leading: bool = False
     pad_leading_frames: int | None = None
+    recipe_name: str | None = None  # type: ignore[misc]
+    recipe_fingerprint: str | None = None  # type: ignore[misc]
+    recipe_json: str | None = None  # type: ignore[misc]
 
 
 def trim_tail(samples: np.ndarray, sample_rate: int = TARGET_RATE) -> TailTrim:

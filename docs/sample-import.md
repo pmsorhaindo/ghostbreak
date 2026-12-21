@@ -140,7 +140,7 @@ All of the following default to **off**. With every option left at its default, 
 
 Every enabled step records its parameters on `ImportedSample.processing` (trim frame, fade length, fold decision and reason, leading-silence values, display key).
 
-### Recipes (#105, F5-C, F5-D, F5-E, F5-F)
+### Recipes (#105, F5-C, F5-D, F5-E, F5-F, F5-G)
 
 The flags above are shorthand for a versioned `Recipe` (`ghostbreak.samples.recipe`), and `import_samples` always runs through one. `Recipe.from_flags(...)` builds it, or pass `import_samples(..., recipe=Recipe(...))` directly. Passing `recipe` together with any of the processing flags is an error. Output is byte-identical to the flag-only importer (golden digests in `tests/sample_recipe_golden.json`).
 
@@ -186,6 +186,25 @@ The flags only ever build the first three and the last op. The DSP ops (F5-D, `t
 - `pad_leading` prepends digital silence. If `leading_silence` ran first, its reported onset and leading-silence values are moved by the padding so they describe the output.
 
 Recipes with a DSP op record it on `ImportedSample.processing` as a `DspProcessingRecord` (a `ProcessingRecord` plus the per-op fields). Recipes without one still produce a plain `ProcessingRecord`, unchanged. An empty recipe is the default import.
+
+#### Naming and provenance (F5-G)
+
+Every recipe has a canonical identity, so outputs of different recipes can be told apart and never share a pool name:
+
+- `Recipe.name` is a readable description: ops in recipe order, each with its parameters, e.g. `hpf(cutoff_hz=120,order=2)+gain_peak(target_db=-6)`. Floats print in their shortest exact form (`120.0` is `120`) and `-0.0` is stored as `0.0`, so equal recipes share a name and unequal ones do not. The empty recipe is `default`.
+- `Recipe.fingerprint` is the SHA-256 of `Recipe.to_json()`; `short_fingerprint` is its first eight hex digits.
+- `Recipe.slug` is a file-name-safe label: the first three op names, `plusN` for the rest, then the short fingerprint (`hpf-gain_peak-1a2b3c4d`). It matches `[a-z0-9_-]+`.
+- `Recipe.pool_tag` is the slug for a recipe with a DSP op and `None` for any other, the empty recipe included.
+
+A recipe with a DSP op adds its tag to every pool file it writes: `kick.wav` becomes `kick-<slug>.wav` (the extension follows `container`). Two recipes over one source therefore land on different files, whatever order they are imported in, and neither collides with the default import's `kick.wav`. Importing the same recipe over the same source again lands on the same name, as any repeated import does. The default, the flags and every flag-equivalent recipe have no tag, so their file names and bytes are exactly what they were before recipes were named (the golden digests above still pass unchanged). With `short_names` the allocated stems are kept as they are, because the MKII display key (first five plus last five characters) has no room for a tag; the provenance below still tells the recipes apart.
+
+`DspProcessingRecord` carries `recipe_name`, `recipe_fingerprint` and `recipe_json` (the canonical JSON). A plain `ProcessingRecord` has none of these fields, so `dataclasses.asdict` of a flag-only import is the same dict as before; reading the three names on a plain record gives `None`. `Recipe.from_record(record)` returns the recipe a record names (or `None`) after checking that the name, fingerprint and JSON agree and that the JSON is canonical, and raises `RecipeError` if they do not.
+
+`ProcessingRecord.to_dict()` gives plain JSON types and `ProcessingRecord.from_dict()` rebuilds an equal record, of the right class: a document with only the base keys is a `ProcessingRecord`, one with DSP keys a `DspProcessingRecord`. Unknown keys are refused. A DSP record saved before the provenance fields existed still loads, with them `None`.
+
+`Recipe.output_shape(frames, channels)` bounds the file a recipe leaves from 44.1 kHz input without reading audio, for the slot and RAM planners. `pitch_resample` (`round(frames / ratio)`) and `pad_leading` change the length by a known amount. `trim_tail`, a `leading_silence` trim and a `fold_mono` of stereo can only shrink the file by an amount the audio decides, so the result is then an upper bound (`exact` is `False`).
+
+`KitFlags.recipe` (see [kits](kits.md)) stores a recipe on a kit entry, and the kit importers' internal helpers accept an optional `recipe` (default `None`, the plain import). The kit layout planner uses the shape above ([kit layout](kit-layout.md#recipe-processed-hits)). `pad_leading` stays off by default; no default flags or recipe add it.
 
 ### RAM note (INFERRED) and hardware check (#82)
 
