@@ -1,0 +1,27 @@
+{
+ "corrupt_count": 0,
+ "corrupt_lines": [],
+ "first_timestamp": null,
+ "fitted": 0,
+ "last_timestamp": null,
+ "patterns": 0,
+ "sessions": 0,
+ "skipped": 0,
+ "tags": {
+  "great": 0,
+  "incoherent": 0,
+  "sloppy": 0,
+  "stiff": 0,
+  "too-busy": 0,
+  "too-sparse": 0,
+  "weak-groove": 0
+ },
+ "ties": 0,
+ "total": 0,
+ "votes": {
+  "1": 0,
+  "2": 0,
+  "t": 0,
+  "x": 0
+ }
+}

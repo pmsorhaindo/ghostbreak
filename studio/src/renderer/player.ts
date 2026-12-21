@@ -126,3 +126,69 @@ export class SlicePlayer {
     this.listeners.forEach((listener) => listener(state));
   }
 }
+
+export type WavPlayState = { mode: "idle" } | { mode: "playing"; label: string };
+
+/** Plays one cached break WAV end-to-end. No slicing, no DSP. */
+export class WavPlayer {
+  state: WavPlayState = { mode: "idle" };
+  buffer: AudioBufferLike | null = null;
+  private source: SourceLike | null = null;
+  private durationS = 0;
+  private listeners = new Set<(state: WavPlayState) => void>();
+
+  constructor(
+    private readonly ctx: AudioContextLike,
+    private readonly fetchBytes: (url: string) => Promise<ArrayBuffer>,
+  ) {}
+
+  onChange(listener: (state: WavPlayState) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async load(url: string, durationS: number): Promise<AudioBufferLike> {
+    this.stop();
+    this.buffer = null;
+    this.durationS = durationS;
+    this.buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    return this.buffer;
+  }
+
+  async play(label: string): Promise<void> {
+    if (!this.buffer) throw new Error("no audio loaded");
+    this.stop();
+    await this.ctx.resume();
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.buffer;
+    source.connect(this.ctx.destination);
+    source.onended = () => {
+      if (this.source === source) {
+        this.source = null;
+        this.set({ mode: "idle" });
+      }
+    };
+    this.source = source;
+    source.start(0, 0, this.durationS);
+    this.set({ mode: "playing", label });
+  }
+
+  stop(): void {
+    const source = this.source;
+    this.source = null;
+    if (source) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    this.set({ mode: "idle" });
+  }
+
+  private set(state: WavPlayState): void {
+    this.state = state;
+    this.listeners.forEach((listener) => listener(state));
+  }
+}

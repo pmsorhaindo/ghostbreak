@@ -11,16 +11,29 @@ describe("createRpcHandler", () => {
     expect(call).toHaveBeenCalledWith("kit.layout", { a: 1 });
   });
 
-  it("only exposes the Frontier 3 methods", () => {
-    expect([...ALLOWED_METHODS]).toEqual(["kit.layout", "kit.chain_preview"]);
-    expect(isAllowedMethod("pattern.render")).toBe(false);
+  it("exposes Frontier 3 layout methods and Frontier 1 rating methods", () => {
+    expect([...ALLOWED_METHODS]).toEqual([
+      "kit.layout",
+      "kit.chain_preview",
+      "pattern.render",
+      "generate.candidates",
+      "rating.pair",
+      "rating.vote",
+      "rating.list",
+      "rating.summary",
+      "prefs.fit",
+      "prefs.get",
+      "prefs.reload",
+    ]);
+    expect(isAllowedMethod("pattern.render")).toBe(true);
+    expect(isAllowedMethod("generate.bank")).toBe(false);
     expect(isAllowedMethod(42)).toBe(false);
   });
 
   it("refuses other methods without calling the sidecar", async () => {
     const call = vi.fn();
     const handler = createRpcHandler(() => ({ call }));
-    const envelope = await handler("pattern.render", {});
+    const envelope = await handler("generate.bank", {});
     expect(envelope).toMatchObject({ ok: false, error: { code: -32600 } });
     expect(call).not.toHaveBeenCalled();
   });

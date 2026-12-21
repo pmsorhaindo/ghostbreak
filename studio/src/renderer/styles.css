@@ -29,3 +29,11 @@ fieldset.switcher { border: 1px solid #333949; border-radius: 8px; margin: 16px 
 .issue.error .badge { background: #8a2d2d; }
 .layout-tag { color: #9aa3b5; font-size: 11px; margin-right: 6px; }
 canvas { width: 100%; max-width: 960px; height: 160px; background: #0c0e13; border: 1px solid #262a35; border-radius: 6px; cursor: pointer; display: block; margin: 12px 0; }
+.ab-panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.ab-panel { border: 1px solid #333949; border-radius: 8px; padding: 12px; background: #171a22; }
+.tag-grid { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0; font-size: 13px; }
+.tag { color: #c5cbd8; }
+.weights { list-style: none; padding: 0; margin: 0 0 12px; font-family: ui-monospace, monospace; font-size: 12px; }
+.weights li { padding: 2px 0; border-bottom: 1px solid #262a35; }
+table.candidates td:nth-child(2) { white-space: nowrap; }
+@media (max-width: 720px) { .ab-panels { grid-template-columns: 1fr; } }

@@ -5,6 +5,15 @@ export const AUDIO_HOST = "cache";
 export const ALLOWED_METHODS = [
   "kit.layout",
   "kit.chain_preview",
+  "pattern.render",
+  "generate.candidates",
+  "rating.pair",
+  "rating.vote",
+  "rating.list",
+  "rating.summary",
+  "prefs.fit",
+  "prefs.get",
+  "prefs.reload",
 ] as const;
 
 export type AllowedMethod = (typeof ALLOWED_METHODS)[number];
