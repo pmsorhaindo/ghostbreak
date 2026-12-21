@@ -15,7 +15,8 @@ from typing import TextIO
 import numpy as np
 
 from ghostbreak.audition.features import FEATURE_FIELDS, load_features_by_sha
-from ghostbreak.audition.render import SAMPLE_RATE
+from ghostbreak.audition.kit_voices import load_kit_voices
+from ghostbreak.audition.render import CORE_TRACKS
 from ghostbreak.audition.session import (
     AuditionPair,
     InputFn,
@@ -27,13 +28,11 @@ from ghostbreak.audition.session import (
 )
 from ghostbreak.generator import generate_bank
 from ghostbreak.kits import Kit, KitEntry, kit_id, load_kit
-from ghostbreak.samples.audio import read_audio
 from ghostbreak.samples.features import (
     CACHE_VERSION,
     CALIBRATION_VERSION,
     DEFAULT_FEATURES,
 )
-from ghostbreak.samples.resample import resample_to_44100
 
 
 PATTERNS_COMMAND = "patterns"
@@ -269,18 +268,8 @@ def _click_voices(*, seed: int, gain: float) -> dict[int, np.ndarray]:
 
 
 def _load_kit_voices(kit: Kit, pool: Path) -> dict[int, np.ndarray]:
-    role_track = {"kick": 0, "snare": 1, "hat": 2, "perc": 3}
-    voices: dict[int, np.ndarray] = {}
-    for role, track in role_track.items():
-        entry = kit.core.get(role)
-        if entry is None:
-            continue
-        path = pool / entry.relative_path
-        data = read_audio(path)
-        samples = data.samples
-        if data.info.sample_rate != SAMPLE_RATE:
-            samples = resample_to_44100(samples, data.info.sample_rate)
-        voices[track] = samples
+    # Generator breaks only trig the core tracks, so aux voices are not read.
+    voices = load_kit_voices(kit, pool, CORE_TRACKS)
     if not voices:
         raise ValueError(f"kit {kit_id(kit)[:12]}… has no loadable core voices")
     return voices

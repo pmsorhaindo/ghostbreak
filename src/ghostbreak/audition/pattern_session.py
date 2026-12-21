@@ -25,6 +25,7 @@ import numpy as np
 
 from ghostbreak.audition.loudness import LUFS_TARGET, level_match
 from ghostbreak.audition.pattern_render import (
+    FULL_TRACK_ROLES,
     encode_render,
     render_pattern_audio,
     synthetic_kit,
@@ -230,7 +231,7 @@ def export_pattern_session_wavs(
 ) -> list[tuple[Path, Path]]:
     """Export WAV pairs for every trial using one synthetic kit spec."""
 
-    voices = synthetic_kit(kit)
+    voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
     return [render_and_export_trial(session, trial, voices) for trial in session.trials]
 
 

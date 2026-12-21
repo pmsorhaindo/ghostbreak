@@ -50,8 +50,12 @@ The reference renderer plays each step once. `trig_count`, `sample_lock`,
 
 A synthetic kit spec (no paths) is
 `{"kind": "synthetic", "family": "bright-clean", "seed": 0, "tracks": {"0": "kick"}}`.
-Every key is optional. The default maps tracks 0 to 3 to `kick`, `snare`,
-`closed_hat` and `rim`. Families come from `ghostbreak.samples.synth`.
+Every key is optional. For `pattern.render` the default maps all eight tracks:
+0 to 3 to `kick`, `snare`, `closed_hat` and `rim`, and the aux tracks 4 to 7 to
+`clap`, `open_hat`, `shaker` and `ghost_snare` (a deliberately soft voice). A
+pattern that only uses tracks 0 to 3 renders the same bytes as before.
+`kit.chain_preview` keeps the four core tracks, so its chain is unchanged.
+Families come from `ghostbreak.samples.synth`.
 
 `locks.registry` is built from [`project/lockspec.py`](../src/ghostbreak/project/lockspec.py),
 the evidence-graded `KNOWN` / `INFERRED` / `UNKNOWN` map of lock indices 0 to 31
