@@ -60,7 +60,8 @@ tick count (clamped to ±23) and the leftover in ms. `plan_hit_timing`
 returns the trigger offset, an optional leading pad in frames and the error
 left over. Positive is later. A positive residual means the trigger lands
 early and padding closes it. A negative residual means it lands late, so the
-plan triggers one tick earlier and pads forward, as above. A target beyond
+plan triggers one tick earlier and pads forward, as above, unless that
+would pass −23, in which case it stays unpadded and reports the residual. A target beyond
 ±23 is flagged `clamped` and never padded. Padding stays opt-in
 (`allow_padding=False` by default). Nothing writes the padded copies yet, and
 the ±23 encoding remains unverified on hardware (#19).

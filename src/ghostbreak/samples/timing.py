@@ -24,7 +24,6 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 TICKS_PER_WHOLE_NOTE = 384
-TICKS_PER_16TH = 24
 MAX_TICKS = 23
 DEFAULT_SAMPLE_RATE = 44_100
 
