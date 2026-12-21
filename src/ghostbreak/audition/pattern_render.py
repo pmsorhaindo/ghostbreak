@@ -213,12 +213,7 @@ def render_pattern(
     data = encode_render(audio)
     digest = hashlib.sha256(data).hexdigest()
 
-    folder = Path(STUDIO_CACHE if cache_dir is None else cache_dir)
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder.resolve() / f"{digest}.wav"
-    if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
-        _write_atomic(target, data)
-
+    target = store_wav(data, cache_dir)
     decoded = _decode_peak_rms(data)
     return PatternRender(
         path=target,
@@ -235,6 +230,28 @@ def render_pattern(
         peak=decoded[0],
         render_version=RENDER_VERSION,
     )
+
+
+def store_wav(data: bytes, cache_dir: str | Path | None = None) -> Path:
+    """Write ``data`` to ``<cache_dir>/<sha256>.wav`` and return that path.
+
+    An existing file with that name is kept when its content hash matches and
+    rewritten otherwise. ``cache_dir`` defaults to ``data/private/studio-cache``.
+    """
+
+    digest = hashlib.sha256(data).hexdigest()
+    folder = Path(STUDIO_CACHE if cache_dir is None else cache_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder.resolve() / f"{digest}.wav"
+    if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+        _write_atomic(target, data)
+    return target
+
+
+def wav_peak_rms(data: bytes) -> tuple[float, float]:
+    """Peak and RMS of encoded 24-bit WAV bytes as linear full-scale amplitude."""
+
+    return _decode_peak_rms(data)
 
 
 def wav_rms(data: bytes) -> float:

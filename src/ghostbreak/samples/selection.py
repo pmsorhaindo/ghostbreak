@@ -10,6 +10,7 @@ from pathlib import Path
 from ghostbreak.generator import Break
 from ghostbreak.samples import pool
 from ghostbreak.samples.pool import ImportedSample
+from ghostbreak.samples.recipe import Recipe
 
 _TRACK_CLASSES = ("kick", "snare", "hat", "perc")
 _FLEX_LIMIT = 128
@@ -131,8 +132,12 @@ def _import_sources(
     paths: Iterable[Path],
     source_pool: str | Path,
     audio_dir: str | Path,
+    recipe: Recipe | None = None,
 ) -> tuple[ImportedSample, ...]:
-    """Resolve pool-relative paths, refuse escapes, and import with dither_seed=0."""
+    """Resolve pool-relative paths, refuse escapes, and import with dither_seed=0.
+
+    ``recipe`` of ``None`` is the plain default import, byte for byte.
+    """
 
     root = Path(source_pool).resolve()
     if Path(audio_dir).resolve().is_relative_to(root):
@@ -141,7 +146,9 @@ def _import_sources(
     sources = [root / path for path in paths]
     if any(not source.resolve().is_relative_to(root) for source in sources):
         raise ValueError("indexed source resolves outside the source pool")
-    return pool.import_samples(sources, audio_dir, dither_seed=0).samples
+    return pool.import_samples(
+        sources, audio_dir, dither_seed=0, recipe=recipe
+    ).samples
 
 
 def import_break_samples(

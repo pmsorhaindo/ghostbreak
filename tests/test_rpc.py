@@ -237,6 +237,14 @@ class TestParity:
             "locks.registry",
             "kit.layout",
             "kit.chain_preview",
+            "rating.pair",
+            "rating.vote",
+            "rating.list",
+            "rating.summary",
+            "prefs.fit",
+            "prefs.get",
+            "prefs.reload",
+            "generate.candidates",
         }
 
     def test_methods_target_public_functions(self) -> None:

@@ -13,6 +13,7 @@ Nothing here reads a kit, a pool or a sample. Sessions live under
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import subprocess
@@ -25,12 +26,16 @@ import numpy as np
 
 from ghostbreak.audition.loudness import LUFS_TARGET, level_match
 from ghostbreak.audition.pattern_render import (
+    BIT_DEPTH,
     FULL_TRACK_ROLES,
+    PatternRender,
     encode_render,
     render_pattern_audio,
+    store_wav,
     synthetic_kit,
+    wav_peak_rms,
 )
-from ghostbreak.audition.render import SAMPLE_RATE, SCALES
+from ghostbreak.audition.render import RENDER_VERSION, SAMPLE_RATE, SCALES
 from ghostbreak.audition.session import (
     SESSIONS_ROOT,
     InputFn,
@@ -226,6 +231,87 @@ def render_and_export_trial(
     return paths["1"], paths["2"]
 
 
+@dataclass(frozen=True)
+class MatchedRender:
+    """Two level-matched renders of one pair, ``a`` for ``pattern_a``.
+
+    ``a.path`` and ``b.path`` are private cache paths; ``lufs_a`` and
+    ``lufs_b`` are the measured loudness after matching.
+    """
+
+    a: PatternRender
+    b: PatternRender
+    lufs_a: float
+    lufs_b: float
+    lufs_target: float
+
+
+def render_matched_pair(
+    pattern_a: PatternDocument,
+    pattern_b: PatternDocument,
+    kit: Mapping[str, Any] | None = None,
+    *,
+    tempo: float | None = None,
+    scale: str = "1X",
+    cache_dir: Path | str | None = None,
+    lufs_target: float = LUFS_TARGET,
+) -> MatchedRender:
+    """Render both patterns with one synthetic kit and tempo, level-match them
+    and store each as ``<cache_dir>/<sha256>.wav``.
+
+    ``tempo`` defaults to ``pattern_a.bpm_hint`` for both sides, so only the
+    pattern differs. Same inputs give the same files.
+    """
+
+    pair = PatternPair(
+        pattern_a,
+        pattern_b,
+        float(pattern_a.bpm_hint) if tempo is None else _tempo(tempo),
+        scale,
+    )
+    voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
+    audio_a = render_pattern_audio(pair.pattern_a, voices, tempo=pair.tempo, scale=scale)
+    audio_b = render_pattern_audio(pair.pattern_b, voices, tempo=pair.tempo, scale=scale)
+    matched = level_match(audio_a, audio_b, SAMPLE_RATE, target_lufs=lufs_target)
+
+    renders = []
+    for document, audio in ((pair.pattern_a, matched.a), (pair.pattern_b, matched.b)):
+        data = encode_render(audio)
+        peak, rms = wav_peak_rms(data)
+        renders.append(
+            PatternRender(
+                path=store_wav(data, cache_dir),
+                sha256=hashlib.sha256(data).hexdigest(),
+                pattern_id=document.id,
+                tempo=pair.tempo,
+                scale=scale,
+                frames=int(audio.shape[0]),
+                sample_rate=SAMPLE_RATE,
+                channels=int(audio.shape[1]),
+                bit_depth=BIT_DEPTH,
+                duration_s=audio.shape[0] / SAMPLE_RATE,
+                rms=rms,
+                peak=peak,
+                render_version=RENDER_VERSION,
+            )
+        )
+    return MatchedRender(
+        a=renders[0],
+        b=renders[1],
+        lufs_a=float(matched.lufs_a),
+        lufs_b=float(matched.lufs_b),
+        lufs_target=float(lufs_target),
+    )
+
+
+def _tempo(tempo: object) -> float:
+    if isinstance(tempo, bool) or not isinstance(tempo, (int, float)):
+        raise TypeError("tempo must be a number")
+    if not tempo > 0:
+        raise ValueError("tempo must be positive")
+    return float(tempo)
+
+
 def export_pattern_session_wavs(
     session: PatternSession, kit: Mapping[str, Any] | None = None
 ) -> list[tuple[Path, Path]]:
@@ -318,6 +404,7 @@ def _parse_tags(raw: str) -> list[str]:
 
 __all__ = [
     "MAX_PAIRS",
+    "MatchedRender",
     "PatternPair",
     "PatternSession",
     "PatternTrial",
@@ -328,4 +415,5 @@ __all__ = [
     "log_pattern_trial",
     "play_afplay",
     "render_and_export_trial",
+    "render_matched_pair",
 ]

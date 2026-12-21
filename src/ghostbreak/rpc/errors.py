@@ -10,12 +10,22 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 
+# Application errors (JSON-RPC reserves -32000 to -32099 for the server).
+TRIAL_NOT_FOUND = -32001
+TRIAL_ALREADY_RATED = -32002
+RATINGS_LOG_CORRUPT = -32003
+STORE_ERROR = -32004
+
 MESSAGES = {
     PARSE_ERROR: "Parse error",
     INVALID_REQUEST: "Invalid Request",
     METHOD_NOT_FOUND: "Method not found",
     INVALID_PARAMS: "Invalid params",
     INTERNAL_ERROR: "Internal error",
+    TRIAL_NOT_FOUND: "Trial not found",
+    TRIAL_ALREADY_RATED: "Trial already rated",
+    RATINGS_LOG_CORRUPT: "Ratings log corrupt",
+    STORE_ERROR: "Store error",
 }
 
 

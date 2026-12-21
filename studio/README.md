@@ -20,7 +20,7 @@ app says so.
 
 ## Run it
 
-You need Node 20 or newer and Python 3.11 or newer.
+You need Node `>=22.12` and Python 3.11 or newer.
 
 ```bash
 # from the repo root: the sidecar

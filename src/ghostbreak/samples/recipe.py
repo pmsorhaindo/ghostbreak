@@ -17,10 +17,18 @@ a newer build can never be silently half-applied by an older one.
 
 A recipe with no ops leaves audio and names alone, which is the importer's
 default and stays byte-identical to the importer before recipes existed.
+
+Naming (F5-G): ``Recipe.name`` is a readable, canonical description,
+``Recipe.fingerprint`` is the SHA-256 of the canonical JSON, and
+``Recipe.slug`` is a file-name-safe form of both. Recipes that only the flags
+can express (no DSP op) have no pool tag, so their pool files keep the names
+the importer always gave them; a recipe with a DSP op tags every pool file with
+its slug, so two recipes over one source never share a name.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import MISSING, dataclass, fields, replace
@@ -359,6 +367,31 @@ _DSP_OPS = frozenset(
 )
 
 
+_SLUG_OPS = 3
+_FINGERPRINT_CHARS = 8
+DEFAULT_NAME = "default"
+
+
+@dataclass(frozen=True)
+class RecipeShape:
+    """The size a recipe leaves a file at, as an upper bound.
+
+    ``frames_exact`` is false when an op can cut frames by an amount only the
+    audio decides (``trim_tail``, a leading trim). ``channels_exact`` is false
+    when a stereo file may be folded to mono. ``fold_mono`` never changes the
+    frame count. Whatever is not exact is the most the output can have.
+    """
+
+    frames: int
+    channels: int
+    frames_exact: bool = True
+    channels_exact: bool = True
+
+    @property
+    def exact(self) -> bool:
+        return self.frames_exact and self.channels_exact
+
+
 @dataclass(frozen=True)
 class Recipe:
     """An ordered, validated list of processing ops."""
@@ -422,6 +455,113 @@ class Recipe:
         if short_names:
             ops.append(ShortNamesOp())
         return cls(tuple(ops))
+
+    def with_short_names(self) -> Recipe:
+        """This recipe plus the trailing ``short_names`` op, if it lacks one."""
+
+        if self.short_names:
+            return self
+        return Recipe((*self.ops, ShortNamesOp()))
+
+    @property
+    def uses_dsp(self) -> bool:
+        """True when an op can only come from writing a recipe (not a flag)."""
+
+        return any(op.name in _DSP_OPS for op in self.ops)
+
+    @property
+    def name(self) -> str:
+        """Readable canonical name, e.g. ``hpf(cutoff_hz=120,order=2)+gain_peak(target_db=-6)``.
+
+        Parameters appear in field order, floats in their shortest exact form
+        (``120.0`` is ``120``), so equal recipes share a name and unequal ones
+        do not. The empty recipe is ``default``.
+        """
+
+        if not self.ops:
+            return DEFAULT_NAME
+        return "+".join(_op_name(op) for op in self.ops)
+
+    @property
+    def fingerprint(self) -> str:
+        """SHA-256 hex of the canonical JSON. Equal recipes match, others do not."""
+
+        return hashlib.sha256(self.to_json().encode("utf-8")).hexdigest()
+
+    @property
+    def short_fingerprint(self) -> str:
+        return self.fingerprint[:_FINGERPRINT_CHARS]
+
+    @property
+    def slug(self) -> str:
+        """File-name-safe ``[a-z0-9_-]`` label: leading op names plus the short fingerprint."""
+
+        if not self.ops:
+            return DEFAULT_NAME
+        names = [op.name for op in self.ops[:_SLUG_OPS]]
+        if len(self.ops) > _SLUG_OPS:
+            names.append(f"plus{len(self.ops) - _SLUG_OPS}")
+        return "-".join((*names, self.short_fingerprint))
+
+    @property
+    def pool_tag(self) -> str | None:
+        """The suffix this recipe adds to pool file names, or ``None``.
+
+        Only recipes with a DSP op carry one. Flag-equivalent recipes, the empty
+        one included, return ``None`` and leave names exactly as before.
+        """
+
+        return self.slug if self.uses_dsp else None
+
+    def output_shape(self, frames: int, channels: int) -> RecipeShape:
+        """Bound the frames and channels this recipe leaves from 44.1 kHz input.
+
+        Planners use it for slot and RAM budgets without reading audio.
+        ``pitch_resample`` and ``pad_leading`` change the length by a known
+        amount; the trims and the mono fold can only shrink the file.
+        """
+
+        if type(frames) is not int or frames < 1:
+            raise RecipeError("frames must be a positive integer")
+        if type(channels) is not int or channels not in (1, 2):
+            raise RecipeError("channels must be 1 or 2")
+        frames_exact = True
+        channels_exact = True
+        for op in self.ops:
+            if isinstance(op, LeadingSilenceOp):
+                frames_exact = frames_exact and not op.trim
+            elif isinstance(op, TrimTailOp):
+                frames_exact = False
+            elif isinstance(op, FoldMonoOp):
+                channels_exact = channels_exact and channels == 1
+            elif isinstance(op, PitchResampleOp) and op.semitones != 0.0:
+                ratio = 2.0 ** (op.semitones / 12.0)
+                frames = max(1, int(round(frames / ratio)))
+            elif isinstance(op, PadLeadingOp):
+                frames += op.pad_frames
+        return RecipeShape(frames, channels, frames_exact, channels_exact)
+
+    @classmethod
+    def from_record(cls, record: ProcessingRecord) -> Recipe | None:
+        """The recipe a record names, or ``None`` when it records none.
+
+        Raises ``RecipeError`` when the stored name, fingerprint and JSON
+        disagree, or when the JSON is not in canonical form.
+        """
+
+        stored = (record.recipe_name, record.recipe_fingerprint, record.recipe_json)
+        if all(value is None for value in stored):
+            return None
+        if any(value is None for value in stored):
+            raise RecipeError("record has partial recipe provenance")
+        recipe = cls.from_json(record.recipe_json)  # type: ignore[arg-type]
+        if recipe.to_json() != record.recipe_json:
+            raise RecipeError("record recipe JSON is not canonical")
+        if recipe.fingerprint != record.recipe_fingerprint:
+            raise RecipeError("record recipe fingerprint does not match its recipe")
+        if recipe.name != record.recipe_name:
+            raise RecipeError("record recipe name does not match its recipe")
+        return recipe
 
     def get(self, name: str) -> Op | None:
         for op in self.ops:
@@ -498,8 +638,13 @@ class Recipe:
 
         audio = np.asarray(samples, dtype=np.float64)
         record: ProcessingRecord = (
-            DspProcessingRecord(source_name=source_name)
-            if any(op.name in _DSP_OPS for op in self.ops)
+            DspProcessingRecord(
+                source_name=source_name,
+                recipe_name=self.name,
+                recipe_fingerprint=self.fingerprint,
+                recipe_json=self.to_json(),
+            )
+            if self.uses_dsp
             else ProcessingRecord(source_name=source_name)
         )
         for op in self.ops:
@@ -703,6 +848,22 @@ def _op_to_dict(op: Op) -> dict[str, Any]:
     return body
 
 
+def _op_name(op: Op) -> str:
+    params = ",".join(
+        f"{field.name}={_param_text(getattr(op, field.name))}"
+        for field in fields(op)
+        if getattr(op, field.name) is not None
+    )
+    return f"{op.name}({params})" if params else op.name
+
+
+def _param_text(value: Any) -> str:
+    if isinstance(value, float):
+        text = repr(value)
+        return text[:-2] if text.endswith(".0") else text
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 def _op_from_dict(raw: Any) -> Op:
     if not isinstance(raw, Mapping):
         raise RecipeError("each op must be a JSON object")
@@ -746,7 +907,7 @@ def _number(what: str, key: str, value: object, low: float, high: float) -> floa
 
     if type(value) not in (int, float):
         raise RecipeError(f"{what}: {key} must be a number, got {value!r}")
-    number = float(value)
+    number = float(value) + 0.0  # folds -0.0 into 0.0 so equal recipes serialise alike
     if not math.isfinite(number) or not low <= number <= high:
         raise RecipeError(f"{what}: {key} must be between {low:g} and {high:g}, got {value!r}")
     return number

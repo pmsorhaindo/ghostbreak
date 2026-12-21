@@ -8,6 +8,14 @@ RPC method                Python function
 ``locks.registry``        ``ghostbreak.project.lockregistry.lock_registry``
 ``kit.layout``            ``ghostbreak.project.kitlayout.plan_layout``
 ``kit.chain_preview``     ``ghostbreak.audition.chain_preview.render_chain_preview``
+``rating.pair``           ``ghostbreak.audition.pattern_session.render_matched_pair``
+``rating.vote``           ``ghostbreak.patterns.ratings.append_pattern_rating``
+``rating.list``           ``ghostbreak.patterns.ratings.scan_pattern_ratings``
+``rating.summary``        ``ghostbreak.patterns.ratings.scan_pattern_ratings``
+``prefs.fit``             ``ghostbreak.patterns.ratings.fit_pattern_preferences``
+``prefs.get``             ``ghostbreak.patterns.learn.load_pattern_fit``
+``prefs.reload``          ``ghostbreak.patterns.learn.load_pattern_fit``
+``generate.candidates``   ``ghostbreak.model.generate.generate_pattern_bank``
 ========================  ==============================================
 
 Handlers only convert JSON params to arguments and results back to JSON.
@@ -15,18 +23,24 @@ Audio is never returned. ``pattern.render`` and ``kit.chain_preview`` answer
 with the cache path. ``kit.layout`` is plan only and ``kit.chain_preview``
 writes only its cached WAV: neither touches ``.ot``, ``markers.work`` or kit
 banks.
+
+``rating.*``, ``prefs.*`` and ``generate.candidates`` are the pattern rating
+and learning loop (#104, F1-H). The ratings log and weights file are server
+settings, not params. They append votes and write the weights JSON only; none
+of them reaches a ``.ot``, bank, marker or p-lock writer.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ghostbreak.audition.chain_preview import render_chain_preview
 from ghostbreak.audition.pattern_render import render_pattern
+from ghostbreak.audition.pattern_session import render_matched_pair
 from ghostbreak.model.generate import generate_pattern_bank
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.project.kitbanks import LAYOUTS
@@ -36,8 +50,16 @@ from ghostbreak.project.kitlayout import (
     compare_layouts,
     plan_layout,
 )
+from ghostbreak.patterns.learn import load_pattern_fit
+from ghostbreak.patterns.ratings import (
+    append_pattern_rating,
+    fit_pattern_preferences,
+    scan_pattern_ratings,
+)
 from ghostbreak.project.lockregistry import lock_registry
+from ghostbreak.rpc import pattern_learning
 from ghostbreak.rpc.errors import invalid_params
+from ghostbreak.rpc.params import take
 
 
 @dataclass(frozen=True)
@@ -45,6 +67,11 @@ class Context:
     """Server settings handlers may use. Never put these in a log record."""
 
     cache_dir: Path | None = None
+    ratings_path: Path | None = None
+    weights_path: Path | None = None
+    learning: pattern_learning.LearningState = field(
+        default_factory=pattern_learning.LearningState, compare=False, repr=False
+    )
 
 
 Handler = Callable[[Mapping[str, Any], Context], Any]
@@ -57,13 +84,7 @@ class Method:
     handler: Handler
 
 
-def _take(params: Mapping[str, Any], required: set[str], optional: set[str]) -> None:
-    missing = required - set(params)
-    if missing:
-        raise invalid_params(f"missing params {sorted(missing)}")
-    unknown = set(params) - required - optional
-    if unknown:
-        raise invalid_params(f"unknown params {sorted(unknown)}")
+_take = take
 
 
 def _pattern_render(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
@@ -168,5 +189,15 @@ METHODS: dict[str, Method] = {
         Method("locks.registry", lock_registry, _locks_registry),
         Method("kit.layout", plan_layout, _kit_layout),
         Method("kit.chain_preview", render_chain_preview, _kit_chain_preview),
+        Method("rating.pair", render_matched_pair, pattern_learning.rating_pair),
+        Method("rating.vote", append_pattern_rating, pattern_learning.rating_vote),
+        Method("rating.list", scan_pattern_ratings, pattern_learning.rating_list),
+        Method("rating.summary", scan_pattern_ratings, pattern_learning.rating_summary),
+        Method("prefs.fit", fit_pattern_preferences, pattern_learning.prefs_fit),
+        Method("prefs.get", load_pattern_fit, pattern_learning.prefs_get),
+        Method("prefs.reload", load_pattern_fit, pattern_learning.prefs_reload),
+        Method(
+            "generate.candidates", generate_pattern_bank, pattern_learning.generate_candidates
+        ),
     )
 }
