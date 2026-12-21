@@ -3,14 +3,19 @@
 The difference ``φA − φB`` feeds later Bradley–Terry fitting (#84). Vectors
 use the #77 calibration descriptor fields per core role when a features-by-
 sha256 map is provided; otherwise zeros (still schema-valid, no paths).
+Rows may be flat (``{field: value}``) or the nested ``timbre`` / ``envelope``
+layout written to ``sample-features.json`` by ``ghostbreak-features``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ghostbreak.kits.manifest import CORE_ROLES, Kit
+from ghostbreak.samples.features import DEFAULT_FEATURES
+from ghostbreak.samples.features import _load_features as _load_feature_rows
 
 # Ordered fields mirrored from the #77 calibration set.
 FEATURE_FIELDS: tuple[str, ...] = (
@@ -36,6 +41,39 @@ def feature_keys() -> tuple[str, ...]:
     return tuple(f"{role}.{field}" for role in CORE_ROLES for field in FEATURE_FIELDS)
 
 
+_NESTED_GROUPS: dict[str, str] = {
+    "decay_20db_s": "envelope",
+    "decay_40db_s": "envelope",
+}
+
+
+def _field_value(row: Mapping[str, Any], field: str) -> Any:
+    """Read ``field`` from a flat row, or from its nested ``timbre``/``envelope`` group."""
+
+    if field in row:
+        return row[field]
+    group = row.get(_NESTED_GROUPS.get(field, "timbre"))
+    if isinstance(group, Mapping):
+        return group.get(field)
+    return None
+
+
+def load_features_by_sha(path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load the #77 descriptor cache keyed by sample sha256.
+
+    Raises ``ValueError`` when the file is missing: logging kit ratings without
+    descriptors would record all-zero feature differences.
+    """
+
+    target = DEFAULT_FEATURES if path is None else Path(path)
+    if not target.is_file():
+        raise ValueError(
+            f"feature cache not found: {target} (run ghostbreak-features, "
+            "or pass --features); without it logged feature differences are all zeros"
+        )
+    return _load_feature_rows(target)
+
+
 def kit_feature_vector(
     kit: Kit,
     features_by_sha: Mapping[str, Mapping[str, Any]] | None = None,
@@ -50,7 +88,7 @@ def kit_feature_vector(
         if entry is not None:
             row = cache.get(entry.sha256, {})
         for field in FEATURE_FIELDS:
-            raw = row.get(field)
+            raw = _field_value(row, field)
             if isinstance(raw, bool) or not isinstance(raw, (int, float)):
                 values.append(0.0)
             else:

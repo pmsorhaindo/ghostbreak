@@ -14,6 +14,7 @@ from typing import TextIO
 
 import numpy as np
 
+from ghostbreak.audition.features import FEATURE_FIELDS, load_features_by_sha
 from ghostbreak.audition.render import SAMPLE_RATE
 from ghostbreak.audition.session import (
     AuditionPair,
@@ -27,7 +28,11 @@ from ghostbreak.audition.session import (
 from ghostbreak.generator import generate_bank
 from ghostbreak.kits import Kit, KitEntry, kit_id, load_kit
 from ghostbreak.samples.audio import read_audio
-from ghostbreak.samples.features import CACHE_VERSION, CALIBRATION_VERSION
+from ghostbreak.samples.features import (
+    CACHE_VERSION,
+    CALIBRATION_VERSION,
+    DEFAULT_FEATURES,
+)
 from ghostbreak.samples.resample import resample_to_44100
 
 
@@ -65,6 +70,15 @@ def main(
         "--synthetic",
         action="store_true",
         help="use in-memory click kits (no pool); for dry runs and tests",
+    )
+    parser.add_argument(
+        "--features",
+        type=Path,
+        default=None,
+        help=(
+            "sample descriptor cache keyed by sha256 for the ratings log "
+            f"(default {DEFAULT_FEATURES}); ignored with --synthetic"
+        ),
     )
     parser.add_argument(
         "--style",
@@ -148,6 +162,7 @@ def _build_pairs(args: argparse.Namespace) -> list[AuditionPair]:
             kit_id(kit): _click_voices(seed=i, gain=0.2 + 0.05 * i)
             for i, kit in enumerate(kits)
         }
+        features_by_sha = _synthetic_features(kits)
     else:
         if not args.kits or len(args.kits) < 2:
             raise ValueError("pass at least two --kits, or use --synthetic")
@@ -157,6 +172,21 @@ def _build_pairs(args: argparse.Namespace) -> list[AuditionPair]:
         voices = {
             kit_id(kit): _load_kit_voices(kit, args.pool) for kit in kits
         }
+        features_by_sha = load_features_by_sha(args.features)
+        missing = sorted(
+            {
+                entry.sha256[:12]
+                for kit in kits
+                for entry in kit.core.values()
+                if entry.sha256 not in features_by_sha
+            }
+        )
+        if missing:
+            print(
+                "ghostbreak-audition: warning: no descriptors for core samples "
+                f"{', '.join(missing)}…; their feature deltas log as zeros",
+                file=sys.stderr,
+            )
 
     pairs: list[AuditionPair] = []
     for index in range(args.pairs):
@@ -177,6 +207,7 @@ def _build_pairs(args: argparse.Namespace) -> list[AuditionPair]:
                 pattern_seed=args.seed,
                 bars=args.bars,
                 scale=args.scale,
+                features_by_sha=features_by_sha,
             )
         )
     return pairs
@@ -198,6 +229,20 @@ def _synthetic_kit(index: int, *, style: str) -> Kit:
         cache_version=CACHE_VERSION,
         calibration_version=CALIBRATION_VERSION,
     )
+
+
+def _synthetic_features(kits: list[Kit]) -> dict[str, dict[str, float]]:
+    """Distinct per-sha descriptors so synthetic logs carry non-zero deltas."""
+
+    rows: dict[str, dict[str, float]] = {}
+    for kit in kits:
+        for entry in kit.core.values():
+            level = int(entry.sha256, 16) + 1
+            rows[entry.sha256] = {
+                field: (position + 1) * (1.0 + 0.1 * level)
+                for position, field in enumerate(FEATURE_FIELDS)
+            }
+    return rows
 
 
 def _click_voices(*, seed: int, gain: float) -> dict[int, np.ndarray]:

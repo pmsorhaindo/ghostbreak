@@ -42,6 +42,14 @@ CV_FOLDS = 5
 _IQR_FLOOR = 1e-8
 
 
+DEGENERATE_FEATURES_WARNING = (
+    "every logged feature_difference is all zeros, so the votes carry no kit "
+    "information and the weights stay at the prior; the ratings were likely "
+    "logged without a descriptor cache (re-run ghostbreak-audition with "
+    "--features pointing at sample-features.json)"
+)
+
+
 class PreferencesSchemaError(ValueError):
     """Log feature schema or calibration version does not match the expected one."""
 
@@ -255,6 +263,9 @@ def fit(
             feature_schema_version=FEATURE_SCHEMA_VERSION,
             warnings=tuple(warnings),
         )
+
+    if not any(np.any(obs.delta) for obs in observations):
+        warnings.append(DEGENERATE_FEATURES_WARNING)
 
     deltas = np.stack([obs.delta for obs in observations], axis=0)
     outcomes = np.asarray([obs.outcome for obs in observations], dtype=np.int8)

@@ -121,6 +121,12 @@ Each line is JSON with:
 - descriptor cache and calibration versions
 - feature-difference vector `φA − φB` (ordered `#77` calibration fields × core roles)
 
+The CLI reads descriptors from `data/private/sample-features.json` (override
+with `--features`) and fails if the file is missing, so real sessions never log
+all-zero differences by accident; a warning lists any kit core sample without a
+descriptor row. `--synthetic` generates distinct per-kit descriptors instead.
+`ghostbreak-learn` warns when every logged difference is all zeros.
+
 The log holds **no paths, pack names or audio**. Schema validation rejects
 any path-like string (`/`, `\`, `..`, or a drive letter such as `C:`).
 
