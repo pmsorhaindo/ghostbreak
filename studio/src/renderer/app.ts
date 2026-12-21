@@ -1,18 +1,14 @@
 import { clear, h } from "./dom.js";
 import { layoutView } from "./views/layoutView.js";
 import { playbackView } from "./views/playbackView.js";
+import { ratingView } from "./views/ratingView.js";
 import type { StudioView, ViewContext } from "./views/types.js";
 
-/** Later frontiers add a view here: #129 pattern rating, #130 recipe editor. */
+/** Later frontiers add a view here: #130 recipe editor. */
 export const VIEWS: StudioView[] = [
   layoutView,
   playbackView,
-  {
-    id: "rating",
-    title: "Pattern rating",
-    planned: "#129",
-    render: () => h("section", { className: "view" }, h("p", {}, "Planned in #129.")),
-  },
+  ratingView,
   {
     id: "recipe",
     title: "Recipe editor",

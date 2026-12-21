@@ -8,7 +8,15 @@ import { fakeBridge, flush } from "./helpers/fakeBridge";
 
 function mount(handler: Parameters<typeof fakeBridge>[0]) {
   const { bridge, calls } = fakeBridge(handler);
-  const ctx: ViewContext = { api: new StudioApi(bridge), createPlayer: () => { throw new Error("unused"); } };
+  const ctx: ViewContext = {
+    api: new StudioApi(bridge),
+    createPlayer: () => {
+      throw new Error("unused");
+    },
+    createWavPlayer: () => {
+      throw new Error("unused");
+    },
+  };
   const el = renderLayoutView(ctx);
   document.body.replaceChildren(el);
   const q = <T extends HTMLElement>(id: string) => el.querySelector<T>(`[data-testid="${id}"]`)!;

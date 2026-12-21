@@ -1,0 +1,61 @@
+{
+ "blind": true,
+ "first": {
+  "bit_depth": 24,
+  "channels": 2,
+  "duration_s": 11.615873015873015,
+  "frames": 512260,
+  "label": "1",
+  "path": "/cache/a31d43fe6a76fb4637221d9754312846e66201daf97d45b6f8fb6539697aeb4f.wav",
+  "peak": 0.8152852058410645,
+  "render_version": 1,
+  "rms": 0.17138966620821575,
+  "sample_rate": 44100,
+  "sha256": "a31d43fe6a76fb4637221d9754312846e66201daf97d45b6f8fb6539697aeb4f"
+ },
+ "lufs": {
+  "first": -14.000000000000005,
+  "second": -13.999999999999996,
+  "target": -14.0
+ },
+ "scale": "1X",
+ "second": {
+  "bit_depth": 24,
+  "channels": 2,
+  "duration_s": 11.615873015873015,
+  "frames": 512260,
+  "label": "2",
+  "path": "/cache/5fdc2b507c14e9a26373f2b26237fb7c5be6396ac73a23591c5ff8baae5bb504.wav",
+  "peak": 0.8164455890655518,
+  "render_version": 1,
+  "rms": 0.17153135650929133,
+  "sample_rate": 44100,
+  "sha256": "5fdc2b507c14e9a26373f2b26237fb7c5be6396ac73a23591c5ff8baae5bb504"
+ },
+ "session_id": "studio",
+ "source": {
+  "groove_intensity": 0.5,
+  "index": 0,
+  "mode": "seed",
+  "pairs": 1,
+  "seed": 7,
+  "style": "jungle"
+ },
+ "tags": [
+  "great",
+  "incoherent",
+  "sloppy",
+  "stiff",
+  "too-busy",
+  "too-sparse",
+  "weak-groove"
+ ],
+ "tempo": 170.0,
+ "trial_id": "bd4260ef3d6a46ac869efb02dd138f6c",
+ "votes": [
+  "1",
+  "2",
+  "t",
+  "x"
+ ]
+}

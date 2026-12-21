@@ -1,8 +1,22 @@
 import type { RpcEnvelope, StudioBridge } from "../shared/protocol.js";
 import type {
   ChainPreviewParams,
+  GenerateCandidatesParams,
+  GenerateCandidatesResult,
   KitLayoutParams,
   LayoutComparison,
+  PatternRenderParams,
+  PatternRenderResult,
+  PreferencesResult,
+  PrefsFitParams,
+  PrefsParams,
+  RatingListParams,
+  RatingListResult,
+  RatingPairParams,
+  RatingPairResult,
+  RatingSummary,
+  RatingVoteParams,
+  RatingVoteResult,
   SlicePlayback,
 } from "../shared/wire.js";
 
@@ -22,7 +36,7 @@ function unwrap<T>(envelope: RpcEnvelope): T {
   return envelope.result as T;
 }
 
-/** Typed wrappers over the two Frontier 3 methods. No planning happens here. */
+/** Typed wrappers over allow-listed RPC methods. No DSP or Bradley–Terry maths here. */
 export class StudioApi {
   constructor(private readonly bridge: StudioBridge) {}
 
@@ -40,5 +54,41 @@ export class StudioApi {
       throw new StudioRpcError(-32603, "unexpected kit.chain_preview result", result.schema);
     }
     return result;
+  }
+
+  async patternRender(params: PatternRenderParams): Promise<PatternRenderResult> {
+    return unwrap<PatternRenderResult>(await this.bridge.rpc("pattern.render", params));
+  }
+
+  async generateCandidates(params: GenerateCandidatesParams = {}): Promise<GenerateCandidatesResult> {
+    return unwrap<GenerateCandidatesResult>(await this.bridge.rpc("generate.candidates", params));
+  }
+
+  async ratingPair(params: RatingPairParams): Promise<RatingPairResult> {
+    return unwrap<RatingPairResult>(await this.bridge.rpc("rating.pair", params));
+  }
+
+  async ratingVote(params: RatingVoteParams): Promise<RatingVoteResult> {
+    return unwrap<RatingVoteResult>(await this.bridge.rpc("rating.vote", params));
+  }
+
+  async ratingList(params: RatingListParams = {}): Promise<RatingListResult> {
+    return unwrap<RatingListResult>(await this.bridge.rpc("rating.list", params));
+  }
+
+  async ratingSummary(): Promise<RatingSummary> {
+    return unwrap<RatingSummary>(await this.bridge.rpc("rating.summary", {}));
+  }
+
+  async prefsGet(params: PrefsParams = {}): Promise<PreferencesResult> {
+    return unwrap<PreferencesResult>(await this.bridge.rpc("prefs.get", params));
+  }
+
+  async prefsFit(params: PrefsFitParams = {}): Promise<PreferencesResult> {
+    return unwrap<PreferencesResult>(await this.bridge.rpc("prefs.fit", params));
+  }
+
+  async prefsReload(params: PrefsParams = {}): Promise<PreferencesResult> {
+    return unwrap<PreferencesResult>(await this.bridge.rpc("prefs.reload", params));
   }
 }

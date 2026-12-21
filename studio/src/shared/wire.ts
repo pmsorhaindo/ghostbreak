@@ -172,3 +172,251 @@ export interface SlicePlayback {
   slices: PlaybackSlice[];
   manifest: Record<string, unknown>;
 }
+
+/** PatternDocument v1. Round-tripped as-is to ``rating.pair``. */
+export type PatternDocument = {
+  schema: string;
+  id: string;
+  style: string;
+  bpm_hint: number;
+  length: number;
+  [key: string]: unknown;
+};
+
+export type PatternScale = "1X" | "1/2X" | "1/4X";
+export type RatingVote = "1" | "2" | "t" | "x";
+export type RatingTag =
+  | "too-busy"
+  | "too-sparse"
+  | "stiff"
+  | "sloppy"
+  | "incoherent"
+  | "weak-groove"
+  | "great";
+
+export interface PatternRenderParams {
+  pattern: PatternDocument;
+  kit?: SyntheticKitSpec | null;
+  tempo?: number;
+  scale?: PatternScale;
+}
+
+export interface PatternRenderResult {
+  path: string;
+  sha256: string;
+  pattern_id: string;
+  tempo: number;
+  scale: string;
+  frames: number;
+  sample_rate: number;
+  channels: number;
+  bit_depth: number;
+  duration_s: number;
+  rms: number;
+  peak: number;
+  render_version: number;
+}
+
+export interface GrooveParams {
+  seed?: number;
+  intensity?: number;
+}
+
+export interface CandidatePreviewParams {
+  kit?: SyntheticKitSpec | null;
+  tempo?: number;
+  scale?: PatternScale;
+}
+
+export interface GenerateCandidatesParams {
+  seed?: number;
+  count?: number;
+  styles?: string[];
+  groove?: GrooveParams | null;
+  rank?: boolean;
+  preview?: CandidatePreviewParams | null;
+}
+
+export interface CandidatePreferencesMeta {
+  available: boolean;
+  source: string | null;
+  sample_count: number | null;
+}
+
+export interface PatternCandidate {
+  index: number;
+  rank: number | null;
+  score: number | null;
+  pattern_id: string;
+  pattern: PatternDocument;
+  preview: PatternRenderResult | null;
+}
+
+export interface GenerateCandidatesResult {
+  seed: number;
+  count: number;
+  ranked: boolean;
+  preferences: CandidatePreferencesMeta;
+  warnings: string[];
+  candidates: PatternCandidate[];
+}
+
+export interface RatingPairParams {
+  seed?: number;
+  pairs?: number;
+  index?: number;
+  style?: string;
+  groove_intensity?: number;
+  pattern_a?: PatternDocument;
+  pattern_b?: PatternDocument;
+  tempo?: number;
+  scale?: PatternScale;
+  kit?: SyntheticKitSpec | null;
+  blind_seed?: number;
+  session_id?: string;
+}
+
+export interface RatingSide {
+  label: "1" | "2";
+  path: string;
+  sha256: string;
+  frames: number;
+  sample_rate: number;
+  channels: number;
+  bit_depth: number;
+  duration_s: number;
+  rms: number;
+  peak: number;
+  render_version: number;
+}
+
+export interface RatingPairResult {
+  trial_id: string;
+  session_id: string;
+  blind: true;
+  source: Record<string, unknown>;
+  tempo: number;
+  scale: string;
+  first: RatingSide;
+  second: RatingSide;
+  lufs: { first: number; second: number; target: number };
+  votes: RatingVote[];
+  tags: RatingTag[];
+}
+
+export interface RatingVoteParams {
+  trial_id: string;
+  vote: RatingVote;
+  tags?: RatingTag[];
+  notes?: string | null;
+}
+
+export interface RatingVoteResult {
+  recorded: true;
+  trial_id: string;
+  session_id: string;
+  timestamp: string;
+  vote: RatingVote;
+  tags: RatingTag[];
+  notes: string | null;
+  revealed: { "1": string; "2": string };
+  pattern_a_id: string;
+  pattern_b_id: string;
+  winner_id: string | null;
+}
+
+export interface RatingListParams {
+  limit?: number;
+  offset?: number;
+  newest_first?: boolean;
+  include_patterns?: boolean;
+}
+
+export interface RatingRecord {
+  index: number;
+  session_id: string;
+  timestamp: string;
+  pattern_a_id: string;
+  pattern_b_id: string;
+  play_order: string[];
+  vote: RatingVote;
+  tags: RatingTag[];
+  notes: string | null;
+  pattern_a?: PatternDocument;
+  pattern_b?: PatternDocument;
+}
+
+export interface RatingListResult {
+  total: number;
+  offset: number;
+  limit: number;
+  returned: number;
+  newest_first: boolean;
+  corrupt_count: number;
+  records: RatingRecord[];
+}
+
+export interface RatingSummary {
+  total: number;
+  votes: Record<RatingVote, number>;
+  fitted: number;
+  ties: number;
+  skipped: number;
+  tags: Record<string, number>;
+  patterns: number;
+  sessions: number;
+  first_timestamp: string | null;
+  last_timestamp: string | null;
+  corrupt_count: number;
+  corrupt_lines: number[];
+}
+
+export interface PrefsParams {
+  top?: number;
+}
+
+export interface PrefsFitParams extends PrefsParams {
+  skip_corrupt?: boolean;
+  save?: boolean;
+  prior?: Record<string, number> | null;
+}
+
+export interface FeatureWeight {
+  feature: string;
+  weight: number;
+}
+
+export interface PreferencesUnavailable {
+  available: false;
+  source: null;
+  space: "pattern";
+}
+
+export interface PreferencesAvailable {
+  available: true;
+  source: string | null;
+  space: "pattern";
+  weights: Record<string, number>;
+  top_positive: FeatureWeight[];
+  top_negative: FeatureWeight[];
+  sample_count: number;
+  rejected_count: number;
+  held_out_accuracy: number | null;
+  consistency: number | null;
+  lambda: number;
+  log_version: string;
+  calibration_version: string;
+  prior_version: string;
+  feature_schema_version: string;
+  warnings: string[];
+  saved?: boolean;
+  counts?: {
+    read: number;
+    fitted: number;
+    ties: number;
+    skipped: number;
+    corrupt: number;
+  };
+}
+
+export type PreferencesResult = PreferencesUnavailable | PreferencesAvailable;

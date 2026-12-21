@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SlicePlayer, type PlayState } from "../src/renderer/player";
-import { chainPreview } from "./helpers/fixtures";
+import { SlicePlayer, WavPlayer, type PlayState, type WavPlayState } from "../src/renderer/player";
+import { chainPreview, patternRender } from "./helpers/fixtures";
 import { FakeContext, fakeBuffer } from "./helpers/fakeAudio";
 
 async function loaded() {
@@ -69,5 +69,32 @@ describe("SlicePlayer", () => {
     await expect(player.playChain()).rejects.toThrow("no chain loaded");
     const { player: ready } = await loaded();
     await expect(ready.playSlice(99)).rejects.toThrow("no slice 99");
+  });
+});
+
+describe("WavPlayer", () => {
+  it("decodes a break WAV once and plays it from the start for its duration", async () => {
+    const ctx = new FakeContext(fakeBuffer());
+    const urls: string[] = [];
+    const player = new WavPlayer(ctx, async (url) => {
+      urls.push(url);
+      return new ArrayBuffer(8);
+    });
+    const render = patternRender();
+    await player.load(`gb-audio://cache/${render.sha256}.wav`, render.duration_s);
+    const states: WavPlayState[] = [];
+    player.onChange((state) => states.push(state));
+    await player.play("first");
+    expect(urls).toEqual([`gb-audio://cache/${render.sha256}.wav`]);
+    expect(ctx.decoded).toBe(1);
+    expect(ctx.sources[0]!.started).toEqual({ when: 0, offset: 0, duration: render.duration_s });
+    expect(player.state).toEqual({ mode: "playing", label: "first" });
+    player.stop();
+    expect(states.map((s) => s.mode)).toEqual(["idle", "playing", "idle"]);
+  });
+
+  it("refuses to play before a WAV is loaded", async () => {
+    const player = new WavPlayer(new FakeContext(fakeBuffer()), async () => new ArrayBuffer(0));
+    await expect(player.play("x")).rejects.toThrow("no audio loaded");
   });
 });

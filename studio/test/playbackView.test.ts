@@ -24,6 +24,9 @@ function mount(handler: Parameters<typeof fakeBridge>[0]) {
         return new ArrayBuffer(4);
       });
     },
+    createWavPlayer: () => {
+      throw new Error("unused");
+    },
   };
   const el = renderPlaybackView(ctx);
   document.body.replaceChildren(el);
