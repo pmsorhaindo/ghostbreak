@@ -184,7 +184,8 @@ def render_pattern(
     ``kit`` is a synthetic kit spec (see the module docstring). ``tempo``
     defaults to the document's ``bpm_hint``. ``cache_dir`` defaults to
     ``data/private/studio-cache``. The same inputs give the same file, so an
-    existing file with that name is left alone.
+    existing file with that name is kept when its content hash matches and
+    rewritten otherwise.
     """
 
     if scale not in SCALES:
@@ -197,7 +198,7 @@ def render_pattern(
     folder = Path(STUDIO_CACHE if cache_dir is None else cache_dir)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder.resolve() / f"{digest}.wav"
-    if not target.is_file():
+    if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != digest:
         _write_atomic(target, data)
 
     decoded = _decode_peak_rms(data)
