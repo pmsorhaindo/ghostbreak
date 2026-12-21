@@ -3,8 +3,11 @@
 A ``Recipe`` is an ordered list of ops that describes what the importer does
 to a sample beyond conversion. It is plain data: it round-trips through JSON
 and nothing is executed until ``Recipe.apply`` runs. Schema version 1 covers
-exactly the opt-in importer flags from #81 and nothing else; each flag maps to
-one op and the ops run in the importer's fixed order.
+the opt-in importer flags from #81 (each maps to one op, run in the importer's
+fixed order) and the F5-D DSP ops (``hpf``, ``lpf``, ``gate_tail``,
+``gain_peak``, ``gain_hit_loudness``, ``pad_leading``). The DSP ops are only
+ever added by writing a recipe; ``from_flags`` never emits them, and
+``pad_leading`` stays opt-in until the #21 blind listen decides.
 
 Validation is strict. Unknown ops, unknown or missing parameters, parameters
 of the wrong type, duplicate ops, ops out of order, unknown schema names and
@@ -18,13 +21,16 @@ default and stays byte-identical to the importer before recipes existed.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields, replace
+import math
+from dataclasses import MISSING, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Mapping
 
 import numpy as np
 
+from ghostbreak.samples import dsp
 from ghostbreak.samples.process import (
+    DspProcessingRecord,
     ProcessingRecord,
     display_key,
     fold_mono as fold_mono_audio,
@@ -50,7 +56,7 @@ class LeadingSilenceOp:
     """
 
     name: ClassVar[str] = "leading_silence"
-    order: ClassVar[int] = 0
+    rank: ClassVar[int] = 0
 
     trim: bool = False
 
@@ -67,7 +73,7 @@ class TrimTailOp:
     """Cut the tail at the noise floor or −60 dB, with a 5 ms fade."""
 
     name: ClassVar[str] = "trim_tail"
-    order: ClassVar[int] = 1
+    rank: ClassVar[int] = 1
 
     @property
     def changes_audio(self) -> bool:
@@ -79,7 +85,7 @@ class FoldMonoOp:
     """Fold near-mono stereo to mono when the correlation gates pass."""
 
     name: ClassVar[str] = "fold_mono"
-    order: ClassVar[int] = 2
+    rank: ClassVar[int] = 2
 
     @property
     def changes_audio(self) -> bool:
@@ -91,18 +97,200 @@ class ShortNamesOp:
     """Name pool files with unique first-5 + last-5 display keys."""
 
     name: ClassVar[str] = "short_names"
-    order: ClassVar[int] = 3
+    rank: ClassVar[int] = 9
 
     @property
     def changes_audio(self) -> bool:
         return False
 
+_CUTOFF_RANGE_HZ = (10.0, 20_000.0)
+_FILTER_ORDERS = (1, 8)
+_MAX_PAD_FRAMES = TARGET_RATE
+_MAX_PAD_MS = 1000.0
 
-Op = LeadingSilenceOp | TrimTailOp | FoldMonoOp | ShortNamesOp
+
+@dataclass(frozen=True)
+class HighpassOp:
+    """Zero-phase Butterworth high-pass.
+
+    ``order`` is per pass; the forward-backward run makes the net response
+    −6 dB at ``cutoff_hz`` and ``12 * order`` dB per octave steep.
+    """
+
+    name: ClassVar[str] = "hpf"
+    rank: ClassVar[int] = 3
+
+    cutoff_hz: float
+    order: int = 2
+
+    def __post_init__(self) -> None:
+        _set(self, "cutoff_hz", _number(self.name, "cutoff_hz", self.cutoff_hz, *_CUTOFF_RANGE_HZ))
+        _integer(self.name, "order", self.order, *_FILTER_ORDERS)
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
+class LowpassOp:
+    """Zero-phase Butterworth low-pass; same response convention as ``hpf``."""
+
+    name: ClassVar[str] = "lpf"
+    rank: ClassVar[int] = 4
+
+    cutoff_hz: float
+    order: int = 2
+
+    def __post_init__(self) -> None:
+        _set(self, "cutoff_hz", _number(self.name, "cutoff_hz", self.cutoff_hz, *_CUTOFF_RANGE_HZ))
+        _integer(self.name, "order", self.order, *_FILTER_ORDERS)
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
+class GateTailOp:
+    """Fade the tail to silence once it stays below ``threshold_db`` of the peak.
+
+    The gate closes ``hold_ms`` after the last frame above the threshold and
+    releases with a raised-cosine over ``release_ms``. Length is unchanged.
+    """
+
+    name: ClassVar[str] = "gate_tail"
+    rank: ClassVar[int] = 5
+
+    threshold_db: float = -60.0
+    hold_ms: float = 10.0
+    release_ms: float = 10.0
+
+    def __post_init__(self) -> None:
+        _set(self, "threshold_db", _number(self.name, "threshold_db", self.threshold_db, -120.0, -6.0))
+        _set(self, "hold_ms", _number(self.name, "hold_ms", self.hold_ms, 0.0, 500.0))
+        _set(self, "release_ms", _number(self.name, "release_ms", self.release_ms, 1.0, 500.0))
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
+class GainPeakOp:
+    """Scale so the peak over all channels is exactly ``target_db`` dBFS."""
+
+    name: ClassVar[str] = "gain_peak"
+    rank: ClassVar[int] = 6
+
+    target_db: float
+
+    def __post_init__(self) -> None:
+        _set(self, "target_db", _number(self.name, "target_db", self.target_db, -60.0, 0.0))
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
+class GainHitLoudnessOp:
+    """Scale so the loudest 50 ms K-weighted block is ``target_db``.
+
+    The measure is ``hit_loudness_db`` from the timbre descriptors. A target
+    that would clip is capped at a 0 dBFS peak and recorded as limited.
+    """
+
+    name: ClassVar[str] = "gain_hit_loudness"
+    rank: ClassVar[int] = 7
+
+    target_db: float
+
+    def __post_init__(self) -> None:
+        _set(self, "target_db", _number(self.name, "target_db", self.target_db, -70.0, 0.0))
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+@dataclass(frozen=True)
+class PadLeadingOp:
+    """Prepend digital silence: give exactly one of ``frames`` or ``ms``.
+
+    Never added by ``from_flags``; opt-in until the #21 blind listen decides.
+    """
+
+    name: ClassVar[str] = "pad_leading"
+    rank: ClassVar[int] = 8
+
+    frames: int | None = None
+    ms: float | None = None
+
+    def __post_init__(self) -> None:
+        if (self.frames is None) == (self.ms is None):
+            raise RecipeError(f"{self.name}: give exactly one of frames or ms")
+        if self.frames is not None:
+            _integer(self.name, "frames", self.frames, 1, _MAX_PAD_FRAMES)
+        else:
+            ms = _number(self.name, "ms", self.ms, 0.0, _MAX_PAD_MS)
+            if dsp.ms_to_frames(ms) < 1:
+                raise RecipeError(f"{self.name}: ms rounds to zero frames")
+            _set(self, "ms", ms)
+
+    @property
+    def pad_frames(self) -> int:
+        if self.frames is not None:
+            return self.frames
+        return dsp.ms_to_frames(self.ms)  # type: ignore[arg-type]
+
+    @property
+    def changes_audio(self) -> bool:
+        return True
+
+
+Op = (
+    LeadingSilenceOp
+    | TrimTailOp
+    | FoldMonoOp
+    | HighpassOp
+    | LowpassOp
+    | GateTailOp
+    | GainPeakOp
+    | GainHitLoudnessOp
+    | PadLeadingOp
+    | ShortNamesOp
+)
 
 _OPS: dict[str, type] = {
-    op.name: op for op in (LeadingSilenceOp, TrimTailOp, FoldMonoOp, ShortNamesOp)
+    op.name: op
+    for op in sorted(
+        (
+            LeadingSilenceOp,
+            TrimTailOp,
+            FoldMonoOp,
+            HighpassOp,
+            LowpassOp,
+            GateTailOp,
+            GainPeakOp,
+            GainHitLoudnessOp,
+            PadLeadingOp,
+            ShortNamesOp,
+        ),
+        key=lambda op: op.rank,
+    )
 }
+_DSP_OPS = frozenset(
+    op.name
+    for op in (
+        HighpassOp,
+        LowpassOp,
+        GateTailOp,
+        GainPeakOp,
+        GainHitLoudnessOp,
+        PadLeadingOp,
+    )
+)
 
 
 @dataclass(frozen=True)
@@ -116,7 +304,7 @@ class Recipe:
         if isinstance(ops, (str, bytes, Mapping)) or not hasattr(ops, "__iter__"):
             raise RecipeError("ops must be a sequence of ops")
         ops = tuple(ops)
-        last_order = -1
+        last_rank = -1
         seen: set[str] = set()
         for op in ops:
             cls = _OPS.get(getattr(type(op), "name", None))  # type: ignore[arg-type]
@@ -124,13 +312,19 @@ class Recipe:
                 raise RecipeError(f"not a recipe op: {op!r}")
             if op.name in seen:
                 raise RecipeError(f"duplicate op {op.name!r}")
-            if op.order < last_order:
+            if op.rank < last_rank:
                 raise RecipeError(
                     f"op {op.name!r} is out of order; version {VERSION} runs "
                     f"{', '.join(_OPS)} in that order"
                 )
             seen.add(op.name)
-            last_order = op.order
+            last_rank = op.rank
+        by_name = {op.name: op for op in ops}
+        if GainPeakOp.name in by_name and GainHitLoudnessOp.name in by_name:
+            raise RecipeError("gain_peak and gain_hit_loudness cannot both be used")
+        hpf, lpf = by_name.get(HighpassOp.name), by_name.get(LowpassOp.name)
+        if hpf is not None and lpf is not None and hpf.cutoff_hz >= lpf.cutoff_hz:
+            raise RecipeError("hpf cutoff_hz must be below lpf cutoff_hz")
         object.__setattr__(self, "ops", ops)
 
     @classmethod
@@ -237,7 +431,11 @@ class Recipe:
         """Run the ops on 44.1 kHz float audio and return the audio and its record."""
 
         audio = np.asarray(samples, dtype=np.float64)
-        record = ProcessingRecord(source_name=source_name)
+        record: ProcessingRecord = (
+            DspProcessingRecord(source_name=source_name)
+            if any(op.name in _DSP_OPS for op in self.ops)
+            else ProcessingRecord(source_name=source_name)
+        )
         for op in self.ops:
             if isinstance(op, LeadingSilenceOp):
                 leading = report_leading_silence(
@@ -275,6 +473,51 @@ class Recipe:
                     lr_correlation=folded.lr_correlation,
                     lr_correlation_below_150hz=folded.lr_correlation_below_150hz,
                     mono_fold_loss_db=folded.mono_fold_loss_db,
+                )
+            elif isinstance(op, HighpassOp):
+                audio = dsp.highpass(audio, op.cutoff_hz, op.order).samples
+                record = replace(
+                    record, hpf=True, hpf_cutoff_hz=op.cutoff_hz, hpf_order=op.order
+                )
+            elif isinstance(op, LowpassOp):
+                audio = dsp.lowpass(audio, op.cutoff_hz, op.order).samples
+                record = replace(
+                    record, lpf=True, lpf_cutoff_hz=op.cutoff_hz, lpf_order=op.order
+                )
+            elif isinstance(op, GateTailOp):
+                gated = dsp.gate_tail(
+                    audio, op.threshold_db, op.hold_ms, op.release_ms
+                )
+                audio = gated.samples
+                record = replace(
+                    record,
+                    gate_tail=True,
+                    gate_frame=gated.gate_frame,
+                    gate_fade_frames=gated.fade_length_frames,
+                )
+            elif isinstance(op, GainPeakOp):
+                peaked = dsp.gain_to_peak(audio, op.target_db)
+                audio = peaked.samples
+                record = replace(record, gain_peak=True, gain_peak_db=peaked.gain_db)
+            elif isinstance(op, GainHitLoudnessOp):
+                loud = dsp.gain_to_hit_loudness(audio, op.target_db, TARGET_RATE)
+                audio = loud.samples
+                record = replace(
+                    record,
+                    gain_hit_loudness=True,
+                    hit_loudness_before_db=loud.loudness_before_db,
+                    hit_loudness_after_db=loud.loudness_after_db,
+                    hit_loudness_gain_db=loud.gain_db,
+                    hit_loudness_limited=loud.limited,
+                )
+            elif isinstance(op, PadLeadingOp):
+                padded = dsp.pad_leading(audio, op.pad_frames)
+                audio = padded.samples
+                record = _shift_leading_report(
+                    replace(
+                        record, pad_leading=True, pad_leading_frames=padded.frames
+                    ),
+                    padded.frames,
                 )
             elif isinstance(op, ShortNamesOp):
                 if pool_name is not None:
@@ -316,6 +559,20 @@ class Recipe:
         )
 
 
+def _shift_leading_report(record: ProcessingRecord, frames: int) -> ProcessingRecord:
+    """Move a leading-silence report later by the frames just prepended."""
+
+    if not record.report_leading_silence or record.onset_frame is None:
+        return record
+    return replace(
+        record,
+        onset_frame=record.onset_frame + frames,
+        onset_ms=record.onset_ms + frames * 1000.0 / TARGET_RATE,
+        leading_silence_frames=record.leading_silence_frames + frames,
+        leading_silence_ms=record.leading_silence_ms + frames * 1000.0 / TARGET_RATE,
+    )
+
+
 def _with_short_name(
     record: ProcessingRecord, pool_name: str, source_name: str
 ) -> ProcessingRecord:
@@ -330,7 +587,9 @@ def _with_short_name(
 def _op_to_dict(op: Op) -> dict[str, Any]:
     body: dict[str, Any] = {"op": op.name}
     for field in fields(op):
-        body[field.name] = getattr(op, field.name)
+        value = getattr(op, field.name)
+        if value is not None:
+            body[field.name] = value
     return body
 
 
@@ -348,6 +607,14 @@ def _op_from_dict(raw: Any) -> Op:
     unknown = sorted(set(params) - allowed)
     if unknown:
         raise RecipeError(f"op {name!r} has unknown parameter(s): {', '.join(unknown)}")
+    required = {
+        field.name
+        for field in fields(cls)
+        if field.default is MISSING and field.default_factory is MISSING
+    }
+    missing = sorted(required - set(params))
+    if missing:
+        raise RecipeError(f"op {name!r} is missing parameter(s): {', '.join(missing)}")
     return cls(**params)
 
 
@@ -358,6 +625,28 @@ def _exact_keys(what: str, mapping: Mapping[str, Any], keys: set[str]) -> None:
         raise RecipeError(f"{what} is missing key(s): {', '.join(missing)}")
     if extra:
         raise RecipeError(f"{what} has unknown key(s): {', '.join(extra)}")
+
+
+def _set(op: object, key: str, value: object) -> None:
+    object.__setattr__(op, key, value)
+
+
+def _number(what: str, key: str, value: object, low: float, high: float) -> float:
+    """Validate a finite real in ``[low, high]`` and return it as a float."""
+
+    if type(value) not in (int, float):
+        raise RecipeError(f"{what}: {key} must be a number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number) or not low <= number <= high:
+        raise RecipeError(f"{what}: {key} must be between {low:g} and {high:g}, got {value!r}")
+    return number
+
+
+def _integer(what: str, key: str, value: object, low: int, high: int) -> None:
+    if type(value) is not int:
+        raise RecipeError(f"{what}: {key} must be an integer, got {value!r}")
+    if not low <= value <= high:
+        raise RecipeError(f"{what}: {key} must be between {low} and {high}, got {value!r}")
 
 
 def _require_bool(what: str, key: str, value: object) -> None:

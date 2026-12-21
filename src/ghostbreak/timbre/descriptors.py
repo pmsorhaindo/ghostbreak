@@ -183,6 +183,21 @@ def apply_k_weighting(samples: np.ndarray, sample_rate: float | int) -> np.ndarr
     return sosfilt(k_weighting_sos(sample_rate), audio, axis=0)
 
 
+def measure_hit_loudness(samples: np.ndarray, sample_rate: float | int) -> float | None:
+    """Return ``hit_loudness_db`` alone: the loudest 50 ms K-weighted block.
+
+    Same definition as ``TimbreDescriptors.hit_loudness_db`` (channel-sum
+    mean-square, BS.1770 offset, no gating). ``None`` for silence.
+    """
+
+    audio = np.asarray(samples, dtype=np.float64)
+    if audio.ndim not in (1, 2) or audio.shape[0] == 0:
+        raise ValueError("expected non-empty mono or multi-channel audio")
+    if not np.isfinite(audio).all():
+        raise ValueError("non-finite sample")
+    return _hit_loudness(audio, int(sample_rate))
+
+
 def measure_timbre(samples: np.ndarray, sample_rate: int) -> TimbreDescriptors:
     """Measure decoded full-scale floats, shape ``(frames,)`` or ``(frames, channels)``.
 
