@@ -1,0 +1,239 @@
+{
+  "$defs": {
+    "groove": {
+      "additionalProperties": false,
+      "properties": {
+        "intensity": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pattern_index": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "enum": [
+            "none",
+            "generated",
+            "explicit"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "generator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "step": {
+      "additionalProperties": false,
+      "properties": {
+        "locks": {
+          "additionalProperties": {
+            "maximum": 127,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "type": "object"
+        },
+        "micro_ticks": {
+          "maximum": 23,
+          "minimum": -23,
+          "type": "integer"
+        },
+        "sample_lock": {
+          "anyOf": [
+            {
+              "maximum": 128,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seq": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slice": {
+          "anyOf": [
+            {
+              "maximum": 64,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step": {
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "trig_count": {
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "velocity": {
+          "maximum": 127,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "step",
+        "velocity",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "track": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "maximum": 7,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "index",
+        "steps"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/pmsorhaindo/ghostbreak/schemas/pattern-document.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One ghostbreak pattern. id is the SHA-256 hex digest of the canonical JSON (sorted keys, compact separators) without id and meta.",
+  "properties": {
+    "bpm_hint": {
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "groove": {
+      "$ref": "#/$defs/groove"
+    },
+    "id": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "length": {
+      "maximum": 64,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "meta": {
+      "type": "object"
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    },
+    "schema": {
+      "const": "ghostbreak.pattern/1"
+    },
+    "style": {
+      "type": "string"
+    },
+    "tracks": {
+      "items": {
+        "$ref": "#/$defs/track"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "style",
+    "bpm_hint",
+    "tracks"
+  ],
+  "title": "PatternDocument v1",
+  "type": "object"
+}
