@@ -36,7 +36,7 @@ Each method calls one public Python function and only converts JSON.
 | --- | --- | --- | --- |
 | `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`) | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version` |
 | `generate.bank` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed` (0), `count` (16), `styles`, `groove` (`{seed, intensity}`) | `count`, `patterns` (PatternDocument v1 objects) |
-| `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
+| `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record` (layout facts incl. `trig_mask_offset`, `sample_lock_index`, `sample_lock_encoding`), `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and

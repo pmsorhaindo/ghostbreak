@@ -101,6 +101,10 @@ def test_registry_is_built_from_specs() -> None:
             spec.status.value,
             spec.source,
         )
+        expected_range = (
+            "0-64 written, 64 = 0 dB assumed" if spec.index == 15 else spec.range
+        )
+        assert entry.range == expected_range
     json.dumps(result)
 
 
