@@ -7,7 +7,7 @@ response. EOF on stdin ends the loop with exit status 0.
 Diagnostics go to stderr as JSON lines. Log records carry only method names
 from the method table, numeric or non-path ids, status codes and timings.
 Anything path-like is redacted, tracebacks and exception messages are never
-logged, and result paths (``pattern.render``) are never logged.
+logged, and result paths (``pattern.render``, ``kit.chain_preview``) are never logged.
 """
 
 from __future__ import annotations
