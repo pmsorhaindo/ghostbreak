@@ -39,10 +39,13 @@ Only existing hits with non-zero offsets appear, keyed by zero-based track
 and one-based step. The groove RNG uses its own seed and the zero-based
 destination pattern index. It leaves rhythm, velocities and samples alone.
 
-Pass `groove=0.5` and optionally `groove_seed=37` to
+Pass `groove=0.5`, `micro_timing=True` and optionally `groove_seed=37` to
 [`write_bank`](bank-writer.md) or [`write_existing`](existing-project.md).
-Both default to `groove=0.0` (on grid) and use `seed` when `groove_seed`
-is omitted. `write_existing` adds `bank number - 1` to the chosen seed.
+Micro-timing bytes are unverified until #19 is hardware-confirmed, so the
+writers refuse a nonzero `groove` without the explicit `micro_timing=True`
+opt-in (`--micro-timing` on `ghostbreak-banks`). Default output has no
+micro-timing offsets. `groove` defaults to `0.0` (on grid) and the writers use
+`seed` when `groove_seed` is omitted. `write_existing` adds `bank number - 1` to the chosen seed.
 With `groove_seed=37`, bank 3 uses 39 whether filled alone
 or alongside other banks. Only picked patterns receive groove. The fixed
 `write_bank(count=1)` milestone validates both options and stays on the grid.
@@ -60,7 +63,8 @@ with amp VOL locks, trig counts or conditions. The writers put an amp VOL
 lock on every hit.
 
 Under `<card-folder>`, write three fresh sets with the same seed, kit and
-tempo at intensities 0, 0.5 and 1. Follow the [bank run sheet](full-bank-run-sheet.md)
+tempo at intensities 0, 0.5 and 1, passing `micro_timing=True` (or `--micro-timing`
+on `ghostbreak-banks`) for the nonzero ones. Follow the [bank run sheet](full-bank-run-sheet.md)
 on the spare card. Compare the same patterns by ear. Check the loop from
 step 64 to step 1, verify offsets on pages 2–4 of each 64-step pattern
 and listen for the same accents and quiet hits from the velocity locks.

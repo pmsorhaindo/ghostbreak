@@ -17,7 +17,7 @@ Samples, generated audio, projects, indexes, ratings and learned weights stay pr
 ## TL;DR
 
 **Recommended swap: one kit per bank.** Write the same generated breaks into several banks. Each bank's four working Parts and four saved Parts hold one kit as Flex defaults. On the MKII, switching from A05 to B05 plays the same break with another kit.
-- It needs only bytes already captured on hardware: the Part Flex slot byte (#6 capture 2), and pattern Part bytes left at Part 1.
+- It needs only bytes already captured on hardware: the Part Flex slot byte (#6 capture 2), and pattern Part bytes left at Part 1 (`0x8EE7` = 0, the only captured value).
 - The fresh-project writer already writes all eight Part copies.
 - **VERIFIED caveat (manual §8.6.3):** with the default CHAIN AFTER = PAT.LEN, a selected pattern starts only when the playing one ends. On #66's 16-bar patterns, a kit swap can take up to 16 bars.
 
@@ -290,7 +290,9 @@ Gemini cites `loopmasters.com/license` as confirming bans on sample-library or v
 | SILENCE TRACKS: silences tracks when changing to a pattern linked to a different Part | VERIFIED | Manual §8.6.3. Relevant to Part per kit |
 | PURGE SAMPLES "will remove all unused samples from the project" (slot lists only) | VERIFIED | Manual §8.4.1. Whether lock-only slots count as used is **UNKNOWN**; Gemini says retained, as INFERRED |
 | Track monophony (a new trig cuts the previous voice) | INFERRED | Gemini says established; Claude found no statement. Hardware: open → closed hat on one track |
-| Sample lock = byte 31, slot − 1; Part Flex slot byte; pattern Part byte `0x8EE7` | VERIFIED on hardware | #6 capture 2 |
+| Sample lock = byte 31, slot − 1; Part Flex slot byte | VERIFIED on hardware | #6 capture 2 |
+| Pattern Part byte `0x8EE7`: offset (field order, `roundtrip.py` label) and the value 0 (Part 1) | VERIFIED for 0 only | #6 capture 2. Writers leave it at 0 |
+| Pattern Part byte `0x8EE7` with values 1–3 (Part switching) | **UNKNOWN** | Part-assignment capture in [parts-vs-sample-locks](parts-vs-sample-locks.md) |
 | Sample lock plus VOL on the same step | **UNKNOWN** | #64 hardware check |
 | Part saved/edited flag bytes `0x9B4AE`–`0x9B4B2` (`0x9B4B2` went `00`→`01` on save) | **UNKNOWN** | #62, `docs/existing-project.md`. Writers leave them untouched |
 

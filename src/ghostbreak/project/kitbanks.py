@@ -196,6 +196,7 @@ def write_kit_banks(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    micro_timing: bool = False,
     kit_manifests: Sequence[Kit] | None = None,
     variants: bool = False,
     flex_ram_budget_mb: float = DEFAULT_FLEX_RAM_MB,
@@ -210,7 +211,7 @@ def write_kit_banks(
     if isinstance(kits, bool) or not isinstance(kits, int) or not 1 <= kits <= MAX_KITS:
         raise ValueError(f"kits must be an integer from 1 to {MAX_KITS}")
 
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing)
     patterns, micro = _patterns(
         seed, count, styles, bars, groove, timing_seed
     )
@@ -236,6 +237,7 @@ def write_kit_banks(
             bars=bars,
             groove=groove,
             groove_seed=groove_seed,
+            micro_timing=micro_timing,
         )
 
     plan = plan_kit_banks(
@@ -274,6 +276,7 @@ def write_kit_banks(
                 track_slots,
                 bars=bars,
                 micro=micro,
+                micro_timing=micro_timing,
             )
             if variants and kit.variant_sources:
                 bank = bytearray(payload)
@@ -672,6 +675,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4)
     parser.add_argument("--groove", type=float, default=0.0)
     parser.add_argument(
+        "--micro-timing",
+        action="store_true",
+        help="allow --groove to write micro-timing bytes (unverified on hardware, #19)",
+    )
+    parser.add_argument(
         "--variants",
         action="store_true",
         help="opt-in ghost snare / alternate hat locks (hardware pending)",
@@ -703,6 +711,7 @@ def main(argv: list[str] | None = None) -> int:
             bpm=args.bpm,
             bars=args.bars,
             groove=args.groove,
+            micro_timing=args.micro_timing,
             variants=args.variants,
             flex_ram_budget_mb=args.flex_ram_mb,
             os_version=args.os_version,

@@ -7,8 +7,10 @@ from typing import Any
 
 import pytest
 
+from ghostbreak.audition.features import FEATURE_FIELDS, feature_keys
 from ghostbreak.generator.patterns import Break
 from ghostbreak.kits import build_kits, load_preset
+from ghostbreak.kits import solve
 from ghostbreak.kits.solve import (
     cohesion_score,
     kit_signature_vector,
@@ -22,6 +24,7 @@ from ghostbreak.kits.solve import (
     value_to_percentile,
 )
 from ghostbreak.project.breakbeat import Hit
+from ghostbreak.samples import features as sample_features
 from ghostbreak.samples.features import CALIBRATION_VERSION, CACHE_VERSION, compute_calibration
 
 
@@ -788,3 +791,9 @@ def test_select_samples_and_plan_variants_defaults_untouched() -> None:
     plan_params = inspect.signature(plan_variants).parameters
     assert list(select_params) == ["breaks", "rows", "seed"]
     assert "seed" in plan_params
+
+
+def test_preference_fields_have_a_single_source_of_truth() -> None:
+    assert solve._PREFERENCE_FIELDS is sample_features.CALIBRATION_FIELDS
+    assert FEATURE_FIELDS is sample_features.CALIBRATION_FIELDS
+    assert len(solve._rows_feature_vector({})) == len(feature_keys())

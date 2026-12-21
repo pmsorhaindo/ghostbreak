@@ -14,25 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from ghostbreak.kits.manifest import CORE_ROLES, Kit
-from ghostbreak.samples.features import DEFAULT_FEATURES
+from ghostbreak.samples.features import CALIBRATION_FIELDS, DEFAULT_FEATURES
 from ghostbreak.samples.features import _load_features as _load_feature_rows
 
-# Ordered fields mirrored from the #77 calibration set.
-FEATURE_FIELDS: tuple[str, ...] = (
-    "spectral_centroid_hz",
-    "rolloff_95_hz",
-    "bandwidth_ceiling_hz",
-    "band_sub",
-    "band_body",
-    "band_mid",
-    "band_air",
-    "flatness_attack",
-    "flatness_body",
-    "early_crest_db",
-    "hit_loudness_db",
-    "decay_20db_s",
-    "decay_40db_s",
-)
+# Ordered fields shared with the #77 calibration set and the #84 preference vector.
+FEATURE_FIELDS: tuple[str, ...] = CALIBRATION_FIELDS
 
 
 def feature_keys() -> tuple[str, ...]:

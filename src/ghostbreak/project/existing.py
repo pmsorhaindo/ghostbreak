@@ -113,9 +113,10 @@ def write_existing(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    micro_timing: bool = False,
 ) -> WrittenSet:
     """Copy the source project's whole set and fill one-based banks and patterns."""
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing)
     selected = _numbers(banks, "banks")
     picked = _numbers(patterns, "patterns")
     if Path(card_folder).is_symlink():
@@ -155,7 +156,7 @@ def write_existing(
         new = {i: assigned[sample] for i, sample in needed[path].items()}
         files[path] = fill_bank(
             files[path], picked, group, defaults[path] | new, bars=bars, groove=groove,
-            groove_seed=timing_seed + n - 1,
+            groove_seed=timing_seed + n - 1, micro_timing=micro_timing,
         )
 
     root = Path(source_pool).resolve()
