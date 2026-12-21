@@ -1,5 +1,10 @@
 """Private Bradley–Terry kit-scoring weights from blind A/B votes (#84).
 
+Thin kit adapter over :mod:`ghostbreak.learning.bt` (#104): this module owns
+the kit feature space, the #80 ratings-log reader, calibration scales and the
+``ghostbreak-learn`` CLI; the likelihood, fit and weights document live in
+the shared core.
+
 Model: ``P(A ≻ B) = σ(wᵀ (φ(A) − φ(B)))`` on standardised feature
 differences from the #80 ratings log. Fit with L-BFGS-B and L2 shrinkage
 toward a prior ``w0``; choose the shrinkage strength by cross-validation.
@@ -13,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,11 +25,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.optimize import minimize
-from scipy.special import expit
 
 from ghostbreak.audition.features import feature_keys
-from ghostbreak.audition.ratings import RATINGS_FILE, is_path_like, validate_rating
+from ghostbreak.audition.ratings import RATINGS_FILE, validate_rating
+from ghostbreak.learning import bt
+from ghostbreak.learning.bt import log_sigmoid, tie_log_likelihood
 from ghostbreak.samples.features import CALIBRATION_VERSION, DEFAULT_CALIBRATION
 
 WEIGHTS_FILE = Path("data/private/kit-weights.json")
@@ -36,9 +40,8 @@ FEATURE_SCHEMA_VERSION = 1
 LOG_VERSION = 1
 PRIOR_VERSION = 1
 
-# Small λ grid for shrinkage CV (deterministic order).
-LAMBDA_GRID: tuple[float, ...] = (1e-3, 1e-2, 1e-1, 1.0, 10.0, 100.0, 1e3)
-CV_FOLDS = 5
+LAMBDA_GRID = bt.LAMBDA_GRID
+CV_FOLDS = bt.CV_FOLDS
 _IQR_FLOOR = 1e-8
 
 
@@ -54,92 +57,45 @@ class PreferencesSchemaError(ValueError):
     """Log feature schema or calibration version does not match the expected one."""
 
 
+KIT_SPACE_NAME = "kit"
+
+
+def kit_space() -> bt.FeatureSpace:
+    """Return the kit :class:`~ghostbreak.learning.bt.FeatureSpace`."""
+
+    return bt.FeatureSpace(KIT_SPACE_NAME, tuple(feature_keys()))
+
+
 @dataclass(frozen=True)
-class FitResult:
-    """Deterministic fit output (also the on-disk weights payload)."""
+class FitResult(bt.FitResult):
+    """Kit-space fit output (also the on-disk weights payload)."""
 
-    weights: Mapping[str, float]
-    sample_count: int
-    held_out_accuracy: float | None
-    consistency: float | None
-    rejected_count: int
-    lambda_: float
-    log_version: int
-    calibration_version: int
-    prior_version: int
-    feature_schema_version: int
-    warnings: tuple[str, ...] = ()
+    space: str = KIT_SPACE_NAME
 
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "weights", dict(self.weights))
-        object.__setattr__(self, "warnings", tuple(self.warnings))
-
-    def to_json(self) -> dict[str, Any]:
+    def to_json(  # type: ignore[override]
+        self, space: bt.FeatureSpace | None = None
+    ) -> dict[str, Any]:
         """Return the private weights document (no paths, no audio)."""
 
-        payload = {
-            "calibration_version": int(self.calibration_version),
-            "consistency": self.consistency,
-            "feature_schema_version": int(self.feature_schema_version),
-            "held_out_accuracy": self.held_out_accuracy,
-            "lambda": float(self.lambda_),
-            "log_version": int(self.log_version),
-            "prior_version": int(self.prior_version),
-            "rejected_count": int(self.rejected_count),
-            "sample_count": int(self.sample_count),
-            "weights": {key: float(self.weights[key]) for key in feature_keys()},
-        }
-        validate_weights_payload(payload)
-        return payload
-
-
-@dataclass(frozen=True)
-class _Observation:
-    """One vote usable for the likelihood (``x`` excluded)."""
-
-    delta: np.ndarray  # standardised φA − φB
-    vote: str  # "1", "2", or "t"
-    # +1 means kit A preferred, -1 kit B, 0 tie (after resolving play_order).
-    outcome: int
-    kit_a_id: str
-    kit_b_id: str
-    pair_key: frozenset[str]
+        return super().to_json(kit_space() if space is None else space)
 
 
 def default_prior() -> dict[str, float]:
     """Return the zero prior ``w0`` (ridge toward no feature preference)."""
 
-    return {key: 0.0 for key in feature_keys()}
+    return kit_space().default_prior()
 
 
 def prior_vector(prior: Mapping[str, float] | Sequence[float]) -> np.ndarray:
     """Coerce a prior mapping or sequence into a dense vector over ``feature_keys``."""
 
-    keys = feature_keys()
-    if isinstance(prior, Mapping):
-        missing = [key for key in keys if key not in prior]
-        if missing:
-            raise ValueError(f"prior missing keys: {missing[:5]}")
-        return np.asarray([float(prior[key]) for key in keys], dtype=np.float64)
-    if isinstance(prior, Sequence) and not isinstance(prior, (str, bytes)):
-        if len(prior) != len(keys):
-            raise ValueError(
-                f"prior length {len(prior)} != feature dimension {len(keys)}"
-            )
-        return np.asarray([float(x) for x in prior], dtype=np.float64)
-    raise TypeError("prior must be a mapping or a sequence of floats")
+    return kit_space().prior_vector(prior)
 
 
 def weights_from_vector(vector: np.ndarray | Sequence[float]) -> dict[str, float]:
     """Map a dense weight vector onto ``feature_keys`` names."""
 
-    keys = feature_keys()
-    arr = np.asarray(vector, dtype=np.float64).reshape(-1)
-    if arr.shape[0] != len(keys):
-        raise ValueError(
-            f"weight vector length {arr.shape[0]} != feature dimension {len(keys)}"
-        )
-    return {key: float(arr[index]) for index, key in enumerate(keys)}
+    return kit_space().weights_from_vector(vector)
 
 
 def standardisation_scales(
@@ -185,20 +141,6 @@ def standardise_difference(
     return arr / scales
 
 
-def log_sigmoid(x: np.ndarray | float) -> np.ndarray | float:
-    """Numerically stable ``log σ(x)``."""
-
-    x_arr = np.asarray(x, dtype=np.float64)
-    # log(expit(x)) = -softplus(-x)
-    return -np.logaddexp(0.0, -x_arr)
-
-
-def tie_log_likelihood(score: float) -> float:
-    """Tie contribution: ``0.5 * [log σ(s) + log σ(−s)]``."""
-
-    return float(0.5 * (log_sigmoid(score) + log_sigmoid(-score)))
-
-
 def fit(
     log_path: Path | str,
     prior: Mapping[str, float] | Sequence[float] | None = None,
@@ -215,7 +157,8 @@ def fit(
     reported via :class:`PreferencesSchemaError` rather than silently refit.
     """
 
-    w0 = prior_vector(default_prior() if prior is None else prior)
+    space = kit_space()
+    w0 = space.prior_vector(space.default_prior() if prior is None else prior)
     cal = _resolve_calibration(calibration)
     cal_version = int(cal.get("calibration_version", CALIBRATION_VERSION)) if cal else (
         expected_calibration_version
@@ -224,70 +167,60 @@ def fit(
     records = _read_log(Path(log_path))
     warnings: list[str] = []
 
-    if not records:
+    def _result(
+        weights: Mapping[str, float],
+        *,
+        sample_count: int,
+        held_out_accuracy: float | None,
+        consistency: float | None,
+        rejected_count: int,
+        lambda_: float,
+    ) -> FitResult:
         return FitResult(
-            weights=weights_from_vector(w0),
-            sample_count=0,
-            held_out_accuracy=None,
-            consistency=None,
-            rejected_count=0,
-            lambda_=float(lambda_grid[0]) if lambda_grid else 1.0,
+            weights=weights,
+            sample_count=sample_count,
+            held_out_accuracy=held_out_accuracy,
+            consistency=consistency,
+            rejected_count=rejected_count,
+            lambda_=lambda_,
             log_version=LOG_VERSION,
             calibration_version=cal_version,
             prior_version=PRIOR_VERSION,
             feature_schema_version=FEATURE_SCHEMA_VERSION,
             warnings=tuple(warnings),
+        )
+
+    if not records:
+        return _result(
+            space.weights_from_vector(w0),
+            sample_count=0,
+            held_out_accuracy=None,
+            consistency=None,
+            rejected_count=0,
+            lambda_=float(lambda_grid[0]) if lambda_grid else 1.0,
         )
 
     _report_schema_mismatches(
         records,
         expected_calibration_version=expected_calibration_version,
         expected_feature_schema_version=expected_feature_schema_version,
-        expected_dim=len(feature_keys()),
+        expected_dim=space.dim,
     )
 
     observations, rejected_count = _observations_from_records(records, scales)
     consistency = _rater_consistency(records)
 
-    if not observations:
-        return FitResult(
-            weights=weights_from_vector(w0),
-            sample_count=0,
-            held_out_accuracy=None,
-            consistency=consistency,
-            rejected_count=rejected_count,
-            lambda_=float(lambda_grid[0]) if lambda_grid else 1.0,
-            log_version=LOG_VERSION,
-            calibration_version=cal_version,
-            prior_version=PRIOR_VERSION,
-            feature_schema_version=FEATURE_SCHEMA_VERSION,
-            warnings=tuple(warnings),
-        )
-
-    if not any(np.any(obs.delta) for obs in observations):
+    fitted = bt.fit(observations, space, prior, lambda_grid=lambda_grid, n_folds=n_folds)
+    if fitted.degenerate:
         warnings.append(DEGENERATE_FEATURES_WARNING)
 
-    deltas = np.stack([obs.delta for obs in observations], axis=0)
-    outcomes = np.asarray([obs.outcome for obs in observations], dtype=np.int8)
-    votes = [obs.vote for obs in observations]
-
-    best_lambda, held_out = _select_lambda(
-        deltas, outcomes, votes, w0, lambda_grid=lambda_grid, n_folds=n_folds
-    )
-    weights = _fit_weights(deltas, outcomes, votes, w0, float(best_lambda))
-
-    return FitResult(
-        weights=weights_from_vector(weights),
-        sample_count=len(observations),
-        held_out_accuracy=held_out,
+    return _result(
+        fitted.weights,
+        sample_count=fitted.sample_count,
+        held_out_accuracy=fitted.held_out_accuracy,
         consistency=consistency,
         rejected_count=rejected_count,
-        lambda_=float(best_lambda),
-        log_version=LOG_VERSION,
-        calibration_version=cal_version,
-        prior_version=PRIOR_VERSION,
-        feature_schema_version=FEATURE_SCHEMA_VERSION,
-        warnings=tuple(warnings),
+        lambda_=fitted.lambda_,
     )
 
 
@@ -297,142 +230,43 @@ def save_weights(
 ) -> Path:
     """Write ``kit-weights.json`` under ``data/private/`` (no paths/audio)."""
 
-    target = WEIGHTS_FILE if path is None else Path(path)
-    _assert_private_weights_path(target)
-    if target.is_symlink():
-        raise ValueError("refusing to write kit weights through a symlink")
-    payload = result.to_json()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
-    target.write_text(text, encoding="utf-8")
-    return target
+    return bt.save_weights(
+        result, kit_space(), WEIGHTS_FILE if path is None else Path(path)
+    )
 
 
 def load_weights(path: Path | None = None) -> dict[str, float] | None:
     """Load preference weights from ``kit-weights.json``, or ``None`` if absent."""
 
-    target = WEIGHTS_FILE if path is None else Path(path)
-    if not target.exists():
-        return None
-    payload = json.loads(target.read_text(encoding="utf-8"))
-    validated = validate_weights_payload(payload)
-    return dict(validated["weights"])
+    return bt.load_weights(WEIGHTS_FILE if path is None else Path(path), kit_space())
 
 
 def load_fit_result(path: Path | None = None) -> FitResult | None:
     """Load a full :class:`FitResult` from disk, or ``None`` if absent."""
 
-    target = WEIGHTS_FILE if path is None else Path(path)
-    if not target.exists():
-        return None
-    payload = validate_weights_payload(
-        json.loads(target.read_text(encoding="utf-8"))
+    loaded = bt.load_fit_result(
+        WEIGHTS_FILE if path is None else Path(path), kit_space()
     )
+    if loaded is None:
+        return None
     return FitResult(
-        weights=payload["weights"],
-        sample_count=int(payload["sample_count"]),
-        held_out_accuracy=(
-            None
-            if payload["held_out_accuracy"] is None
-            else float(payload["held_out_accuracy"])
-        ),
-        consistency=(
-            None if payload["consistency"] is None else float(payload["consistency"])
-        ),
-        rejected_count=int(payload["rejected_count"]),
-        lambda_=float(payload["lambda"]),
-        log_version=int(payload["log_version"]),
-        calibration_version=int(payload["calibration_version"]),
-        prior_version=int(payload["prior_version"]),
-        feature_schema_version=int(payload["feature_schema_version"]),
+        weights=loaded.weights,
+        sample_count=loaded.sample_count,
+        held_out_accuracy=loaded.held_out_accuracy,
+        consistency=loaded.consistency,
+        rejected_count=loaded.rejected_count,
+        lambda_=loaded.lambda_,
+        log_version=loaded.log_version,
+        calibration_version=loaded.calibration_version,
+        prior_version=loaded.prior_version,
+        feature_schema_version=loaded.feature_schema_version,
     )
 
 
 def validate_weights_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate a weights document and reject path-like strings."""
+    """Validate a kit weights document and reject path-like strings."""
 
-    if not isinstance(payload, Mapping):
-        raise ValueError("kit weights must be a JSON object")
-    required = {
-        "weights",
-        "sample_count",
-        "held_out_accuracy",
-        "consistency",
-        "rejected_count",
-        "lambda",
-        "log_version",
-        "calibration_version",
-        "prior_version",
-        "feature_schema_version",
-    }
-    missing = sorted(required - set(payload))
-    if missing:
-        raise ValueError(f"kit weights missing {missing}")
-    unknown = sorted(set(payload) - required)
-    if unknown:
-        raise ValueError(f"kit weights has unknown keys: {unknown}")
-
-    weights_raw = payload["weights"]
-    if not isinstance(weights_raw, Mapping):
-        raise ValueError("weights must be an object")
-    keys = feature_keys()
-    missing_w = [key for key in keys if key not in weights_raw]
-    if missing_w:
-        raise ValueError(f"weights missing keys: {missing_w[:5]}")
-    extra_w = sorted(set(weights_raw) - set(keys))
-    if extra_w:
-        raise ValueError(f"weights has unknown keys: {extra_w[:5]}")
-    weights: dict[str, float] = {}
-    for key in keys:
-        value = weights_raw[key]
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"weight {key!r} must be numeric")
-        if not math.isfinite(float(value)):
-            raise ValueError(f"weight {key!r} must be finite")
-        weights[key] = float(value)
-
-    def _opt_float(name: str) -> float | None:
-        value = payload[name]
-        if value is None:
-            return None
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"{name} must be a number or null")
-        number = float(value)
-        if not math.isfinite(number):
-            raise ValueError(f"{name} must be finite")
-        return number
-
-    def _nonneg_int(name: str) -> int:
-        value = payload[name]
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(f"{name} must be an integer")
-        if value < 0:
-            raise ValueError(f"{name} must be non-negative")
-        return value
-
-    def _pos_float(name: str) -> float:
-        value = payload[name]
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"{name} must be a number")
-        number = float(value)
-        if not math.isfinite(number) or number < 0:
-            raise ValueError(f"{name} must be a non-negative finite number")
-        return number
-
-    out = {
-        "weights": weights,
-        "sample_count": _nonneg_int("sample_count"),
-        "held_out_accuracy": _opt_float("held_out_accuracy"),
-        "consistency": _opt_float("consistency"),
-        "rejected_count": _nonneg_int("rejected_count"),
-        "lambda": _pos_float("lambda"),
-        "log_version": _nonneg_int("log_version"),
-        "calibration_version": _nonneg_int("calibration_version"),
-        "prior_version": _nonneg_int("prior_version"),
-        "feature_schema_version": _nonneg_int("feature_schema_version"),
-    }
-    _reject_path_like(out, where="kit-weights")
-    return out
+    return bt.validate_weights_payload(payload, kit_space())
 
 
 def preference_score(
@@ -608,8 +442,8 @@ def _report_schema_mismatches(
 def _observations_from_records(
     records: Sequence[Mapping[str, Any]],
     scales: np.ndarray,
-) -> tuple[list[_Observation], int]:
-    observations: list[_Observation] = []
+) -> tuple[list[bt.Observation], int]:
+    observations: list[bt.Observation] = []
     rejected = 0
     for record in records:
         vote = str(record["vote"])
@@ -622,13 +456,12 @@ def _observations_from_records(
         play_order = list(record["play_order"])
         outcome = _vote_outcome(vote, kit_a=kit_a, kit_b=kit_b, play_order=play_order)
         observations.append(
-            _Observation(
+            bt.Observation(
                 delta=delta,
                 vote=vote,
                 outcome=outcome,
-                kit_a_id=kit_a,
-                kit_b_id=kit_b,
-                pair_key=frozenset((kit_a, kit_b)),
+                item_a_id=kit_a,
+                item_b_id=kit_b,
             )
         )
     return observations, rejected
@@ -690,207 +523,6 @@ def _canonical_outcome(record: Mapping[str, Any]) -> str:
     return f"win:{winner}"
 
 
-def _select_lambda(
-    deltas: np.ndarray,
-    outcomes: np.ndarray,
-    votes: Sequence[str],
-    w0: np.ndarray,
-    *,
-    lambda_grid: Sequence[float],
-    n_folds: int,
-) -> tuple[float, float]:
-    n = deltas.shape[0]
-    if n == 0:
-        return float(lambda_grid[0]), 0.0
-    folds = max(1, min(int(n_folds), n))
-    # Deterministic fold ids from row index (no RNG).
-    fold_ids = np.arange(n, dtype=np.int64) % folds
-
-    best_lambda = float(lambda_grid[0])
-    best_ll = -math.inf
-    best_acc = 0.0
-    for lam in lambda_grid:
-        fold_lls: list[float] = []
-        fold_accs: list[float] = []
-        for fold in range(folds):
-            test_mask = fold_ids == fold
-            train_mask = ~test_mask
-            if not np.any(train_mask) or not np.any(test_mask):
-                continue
-            train_votes = [votes[i] for i, flag in enumerate(train_mask) if flag]
-            test_votes = [votes[i] for i, flag in enumerate(test_mask) if flag]
-            w = _fit_weights(
-                deltas[train_mask],
-                outcomes[train_mask],
-                train_votes,
-                w0,
-                float(lam),
-            )
-            # Held-out log-likelihood without the ridge term (predictive).
-            fold_lls.append(
-                -_neg_log_likelihood(
-                    w,
-                    deltas[test_mask],
-                    outcomes[test_mask],
-                    test_votes,
-                    w0,
-                    lam=0.0,
-                )
-            )
-            fold_accs.append(
-                _accuracy(
-                    deltas[test_mask],
-                    outcomes[test_mask],
-                    test_votes,
-                    w,
-                )
-            )
-        mean_ll = float(np.mean(fold_lls)) if fold_lls else -math.inf
-        mean_acc = float(np.mean(fold_accs)) if fold_accs else 0.0
-        # Prefer higher held-out likelihood; ties → larger λ (more shrinkage).
-        key = (mean_ll, float(lam))
-        best_key = (best_ll, best_lambda)
-        if key > best_key:
-            best_ll = mean_ll
-            best_lambda = float(lam)
-            best_acc = mean_acc
-    return best_lambda, best_acc
-
-
-def _fit_weights(
-    deltas: np.ndarray,
-    outcomes: np.ndarray,
-    votes: Sequence[str],
-    w0: np.ndarray,
-    lam: float,
-) -> np.ndarray:
-    """L-BFGS-B minimisation of negative BT log-likelihood + L2(w − w0)."""
-
-    def objective(w: np.ndarray) -> float:
-        return _neg_log_likelihood(w, deltas, outcomes, votes, w0, lam)
-
-    def gradient(w: np.ndarray) -> np.ndarray:
-        return _neg_log_likelihood_grad(w, deltas, outcomes, votes, w0, lam)
-
-    result = minimize(
-        objective,
-        x0=np.array(w0, dtype=np.float64, copy=True),
-        method="L-BFGS-B",
-        jac=gradient,
-        options={"ftol": 1e-12, "gtol": 1e-10, "maxiter": 500},
-    )
-    if not result.success and result.status not in {0, 1}:
-        # Still return the best vector found; L-BFGS-B may stop on FTOL.
-        pass
-    return np.asarray(result.x, dtype=np.float64)
-
-
-def _neg_log_likelihood(
-    w: np.ndarray,
-    deltas: np.ndarray,
-    outcomes: np.ndarray,
-    votes: Sequence[str],
-    w0: np.ndarray,
-    lam: float,
-) -> float:
-    scores = deltas @ w
-    ll = 0.0
-    for score, outcome, vote in zip(scores, outcomes, votes, strict=True):
-        if vote == "t" or outcome == 0:
-            ll += tie_log_likelihood(float(score))
-        elif outcome > 0:
-            ll += float(log_sigmoid(score))
-        else:
-            ll += float(log_sigmoid(-score))
-    ridge = 0.5 * float(lam) * float(np.sum((w - w0) ** 2))
-    return -ll + ridge
-
-
-def _neg_log_likelihood_grad(
-    w: np.ndarray,
-    deltas: np.ndarray,
-    outcomes: np.ndarray,
-    votes: Sequence[str],
-    w0: np.ndarray,
-    lam: float,
-) -> np.ndarray:
-    scores = deltas @ w
-    grad_ll = np.zeros_like(w)
-    for delta, score, outcome, vote in zip(
-        deltas, scores, outcomes, votes, strict=True
-    ):
-        if vote == "t" or outcome == 0:
-            # d/ds 0.5 (log σ(s) + log σ(-s)) = 0.5 (σ(-s) - σ(s)) = 0.5 - σ(s)
-            # Wait: σ'(via logσ): d logσ(s)/ds = σ(-s) = 1-σ(s)
-            # d logσ(-s)/ds = -σ(s)
-            # so d/ds 0.5(...) = 0.5 ((1-σ(s)) - σ(s)) = 0.5 - σ(s)
-            weight = 0.5 - float(expit(score))
-        elif outcome > 0:
-            # d logσ(s)/ds = 1 - σ(s)
-            weight = 1.0 - float(expit(score))
-        else:
-            # d logσ(-s)/ds = -σ(s)
-            weight = -float(expit(score))
-        grad_ll += weight * delta
-    return -grad_ll + lam * (w - w0)
-
-
-def _accuracy(
-    deltas: np.ndarray,
-    outcomes: np.ndarray,
-    votes: Sequence[str],
-    w: np.ndarray,
-) -> float:
-    """Held-out accuracy on decisive (non-tie) votes."""
-
-    scores = deltas @ w
-    correct = 0
-    total = 0
-    for score, outcome, vote in zip(scores, outcomes, votes, strict=True):
-        if vote == "t" or outcome == 0:
-            continue
-        total += 1
-        predicted = 1 if score >= 0.0 else -1
-        if predicted == int(outcome):
-            correct += 1
-    if total == 0:
-        return 0.0
-    return correct / total
-
-
-def _assert_private_weights_path(path: Path) -> None:
-    """Require relative outputs under ``data/private/``; absolute paths are ok (tests)."""
-
-    if path.is_absolute():
-        return
-    if ".." in path.parts:
-        raise ValueError(f"kit weights path must not contain '..': {path}")
-    normalised = path.as_posix()
-    if normalised == "data/private/kit-weights.json" or normalised.startswith(
-        "data/private/"
-    ):
-        return
-    raise ValueError(
-        "kit weights must live under data/private/ "
-        f"(got {path})"
-    )
-
-
-def _reject_path_like(value: object, *, where: str) -> None:
-    if isinstance(value, str):
-        if is_path_like(value):
-            raise ValueError(f"path-like string rejected in {where}: {value!r}")
-        return
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            _reject_path_like(key, where=f"{where}.key")
-            _reject_path_like(item, where=f"{where}.{key}")
-        return
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        for index, item in enumerate(value):
-            _reject_path_like(item, where=f"{where}[{index}]")
-
-
 __all__ = [
     "CV_FOLDS",
     "FEATURE_SCHEMA_VERSION",
@@ -902,6 +534,7 @@ __all__ = [
     "FitResult",
     "default_prior",
     "fit",
+    "kit_space",
     "load_fit_result",
     "load_weights",
     "log_sigmoid",
