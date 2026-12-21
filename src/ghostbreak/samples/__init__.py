@@ -16,6 +16,7 @@ from ghostbreak.samples.process import (
     short_names,
     trim_tail,
 )
+from ghostbreak.samples.recipe import Recipe, RecipeError
 
 __all__ = [
     "ImportResult",
@@ -23,6 +24,8 @@ __all__ = [
     "LeadingSilence",
     "MonoFold",
     "ProcessingRecord",
+    "Recipe",
+    "RecipeError",
     "TailTrim",
     "display_key",
     "fold_mono",

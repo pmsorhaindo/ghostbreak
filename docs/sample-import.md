@@ -140,6 +140,21 @@ All of the following default to **off**. With every option left at its default, 
 
 Every enabled step records its parameters on `ImportedSample.processing` (trim frame, fade length, fold decision and reason, leading-silence values, display key).
 
+### Recipes (#105, F5-C)
+
+The flags above are shorthand for a versioned `Recipe` (`ghostbreak.samples.recipe`), and `import_samples` always runs through one. `Recipe.from_flags(...)` builds it, or pass `import_samples(..., recipe=Recipe(...))` directly. Passing `recipe` together with any of the processing flags is an error. Output is byte-identical to the flag-only importer (golden digests in `tests/sample_recipe_golden.json`).
+
+A recipe is JSON: `{"schema": "ghostbreak.recipe", "version": 1, "ops": [...]}`. `Recipe.to_json()` is canonical (sorted keys, no whitespace); `Recipe.from_json` / `Recipe.load` validate strictly and raise `RecipeError` (a `ValueError`) for an unknown schema, version, op or parameter, a wrongly typed parameter, a duplicate op, or ops out of order. Version 1 has four ops, always in this order:
+
+| Op | Parameters | Flag |
+| --- | --- | --- |
+| `leading_silence` | `trim` (bool, default `false`) | `report_leading_silence`, plus `trim_leading` when `trim` is `true` |
+| `trim_tail` | none | `trim_tail` |
+| `fold_mono` | none | `fold_mono` |
+| `short_names` | none | `short_names` |
+
+An empty recipe is the default import. No other ops exist yet.
+
 ### RAM note (INFERRED) and hardware check (#82)
 
 Flex RAM depends on length and channel count. At typical one-shot lengths the 128 slots usually bind before Flex RAM does (**INFERRED** from the kit-pipeline note: median ~0.45 s stereo is tens of kB per slot against a ~64 MB Flex budget). Whether a trimmed slot is charged as the whole file is **UNKNOWN**. Stereo costing 2× mono and 24-bit costing 1.5× 16-bit in RAM is also **INFERRED**. Confirm on the spare card as part of the `#82` / `#16` hardware session: note free Flex RAM after SAVE PROJECT / CHANGE PROJECT for mono vs stereo, 16 vs 24-bit, a long file trimmed short, and an over-budget project.
