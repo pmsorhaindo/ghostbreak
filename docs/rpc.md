@@ -7,13 +7,15 @@ gets one array back. Notifications (no `id`) get nothing. EOF on stdin exits
 with status 0.
 
 ```
-ghostbreak-rpc [--cache-dir DIR] [--quiet]
+ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--quiet]
 python -m ghostbreak.rpc
 ```
 
 Errors use the standard codes: `-32700` parse error, `-32600` invalid request,
 `-32601` method not found, `-32602` invalid params (`error.data.detail` says
-why) and `-32603` internal error (no detail).
+why) and `-32603` internal error (no detail). The pattern learning methods add
+four application codes from the JSON-RPC server range, listed under
+[Error codes](#error-codes).
 
 ## Privacy
 
@@ -21,6 +23,10 @@ why) and `-32603` internal error (no detail).
   `<cache-dir>/<sha256>.wav` and return its path. The cache defaults to
   `$GHOSTBREAK_STUDIO_CACHE`, then `data/private/studio-cache/` (git-ignored).
   The folder is a server setting, not an RPC param.
+- The pattern ratings log (`--ratings`, default
+  `data/private/ratings/pattern-ab.jsonl`) and the learned weights file
+  (`--weights`, default `data/private/pattern-weights.json`) are server
+  settings too. No param names a file, and no result returns their location.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
   Path-like strings (the `audition.ratings.is_path_like` rule that
@@ -39,6 +45,14 @@ Each method calls one public Python function and only converts JSON.
 | `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
 | `kit.layout` | `ghostbreak.project.kitlayout.plan_layout` (`compare_layouts` for `"compare"`) | `kits`, optional `layout` (`"one-slot-per-hit"`), `slot_type`, `guard_frames`, `max_slices`, `flex_ram_budget_mb`, `flex_ram_margin` | a `ghostbreak.kit-layout` plan, or a `ghostbreak.kit-layout-comparison` |
 | `kit.chain_preview` | `ghostbreak.audition.chain_preview.render_chain_preview` | optional `kit`, `bits` (16), `guard_frames` (0), `zero_cross_window` (0) | a `ghostbreak.slice-playback` document |
+| `rating.pair` | `ghostbreak.audition.pattern_session.render_matched_pair` | `seed` or `pattern_a` and `pattern_b`, plus options | a blind trial: `trial_id`, `first`, `second` (level-matched WAVs) |
+| `rating.vote` | `ghostbreak.patterns.ratings.append_pattern_rating` | `trial_id`, `vote`, optional `tags`, `notes` | `recorded`, `revealed` blind mapping |
+| `rating.list` | `ghostbreak.patterns.ratings.scan_pattern_ratings` | optional `limit`, `offset`, `newest_first`, `include_patterns` | `total`, `records` |
+| `rating.summary` | `ghostbreak.patterns.ratings.scan_pattern_ratings` | none | vote, tag and corrupt-line counts |
+| `prefs.fit` | `ghostbreak.patterns.ratings.fit_pattern_preferences` | optional `top`, `skip_corrupt`, `save`, `prior` | weights, top features, `counts`, `saved` |
+| `prefs.get` | `ghostbreak.patterns.learn.load_pattern_fit` | optional `top` | the current preferences, or `available: false` |
+| `prefs.reload` | `ghostbreak.patterns.learn.load_pattern_fit` | optional `top` | the preferences re-read from the weights file |
+| `generate.candidates` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed`, `count`, `styles`, `groove`, `rank`, `preview` | seeded `candidates`, ranked when preferences exist |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
@@ -191,6 +205,225 @@ Errors for both methods use the codes above. `-32602` with `error.data.detail`
 covers every invalid input; the detail is for the developer and is never
 logged. Logs hold the method name, id, code and timing only, so a hit name,
 kit name or result path never reaches stderr.
+
+## Pattern rating, preferences and candidates (#104, F1-H)
+
+`rating.*`, `prefs.*` and `generate.candidates` expose the Frontier 1 loop to
+the Electron app (#129): audition two patterns blind, record the vote, fit
+`PatternPreferences` and generate candidates ranked by what was learned. All
+DSP and Bradley–Terry maths stays in Python: the same
+[`ghostbreak-audition patterns`](pattern-ratings.md#ghostbreak-audition-patterns)
+and [`ghostbreak-learn --space pattern`](pattern-ratings.md#ghostbreak-learn---space-pattern)
+code paths run here, and the app only sends params and plays WAVs.
+
+A typical session:
+
+1. `generate.candidates` returns ranked `PatternDocument`s, optionally with a
+   preview render each (`pattern.render` plays the same patterns on any kit).
+2. `rating.pair` renders two patterns with one kit and tempo, level-matches
+   them and returns two WAV paths in a random, hidden order plus a `trial_id`.
+3. The app plays `first` and `second` and sends `rating.vote`. The reply
+   reveals which pattern was which.
+4. `prefs.fit` refits from the log and saves the weights. `prefs.get` and
+   `generate.candidates` use them from then on.
+
+The methods only append votes to the ratings log and write the weights JSON
+(plus cached WAVs). None of them calls a `.ot`, bank, marker or p-lock writer,
+and none changes `kit.*`, `pattern.*` or the original methods.
+
+State. Open trials (up to 256, oldest dropped first) and the current
+preferences live in memory for the life of the process. The ratings log and the
+weights file are the durable record: a restarted sidecar answers `prefs.get`
+from the weights file, and a trial that was lost is recovered by calling
+`rating.pair` again (it re-renders from the cache).
+
+### Error codes
+
+| Code | Name | When |
+| --- | --- | --- |
+| `-32602` | invalid params | Unknown or missing param, wrong type or range, a pair that cannot be stored (identical patterns, path-like text), an unknown vote or tag. `error.data.detail` says why. The trial stays open. |
+| `-32001` | trial not found | `rating.vote` with a `trial_id` that was never issued, was evicted or belongs to a previous process. Call `rating.pair` again. |
+| `-32002` | trial already rated | `rating.vote` on a `trial_id` that already has a vote. Votes are append-only; start a new trial with `rating.pair` (a repeat with a different `blind_seed` is how consistency is measured). |
+| `-32003` | ratings log corrupt | `prefs.fit` found corrupt lines and `skip_corrupt` is false. `error.data` has `detail` (`line N: …`, never a file name), `corrupt_count` and `corrupt_lines`. |
+| `-32004` | store error | The ratings log or weights file cannot be read or written (permissions, a directory, a symlink, a weights file of another space or corrupt JSON, or `--ratings` pointing at the kit log). `error.data.detail` is generic and never names a path. |
+
+`rating.list` and `rating.summary` tolerate corrupt lines and report them. A
+corrupt weights file makes `prefs.get` and `prefs.reload` fail with `-32004`,
+while `generate.candidates` carries on unranked with a `warnings` entry.
+
+### `rating.pair`
+
+Starts one blind A/B trial. Params (unknown keys are `-32602`). Choose one
+source:
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `seed` | integer | none | Seed mode: the same candidate pairs as `ghostbreak-audition patterns --seed`. |
+| `pairs` | integer 1 to 15 | `4` | Seed mode: pairs in the seeded bank. |
+| `index` | integer 0 to `pairs - 1` | `0` | Seed mode: which pair. Pair `i` compares bank patterns `i` and `i + 1`. |
+| `style` | generator style | `"jungle"` | Seed mode: style of the bank. |
+| `groove_intensity` | number 0 to 1 | `0.5` | Seed mode: micro-timing of the candidates. |
+| `pattern_a`, `pattern_b` | PatternDocument v1 | none | Patterns mode: two different documents to compare. The seed-mode params are rejected here. |
+
+Common params:
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `tempo` | number above 0 | `bpm_hint` of the first pattern (seed mode) or of `pattern_a` | One tempo for both sides, so only the pattern differs. |
+| `scale` | `1X`, `1/2X`, `1/4X` | `"1X"` | Step length, as `pattern.render`. |
+| `kit` | synthetic kit spec or `null` | the full 8-track default kit | One kit for both sides (see above). |
+| `blind_seed` | integer 0 to 2^63-1 | random | Fixes which pattern plays first. The same value gives the same order and `trial_id`. Omit it for a fresh random order. |
+| `session_id` | token up to 64 characters, no `/`, `\`, `..` | `"rpc"` | Stored with the vote. |
+
+Result:
+
+| Key | Meaning |
+| --- | --- |
+| `trial_id` | Opaque id to pass to `rating.vote`. A hash of the play order and `session_id`. |
+| `session_id`, `blind` | The session and `true`. |
+| `source` | `{"mode": "seed", seed, pairs, index, style, groove_intensity}` or `{"mode": "patterns"}`. |
+| `tempo`, `scale` | What both sides played at. |
+| `first`, `second` | The two sides in play order: `label` (`"1"` or `"2"`), `path`, `sha256`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version`. |
+| `lufs` | `first` and `second` loudness after matching and the `target` (-14). |
+| `votes`, `tags` | The values `rating.vote` accepts. |
+
+The result never names the patterns: the mapping is revealed only by
+`rating.vote`. Both files are the same length, 44.1 kHz, 24-bit stereo, written
+as `<cache-dir>/<sha256>.wav` (never logged). Level matching is the BS.1770
+match the CLI uses (`audition/loudness.py`), so the listener rates the pattern
+and not the loudness. The same params give the same files.
+
+### `rating.vote`
+
+Params: `trial_id` and `vote` (required), `tags` (list of `too-busy`,
+`too-sparse`, `stiff`, `sloppy`, `incoherent`, `weak-groove`, `great`; default
+`[]`) and `notes` (string up to 1000 characters, or `null`). `vote` is relative
+to the play order: `"1"` the first side won, `"2"` the second, `"t"` tie, `"x"`
+skip.
+
+It appends one `ghostbreak.pattern-rating/1` record (see
+[`pattern-ratings.md`](pattern-ratings.md#record)) with a single synced
+`O_APPEND` write, so earlier lines are never rewritten and a crash keeps the
+votes already given. Errors: `-32602`, `-32001`, `-32002`, `-32004`.
+
+Result:
+
+| Key | Meaning |
+| --- | --- |
+| `recorded` | `true`. |
+| `trial_id`, `session_id`, `timestamp` | The trial and the stored time (ISO-8601 with offset). |
+| `vote`, `tags`, `notes` | As stored. |
+| `revealed` | `{"1": <pattern id>, "2": <pattern id>}`, the blind mapping. |
+| `pattern_a_id`, `pattern_b_id` | The two PatternDocument ids in the order the patterns were supplied. |
+| `winner_id` | The preferred pattern id, or `null` for a tie or skip. |
+
+### `rating.list`
+
+Params (all optional): `limit` (1 to 500, default 50), `offset` (0 or more,
+default 0), `newest_first` (boolean, default `true`) and `include_patterns`
+(boolean, default `false`).
+
+Result: `total` (valid records), `offset`, `limit`, `returned`, `newest_first`,
+`corrupt_count` and `records`. A record has `index` (0-based position in the
+log, oldest first), `session_id`, `timestamp`, `pattern_a_id`, `pattern_b_id`,
+`play_order`, `vote`, `tags` and `notes`, plus the `pattern_a` and `pattern_b`
+snapshots with `include_patterns`. Pages never include corrupt lines.
+
+### `rating.summary`
+
+No params. Result: `total`, `votes` (counts for `"1"`, `"2"`, `"t"`, `"x"`),
+`fitted` (everything but skips), `ties`, `skipped`, `tags` (a count for every
+tag), `patterns` and `sessions` (distinct), `first_timestamp` and
+`last_timestamp` (`null` for an empty log), `corrupt_count` and `corrupt_lines`
+(line numbers, at most 20).
+
+### `prefs.fit`
+
+Fits `PatternPreferences` from the whole ratings log with
+`fit_pattern_preferences`, which calls `learning.bt.fit`: the same fit as
+`ghostbreak-learn --space pattern`. Params (all optional):
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `top` | integer 1 to 64 | `5` | Size of `top_positive` and `top_negative`. |
+| `skip_corrupt` | boolean | `false` | Fit despite corrupt log lines. Otherwise `-32003`. |
+| `save` | boolean | `true` | Write the weights file. |
+| `prior` | object or `null` | zero prior | A weight for every feature, the shrinkage target (as `ghostbreak-learn --prior`). Unknown features are `-32602`. |
+
+The fit becomes the current preferences for `prefs.get` and
+`generate.candidates`. With no usable ratings the result is the prior, `saved`
+is `false` and nothing is written, so an empty log never replaces learned
+weights (the CLI writes the prior; this method does not).
+
+Result: the preferences document below, plus `saved` and:
+
+| Key | Meaning |
+| --- | --- |
+| `counts` | `read` (valid records), `fitted` (including ties), `ties`, `skipped` and `corrupt` (lines ignored). |
+| `warnings` | Fit warnings, such as "no usable ratings" or every pair having identical features. |
+
+Preferences document (shared by `prefs.fit`, `prefs.get` and `prefs.reload`):
+
+| Key | Meaning |
+| --- | --- |
+| `available` | `true`. When no weights exist: `{"available": false, "source": null, "space": "pattern"}` and nothing else. |
+| `source` | `"fit"` (this process), or `"disk"` (the weights file). |
+| `space` | `"pattern"`. |
+| `weights` | Every feature key in [`pattern-features.md`](pattern-features.md) to its weight. |
+| `top_positive`, `top_negative` | `[{"feature", "weight"}]`: the largest positive and most negative weights (zeros excluded, ties by feature name). |
+| `sample_count`, `rejected_count` | Votes fitted and skips. |
+| `held_out_accuracy`, `consistency` | Cross-validated accuracy and repeat agreement, or `null`. |
+| `lambda` | Chosen shrinkage. |
+| `log_version`, `calibration_version`, `prior_version`, `feature_schema_version` | Provenance versions. |
+| `warnings` | As above. |
+
+Errors: `-32602`, `-32003`, `-32004`.
+
+### `prefs.get` and `prefs.reload`
+
+Params: optional `top` (1 to 64, default 5).
+
+`prefs.get` returns the current preferences: the last `prefs.fit` in this
+process, otherwise the weights file (loaded once and kept). `prefs.reload`
+discards the in-memory model and re-reads the weights file, for example after
+`ghostbreak-learn --space pattern` ran elsewhere, and returns `available:
+false` if the file is gone. Errors: `-32602`, `-32004`.
+
+### `generate.candidates`
+
+Generates seeded candidate PatternDocuments with the same generator as
+`generate.bank` and ranks them with the current preferences. Params (all
+optional):
+
+| Param | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `seed` | integer | `0` | Bank seed. |
+| `count` | integer 1 to 16 | `8` | Candidates. |
+| `styles` | list of styles | all | Cycled in order, as `generate.bank`. |
+| `groove` | `{seed, intensity}` or `null` | `{"intensity": 0.5}` | Micro-timing, as `generate.bank` but audible by default. `intensity` 0 gives `generate.bank`'s patterns. |
+| `rank` | boolean | `true` | Rank by the current preferences when there are any. |
+| `preview` | `{kit, tempo, scale}` or `null` | `null` | Render every candidate as `pattern.render` does and attach the result. Every key is optional. |
+
+Ranking uses the Bradley–Terry utility `wᵀ φ(pattern) / scale`. Only
+differences matter (`utility(a) - utility(b)` is the model's pairwise
+`score`, and `σ` of it is `P(a preferred over b)`), so the number is relative.
+Preferences count as available when they hold any non-zero weight.
+
+Result:
+
+| Key | Meaning |
+| --- | --- |
+| `seed`, `count` | As requested and returned. |
+| `ranked` | `true` when ordered by score. |
+| `preferences` | `{available, source, sample_count}`; `source` and `sample_count` are `null` when unavailable. |
+| `warnings` | For example an unreadable weights file. |
+| `candidates` | Best first when ranked, generation order otherwise. |
+
+Each candidate: `index` (generation order), `rank` (1 is best, or `null`),
+`score` (or `null`), `pattern_id`, `pattern` (a PatternDocument v1 object) and
+`preview` (a `pattern.render` result, or `null`). The same params and the same
+log give the same response. Feed two candidates to `rating.pair`'s
+`pattern_a` and `pattern_b` to rate them.
 
 ## Golden fixtures
 

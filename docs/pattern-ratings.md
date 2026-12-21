@@ -9,8 +9,10 @@ is the shared `ghostbreak.learning.bt`.
 Ratings are private: the default log is `data/private/ratings/pattern-ab.jsonl`
 (gitignored), next to but never the same file as the kit log `kit-ab.jsonl`.
 See #36 before committing or publishing anything derived from them. The CLI is
-described under [Command line](#command-line); 8-track rendering and the RPC
-methods are still to come (F1-F, F1-H).
+described under [Command line](#command-line); the studio app reaches the same
+loop through the `rating.*`, `prefs.*` and `generate.candidates` methods of
+[`ghostbreak-rpc`](rpc.md#pattern-rating-preferences-and-candidates-104-f1-h)
+(F1-H).
 
 ## Record
 
