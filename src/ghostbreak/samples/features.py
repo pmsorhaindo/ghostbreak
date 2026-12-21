@@ -408,6 +408,12 @@ def _load_features(path: Path) -> dict[str, dict[str, Any]]:
     return by_hash
 
 
+def load_features(path: Path) -> dict[str, dict[str, Any]]:
+    """Load a descriptor cache keyed by sample sha256 (empty when absent)."""
+
+    return _load_features(path)
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = NamedTemporaryFile(

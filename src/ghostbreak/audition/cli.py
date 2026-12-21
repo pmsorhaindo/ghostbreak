@@ -173,14 +173,15 @@ def _build_pairs(args: argparse.Namespace) -> list[AuditionPair]:
             kit_id(kit): _load_kit_voices(kit, args.pool) for kit in kits
         }
         features_by_sha = load_features_by_sha(args.features)
-        missing = sorted(
-            {
-                entry.sha256[:12]
-                for kit in kits
-                for entry in kit.core.values()
-                if entry.sha256 not in features_by_sha
-            }
-        )
+        core_shas = {
+            entry.sha256 for kit in kits for entry in kit.core.values()
+        }
+        missing = sorted(sha[:12] for sha in core_shas - features_by_sha.keys())
+        if len(missing) == len(core_shas):
+            raise ValueError(
+                "feature cache has no rows for any kit core sample; "
+                "feature differences would all be zeros (check --features)"
+            )
         if missing:
             print(
                 "ghostbreak-audition: warning: no descriptors for core samples "

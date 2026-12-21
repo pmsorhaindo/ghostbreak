@@ -14,8 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ghostbreak.kits.manifest import CORE_ROLES, Kit
-from ghostbreak.samples.features import DEFAULT_FEATURES
-from ghostbreak.samples.features import _load_features as _load_feature_rows
+from ghostbreak.samples.features import DEFAULT_FEATURES, load_features
 
 # Ordered fields mirrored from the #77 calibration set.
 FEATURE_FIELDS: tuple[str, ...] = (
@@ -71,7 +70,7 @@ def load_features_by_sha(path: Path | None = None) -> dict[str, dict[str, Any]]:
             f"feature cache not found: {target} (run ghostbreak-features, "
             "or pass --features); without it logged feature differences are all zeros"
         )
-    return _load_feature_rows(target)
+    return load_features(target)
 
 
 def kit_feature_vector(
