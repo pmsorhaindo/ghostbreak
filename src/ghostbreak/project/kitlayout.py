@@ -27,9 +27,9 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
-from ghostbreak.kits.manifest import ALL_ROLES, CORE_ROLES, Kit, kit_id
+from ghostbreak.kits.manifest import ALL_ROLES, CORE_ROLES, Kit, KitEntry, kit_id
 from ghostbreak.project.kitbanks import (
     DEFAULT_FLEX_RAM_MB,
     FLEX_RAM_MARGIN,
@@ -44,6 +44,7 @@ from ghostbreak.project.kitbanks import (
 )
 from ghostbreak.samples.audio import probe
 from ghostbreak.samples.chain import MAX_FRAME_OFFSET, MAX_SLICES
+from ghostbreak.samples.recipe import Recipe, RecipeError
 from ghostbreak.samples.resample import TARGET_RATE
 
 DEFAULT_LAYOUT = LAYOUT_ONE_SLOT_PER_HIT
@@ -69,7 +70,18 @@ class HitSpec:
     ``frames`` is the frame count of the imported file (a stereo frame counts
     once). ``roles`` lists the kit roles that use the hit; a hit used for two
     roles still takes one slot.
+
+    ``recipe`` (F5-G) is the canonical JSON of the non-empty
+    :class:`~ghostbreak.samples.recipe.Recipe` the hit is imported with, and
+    ``source_frames`` the 44.1 kHz frames before it ran; give both or neither.
+    The same source under two recipes is two hits, so two slots, and needs two
+    ``hit_id`` values (:func:`kit_spec_from_manifest` adds the recipe slug).
+    ``frames`` is then the size the recipe leaves, or the most it can leave
+    when a trim or mono fold makes it depend on the audio. Both are left out of
+    the JSON when unset, so plans without recipes serialise as they always did.
     """
+
+    _OPTIONAL: ClassVar[frozenset[str]] = frozenset(("recipe", "source_frames"))
 
     hit_id: str
     frames: int
@@ -78,6 +90,8 @@ class HitSpec:
     bits: int = 16
     roles: tuple[str, ...] = ()
     path: str | None = None
+    recipe: str | None = None
+    source_frames: int | None = None
 
     def __post_init__(self) -> None:
         _require_text(self.hit_id, "hit_id")
@@ -96,6 +110,55 @@ class HitSpec:
             raise LayoutError("roles must not repeat")
         if self.path is not None and not isinstance(self.path, str):
             raise LayoutError("path must be a string or None")
+        self._check_recipe()
+
+    def _check_recipe(self) -> None:
+        if self.recipe is None and self.source_frames is None:
+            return
+        if self.recipe is None or self.source_frames is None:
+            raise LayoutError("recipe and source_frames must be given together")
+        if not isinstance(self.recipe, str):
+            raise LayoutError("recipe must be canonical recipe JSON or None")
+        _require_int(self.source_frames, "source_frames", minimum=1)
+        try:
+            recipe = Recipe.from_json(self.recipe)
+            shape = recipe.output_shape(self.source_frames, self.channels)
+        except RecipeError as exc:
+            raise LayoutError(f"hit {self.hit_id!r}: invalid recipe: {exc}") from exc
+        if not recipe.ops or recipe.to_json() != self.recipe:
+            raise LayoutError(
+                f"hit {self.hit_id!r}: recipe must be non-empty canonical recipe JSON"
+            )
+        if self.frames > shape.frames or (
+            shape.frames_exact and self.frames != shape.frames
+        ):
+            raise LayoutError(
+                f"hit {self.hit_id!r}: {self.frames} frames do not fit recipe "
+                f"{recipe.name!r} applied to {self.source_frames} frames "
+                f"(expected {'exactly' if shape.frames_exact else 'at most'} {shape.frames})"
+            )
+
+    @property
+    def parsed_recipe(self) -> Recipe | None:
+        return None if self.recipe is None else Recipe.from_json(self.recipe)
+
+    @property
+    def frames_are_bound(self) -> bool:
+        """True when ``frames`` is an upper bound, not the size the recipe leaves."""
+
+        parsed = self.parsed_recipe
+        return parsed is not None and not parsed.output_shape(
+            self.source_frames, self.channels  # type: ignore[arg-type]
+        ).frames_exact
+
+    @property
+    def size_is_bound(self) -> bool:
+        """True when ``frames`` or ``channels``, so the RAM estimate, is an upper bound."""
+
+        parsed = self.parsed_recipe
+        return parsed is not None and not parsed.output_shape(
+            self.source_frames, self.channels  # type: ignore[arg-type]
+        ).exact
 
     @property
     def format_key(self) -> tuple[int, int, int]:
@@ -269,6 +332,8 @@ class RamBudget:
 class KitBudget:
     """One kit's share of the plan. ``slot_start``/``slot_end`` are inclusive."""
 
+    _OPTIONAL: ClassVar[frozenset[str]] = frozenset(("recipe_hits",))
+
     kit_index: int
     name: str
     hit_count: int
@@ -279,6 +344,7 @@ class KitBudget:
     frames: int
     ram_bytes_16bit: int
     ram_bytes_24bit: int
+    recipe_hits: int = 0
 
     def to_json(self) -> dict[str, Any]:
         return _dump(self)
@@ -295,7 +361,11 @@ class SlotBudgetReport:
     ``slots_used`` counts slots of ``slot_type``. ``chain_count`` and
     ``slices_per_chain`` are zero and empty for ``"one-slot-per-hit"``.
     ``total_frames`` is audio frames in all slots, guard silence included.
+    ``recipe_hit_count`` counts hits imported with a recipe; the slots and RAM
+    above already include them. It is left out of the JSON when zero.
     """
+
+    _OPTIONAL: ClassVar[frozenset[str]] = frozenset(("recipe_hit_count",))
 
     layout: str
     slot_type: str
@@ -318,6 +388,7 @@ class SlotBudgetReport:
     fits_slots: bool
     fits: bool
     kits: tuple[KitBudget, ...]
+    recipe_hit_count: int = 0
 
     def __post_init__(self) -> None:
         if self.layout not in LAYOUTS:
@@ -582,22 +653,33 @@ def kit_spec_from_manifest(
     importer resamples to 44.1 kHz); bit depth follows the importer's default
     (16-bit stays 16, wider or float becomes 24). Hits are ordered as in
     ``plan_kit_banks`` and a path shared by two roles is one hit.
+
+    An entry whose ``flags.recipe`` is set is planned at the size that recipe
+    leaves (:meth:`Recipe.output_shape`), and is a hit of its own: the same
+    path under two different recipes, or with and without one, takes two slots.
+    Entries without a recipe are planned exactly as before.
     """
 
     root = Path(source_pool).resolve()
-    entries: list[tuple[str, str]] = [
-        (role, kit.core[role].relative_path) for role in CORE_ROLES if role in kit.core
+    entries: list[tuple[str, KitEntry]] = [
+        (role, kit.core[role]) for role in CORE_ROLES if role in kit.core
     ]
     if variants:
-        entries.extend(
-            (role, entry.relative_path) for role, entry in sorted(kit.variants.items())
-        )
-    roles_by_path: dict[str, list[str]] = {}
-    for role, relative in entries:
-        roles_by_path.setdefault(relative, []).append(role)
+        entries.extend((role, entry) for role, entry in sorted(kit.variants.items()))
+    # One hit per (source, recipe): a path shared by two roles is one hit only
+    # when both import it the same way. Entries without a recipe key as None.
+    roles_by_hit: dict[tuple[str, str | None], list[str]] = {}
+    recipes: dict[tuple[str, str | None], Recipe | None] = {}
+    for role, entry in entries:
+        recipe = entry.flags.recipe
+        key = (entry.relative_path, None if recipe is None else recipe.fingerprint)
+        roles_by_hit.setdefault(key, []).append(role)
+        recipes[key] = recipe
 
     hits: list[HitSpec] = []
-    for relative, roles in roles_by_path.items():
+    for key, roles in roles_by_hit.items():
+        relative = key[0]
+        recipe = recipes[key]
         source = root / relative
         if not source.resolve().is_relative_to(root):
             raise LayoutError("kit sample resolves outside the source pool")
@@ -606,15 +688,22 @@ def kit_spec_from_manifest(
         info = probe(source)
         frames, channels = _estimate_imported_size(source)
         bits = 24 if info.sample_format == "float" or info.bits >= 24 else 16
+        recipe_fields: dict[str, Any] = {}
+        hit_id = relative
+        if recipe is not None:
+            recipe_fields = {"recipe": recipe.to_json(), "source_frames": frames}
+            frames = recipe.output_shape(frames, channels).frames
+            hit_id = f"{relative}#{recipe.slug}"
         hits.append(
             HitSpec(
-                hit_id=relative,
+                hit_id=hit_id,
                 frames=frames,
                 channels=channels,
                 sample_rate=TARGET_RATE,
                 bits=bits,
                 roles=tuple(roles),
                 path=relative,
+                **recipe_fields,
             )
         )
     return KitSpec(name=name or kit_id(kit)[:12], hits=tuple(hits))
@@ -635,6 +724,8 @@ def format_report(plan: LayoutPlan) -> str:
             f"  chains {budget.chain_count}, slices per chain "
             f"{list(budget.slices_per_chain)}"
         )
+    if budget.recipe_hit_count:
+        lines.append(f"  recipe-processed hits {budget.recipe_hit_count}")
     ram = budget.ram
     lines.append(
         f"  flex RAM 16-bit {ram.bytes_16bit} / 24-bit {ram.bytes_24bit} bytes "
@@ -756,6 +847,7 @@ def _kit_notes(kit: KitSpec, kit_index: int) -> list[LayoutIssue]:
                 kit_index,
             )
         )
+    notes.extend(_recipe_notes(kit, kit_index))
     core = kit.core_roles
     if _REQUIRED_CORE <= core and "perc" not in core:
         notes.append(
@@ -764,6 +856,44 @@ def _kit_notes(kit: KitSpec, kit_index: int) -> list[LayoutIssue]:
                 "info",
                 f"kit {kit.name!r} has 3 core hits and no perc: track 4 has no "
                 f"default sample and its trigs are skipped",
+                kit_index,
+            )
+        )
+    return notes
+
+
+def _recipe_notes(kit: KitSpec, kit_index: int) -> list[LayoutIssue]:
+    processed = [hit for hit in kit.hits if hit.recipe is not None]
+    if not processed:
+        return []
+    notes: list[LayoutIssue] = []
+    by_source: dict[str, int] = {}
+    for hit in kit.hits:
+        key = hit.path if hit.path is not None else hit.hit_id
+        by_source[key] = by_source.get(key, 0) + 1
+    split = {source: count for source, count in by_source.items() if count > 1}
+    if split:
+        extra = sum(count - 1 for count in split.values())
+        notes.append(
+            LayoutIssue(
+                "recipe-variants",
+                "info",
+                f"kit {kit.name!r}: {len(split)} source(s) are imported under more than "
+                f"one recipe, so each variant takes its own slot ({extra} more than "
+                f"one slot per source)",
+                kit_index,
+            )
+        )
+    bound = [hit.hit_id for hit in processed if hit.size_is_bound]
+    if bound:
+        notes.append(
+            LayoutIssue(
+                "recipe-size-bound",
+                "info",
+                f"kit {kit.name!r}: {len(bound)} hit(s) use a trim or mono fold whose "
+                f"output size depends on the audio ({', '.join(bound[:3])}"
+                f"{', ...' if len(bound) > 3 else ''}); they are planned at the "
+                f"unprocessed size, so RAM is an upper bound",
                 kit_index,
             )
         )
@@ -840,6 +970,7 @@ def _budget(
                 frames=sum(slot.frames for slot in members),
                 ram_bytes_16bit=sum(slot.ram_bytes_16bit for slot in members),
                 ram_bytes_24bit=sum(slot.ram_bytes_24bit for slot in members),
+                recipe_hits=sum(1 for hit in kit.hits if hit.recipe is not None),
             )
         )
     ram = RamBudget.from_estimate(estimate)
@@ -866,6 +997,7 @@ def _budget(
         fits_slots=fits_slots,
         fits=fits_slots and ram.fits,
         kits=tuple(kit_budgets),
+        recipe_hit_count=sum(budget.recipe_hits for budget in kit_budgets),
     )
 
 
@@ -900,7 +1032,12 @@ def _format_label(key: tuple[int, int, int]) -> str:
 
 def _dump(value: Any) -> Any:
     if is_dataclass(value) and not isinstance(value, type):
-        return {field.name: _dump(getattr(value, field.name)) for field in fields(value)}
+        optional = getattr(type(value), "_OPTIONAL", frozenset())
+        return {
+            field.name: _dump(getattr(value, field.name))
+            for field in fields(value)
+            if field.name not in optional or getattr(value, field.name) != field.default
+        }
     if isinstance(value, (tuple, list, frozenset)):
         return [_dump(item) for item in value]
     return value
@@ -915,7 +1052,8 @@ def _load(
     if not isinstance(raw, dict):
         raise LayoutError(f"{what} must be a JSON object")
     names = {field.name for field in fields(cls)}
-    missing = names - set(raw)
+    optional = getattr(cls, "_OPTIONAL", frozenset())
+    missing = names - set(raw) - optional
     extra = set(raw) - names
     if missing:
         raise LayoutError(f"{what} missing {sorted(missing)}")
@@ -924,6 +1062,8 @@ def _load(
     convert = nested or {}
     kwargs: dict[str, Any] = {}
     for name in names:
+        if name not in raw:
+            continue
         value = raw[name]
         if name in convert:
             value = convert[name](value)

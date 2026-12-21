@@ -22,6 +22,17 @@ They are never committed. Public docs and tests use synthetic paths only.
 Each `KitEntry` holds `sha256`, a pool-relative `relative_path`, and optional
 `flags` for trim, fold and short name (see the [importer options](sample-import.md)).
 
+`flags.recipe` (#105, F5-G) is an optional sample-processing
+[recipe](sample-import.md#recipes-105-f5-c-f5-d-f5-e-f5-f-f5-g), stored in the
+manifest as its recipe document (`{"schema": "ghostbreak.recipe", "version": 1,
+"ops": [...]}`). It stands in for `trim` and `fold`, as
+`import_samples(recipe=)` does for the flags, so setting both is an error. It is
+left out when unset, and an empty recipe is stored as unset, so a kit without
+recipes keeps its manifest bytes and `kit_id`. `KitFlags.effective_recipe()` is
+the recipe an entry imports with. Recording a recipe does not change what
+`write_kit_banks` writes; the layout planner reads it to size the slot
+([kit layout](kit-layout.md#recipe-processed-hits)).
+
 Canonical JSON uses sorted keys and compact separators. The kit id is
 `sha256` of those bytes:
 

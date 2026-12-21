@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ghostbreak.samples.recipe import Recipe, RecipeError
+
 CORE_ROLES = ("kick", "snare", "hat", "perc")
 VARIANT_ROLES = (
     "ghost_snare",
@@ -46,12 +48,35 @@ class KitFlags:
 
     All fields are optional. ``trim`` and ``fold`` mirror the importer's
     ``trim_tail`` / ``fold_mono`` choices. ``short_name`` is the display-safe
-    stem when short names were allocated.
+    stem when short names were allocated. ``recipe`` (F5-G) is the full
+    sample-processing :class:`~ghostbreak.samples.recipe.Recipe` the entry was
+    or will be imported with; it replaces ``trim`` and ``fold`` the way
+    ``import_samples(recipe=)`` replaces the flags, so setting both is an error.
+    An empty recipe is the default import and is stored as ``None``, which
+    keeps the manifest, and so ``kit_id``, as it was without one.
     """
 
     trim: bool | None = None
     fold: bool | None = None
     short_name: str | None = None
+    recipe: Recipe | None = None
+
+    def __post_init__(self) -> None:
+        if self.recipe is None:
+            return
+        if not isinstance(self.recipe, Recipe):
+            raise ValueError("flags.recipe must be a Recipe")
+        if self.trim or self.fold:
+            raise ValueError("flags.recipe cannot be combined with flags.trim or flags.fold")
+        if not self.recipe.ops:
+            object.__setattr__(self, "recipe", None)
+
+    def effective_recipe(self) -> Recipe:
+        """The recipe these flags import with: ``recipe``, else the one ``trim``/``fold`` make."""
+
+        if self.recipe is not None:
+            return self.recipe
+        return Recipe.from_flags(trim_tail=bool(self.trim), fold_mono=bool(self.fold))
 
     def to_json(self) -> dict[str, Any]:
         payload: dict[str, Any] = {}
@@ -61,6 +86,8 @@ class KitFlags:
             payload["fold"] = self.fold
         if self.short_name is not None:
             payload["short_name"] = self.short_name
+        if self.recipe is not None:
+            payload["recipe"] = self.recipe.to_dict()
         return payload
 
     @classmethod
@@ -69,7 +96,7 @@ class KitFlags:
             return cls()
         if not isinstance(raw, dict):
             raise ValueError("kit entry flags must be an object")
-        unknown = set(raw) - {"trim", "fold", "short_name"}
+        unknown = set(raw) - {"trim", "fold", "short_name", "recipe"}
         if unknown:
             raise ValueError(f"unknown kit flag keys: {sorted(unknown)}")
         trim = raw.get("trim")
@@ -81,7 +108,13 @@ class KitFlags:
             raise ValueError("flags.fold must be a boolean")
         if short_name is not None and not isinstance(short_name, str):
             raise ValueError("flags.short_name must be a string")
-        return cls(trim=trim, fold=fold, short_name=short_name)
+        recipe = None
+        if raw.get("recipe") is not None:
+            try:
+                recipe = Recipe.from_dict(raw["recipe"])
+            except RecipeError as exc:
+                raise ValueError(f"flags.recipe is not a valid recipe: {exc}") from exc
+        return cls(trim=trim, fold=fold, short_name=short_name, recipe=recipe)
 
 
 @dataclass(frozen=True)

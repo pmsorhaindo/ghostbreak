@@ -96,7 +96,11 @@ hit is a sample descriptor, post-import (a stereo frame counts once):
 ```
 
 Send all seven keys: the planner's JSON loader rejects missing and unknown
-keys, as it does for a kit object's `name` and `hits`. `frames` is at least 1,
+keys, as it does for a kit object's `name` and `hits`. Two further keys are
+optional and may be left out: `recipe` (a canonical recipe JSON string) and
+`source_frames`, given together for a hit imported through a processing recipe
+(see [kit layout](kit-layout.md#recipe-processed-hits)). A plan without them
+is returned exactly as before. `frames` is at least 1,
 `channels` is 1 or 2, `bits` is 16 or 24, `roles` are kit roles, `hit_id` is
 unique within a kit and `path` is a string or `null`. `hit_id` and `path` are
 names inside a sample pool. An absolute path, a drive letter, a leading

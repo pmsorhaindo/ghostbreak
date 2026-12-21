@@ -119,6 +119,12 @@ def import_samples(
     The flags are shorthand for a ``Recipe`` (``Recipe.from_flags``), and the
     import always runs through one. Pass ``recipe`` instead of the flags to
     supply it directly; combining ``recipe`` with any of the flags is an error.
+
+    A recipe with a DSP op tags its pool files, ``kick.wav`` becoming
+    ``kick-<slug>.wav`` (``Recipe.slug``), so outputs of different recipes
+    never share a name. Flag-equivalent recipes add no tag, and with
+    ``short_names`` the allocated stems are kept as they are (the display key
+    has no room for a tag).
     """
 
     if container not in _CONTAINERS:
@@ -357,7 +363,11 @@ def _pool_filename(
         if not ext or ext == ".":
             ext = Path(fallback).suffix or ".wav"
         return f"{planned_stem}{ext}"
-    return fallback
+    tag = recipe.pool_tag
+    if tag is None:
+        return fallback
+    name = Path(fallback)
+    return f"{name.stem}-{tag}{name.suffix}"
 
 
 def _measure_only_processing(
