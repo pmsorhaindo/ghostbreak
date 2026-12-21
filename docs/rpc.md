@@ -43,6 +43,9 @@ the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
 tracks without a voice are silent. WAVs are 44.1 kHz, 24-bit, stereo, peak
 limited to full scale, undithered, so the same request gives the same bytes.
 
+The reference renderer plays each step once. `trig_count`, `sample_lock`,
+`slice` and `locks` in a document are ignored by `pattern.render` for now.
+
 A synthetic kit spec (no paths) is
 `{"kind": "synthetic", "family": "bright-clean", "seed": 0, "tracks": {"0": "kick"}}`.
 Every key is optional. The default maps tracks 0 to 3 to `kick`, `snare`,
