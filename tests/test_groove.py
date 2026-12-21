@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from audio_factory import write_pcm_wav
-from ghostbreak.generator import Break, generate_bank, groove, groove_offsets
+from ghostbreak.generator import STYLES, Break, GrooveTemplate, generate_bank, groove, groove_offsets
 from ghostbreak.project import bank, preflight
 from ghostbreak.project.bankwrite import write_bank
 from ghostbreak.project.breakbeat import Hit
@@ -76,11 +76,62 @@ def test_seeded_hat_and_percussion_draw_order() -> None:
 
 
 def test_extreme_profile_clamps_both_signs_after_scaling(monkeypatch) -> None:
-    profile = groove._Profile(swing=30, push_pull=(0, -30, 0, 0))
-    monkeypatch.setitem(groove._PROFILES, "DnB", profile)
+    profile = GrooveTemplate("DnB", swing=30, push_pull=(0, -30, 0, 0))
+    monkeypatch.setitem(groove.BUILTIN_TEMPLATES, "DnB", profile)
     pattern = Break("DnB", 172, (Hit(0, 2, 80), Hit(1, 3, 80)))
     assert groove_offsets(pattern, seed=37) == {(0, 2): 23, (1, 3): -23}
     assert groove_offsets(pattern, seed=37, intensity=0.5) == {(0, 2): 15, (1, 3): -15}
+
+
+def test_builtin_templates_equal_the_documented_style_table() -> None:
+    assert {t.id: (t.swing, t.push_pull, t.jitter) for t in groove.BUILTIN_TEMPLATES.values()} == {
+        "DnB": (2, (0, 1, -1, 0), 1),
+        "jungle": (5, (0, 2, -1, 0), 1),
+        "house": (3, (0, 1, 0, 0), 1),
+        "groovier techno": (4, (0, 0, -1, 1), 1),
+    }
+    assert tuple(groove.BUILTIN_TEMPLATES) == STYLES
+    assert groove.get_template("jungle") is groove.BUILTIN_TEMPLATES["jungle"]
+    with pytest.raises(ValueError, match="unknown groove template"):
+        groove.get_template("swung")
+
+
+def test_template_parameter_matches_the_style_default_and_overrides_it() -> None:
+    for index, pattern in enumerate(generate_bank(37)):
+        default = groove_offsets(pattern, seed=37, pattern_index=index, intensity=0.7)
+        template = groove.get_template(pattern.style)
+        assert default == groove_offsets(
+            pattern, seed=37, pattern_index=index, intensity=0.7, template=template
+        )
+    hits = tuple(Hit(track, step, 80) for step in range(2, 10) for track in range(4))
+    pattern = Break("house", 124, hits)
+    jungle = groove.get_template("jungle")
+    assert groove_offsets(pattern, seed=5, template=jungle) == groove_offsets(
+        Break("jungle", 165, hits), seed=5
+    )
+    custom = GrooveTemplate("custom", swing=0, push_pull=(0, 0, 0, 0), jitter=0)
+    assert groove_offsets(pattern, seed=5, template=custom) == {}
+    assert groove_offsets(Break("unknown", 120, hits), seed=5, template=jungle)
+
+
+def test_template_validation() -> None:
+    pattern = Break("DnB", 172, (Hit(0, 2, 80),))
+    with pytest.raises(TypeError, match="template"):
+        groove_offsets(pattern, seed=1, template="DnB")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="unknown style"):
+        groove_offsets(Break("unknown", 120, (Hit(0, 2, 80),)), seed=1)
+    for make, error in (
+        (lambda: GrooveTemplate("", 1, (0, 0, 0, 0)), ValueError),
+        (lambda: GrooveTemplate("x", 1, (0, 0, 0, 0), jitter=-1), ValueError),
+        (lambda: GrooveTemplate("x", 1.5, (0, 0, 0, 0)), TypeError),  # type: ignore[arg-type]
+        (lambda: GrooveTemplate("x", True, (0, 0, 0, 0)), TypeError),
+        (lambda: GrooveTemplate("x", 1, (0, 0, 0)), TypeError),  # type: ignore[arg-type]
+        (lambda: GrooveTemplate("x", 1, [0, 0, 0, 0]), TypeError),  # type: ignore[arg-type]
+        (lambda: GrooveTemplate("x", 1, (0, 0, 0, 0.5)), TypeError),  # type: ignore[arg-type]
+        (lambda: GrooveTemplate("x", 1, (0, 0, 0, 0), jitter=1.0), TypeError),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(error):
+            make()
 
 
 def test_edges_clamp_only_outward_offsets_at_pattern_boundaries() -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ghostbreak.generator import generate_bank, groove_offsets
+from ghostbreak.generator import generate_bank, get_template, groove_offsets
 from ghostbreak.model.pattern_doc import Groove, PatternDocument, Provenance
 
 GENERATOR_NAME = "generate_bank"
@@ -47,6 +47,7 @@ def generate_pattern_bank(
                 seed=seed_for_groove,
                 intensity=groove_intensity,
                 pattern_index=index,
+                template_id=get_template(brk.style).id,
             )
         documents.append(
             PatternDocument.from_break(
