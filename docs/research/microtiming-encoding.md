@@ -1,7 +1,10 @@
 # Micro-timing bytes (#19, #5)
 
-**Decision — keep the candidate out of the writers.** The encoding and step
-order are **unverified** on MKII OS 1.40C and Modwerk 0.8.5. For #5,
+**Decision — keep the candidate out of the writers by default.** The encoding and step
+order are **unverified** on MKII OS 1.40C and Modwerk 0.8.5, so the writers emit
+micro-timing bytes only when a caller passes `micro_timing=True`
+(`--micro-timing` on `ghostbreak-banks`) alongside a nonzero `groove`. The
+default writer output has no micro-timing offsets. For #5,
 [bank.py](../../src/ghostbreak/project/bank.py) already places trigs with
 `set_sample_trig` and writes velocity via `velocity_to_amp_vol` and
 `set_amp_volume_plock`.

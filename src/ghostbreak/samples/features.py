@@ -68,7 +68,8 @@ _SUBROLE_CLASS = {
 }
 _SUBROLES = tuple(_SUBROLE_CLASS)
 _CORE_CLASSES = ("kick", "snare", "hat", "perc", "other")
-_CALIBRATION_FIELDS = (
+# Single ordered source for the #77 calibration, #80 ratings and #84 preference fields.
+CALIBRATION_FIELDS: tuple[str, ...] = (
     "spectral_centroid_hz",
     "rolloff_95_hz",
     "bandwidth_ceiling_hz",
@@ -408,6 +409,12 @@ def _load_features(path: Path) -> dict[str, dict[str, Any]]:
     return by_hash
 
 
+def load_features(path: Path) -> dict[str, dict[str, Any]]:
+    """Load a descriptor cache keyed by sample sha256 (empty when absent)."""
+
+    return _load_features(path)
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = NamedTemporaryFile(
@@ -475,7 +482,7 @@ def compute_calibration(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if not class_rows:
             continue
         field_stats: dict[str, dict[str, float]] = {}
-        for field in _CALIBRATION_FIELDS:
+        for field in CALIBRATION_FIELDS:
             values = [
                 value
                 for row in class_rows

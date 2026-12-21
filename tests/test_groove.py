@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 from pathlib import Path
 
@@ -13,7 +14,10 @@ from ghostbreak.generator import Break, generate_bank, groove, groove_offsets
 from ghostbreak.project import bank, preflight
 from ghostbreak.project.bankwrite import write_bank
 from ghostbreak.project.breakbeat import Hit
+from ghostbreak.project.card import _break_bank
 from ghostbreak.project.existing import write_existing
+from ghostbreak.project.existing_format import fill_bank
+from ghostbreak.project.kitbanks import main as banks_main, write_kit_banks
 from ghostbreak.project.microtiming import get_micro_offset
 from ghostbreak.project.roundtrip import diff_projects
 
@@ -144,7 +148,8 @@ def test_zero_groove_and_milestone_are_byte_identical(library, count, groove) ->
     card, pool, rows = library
     plain = write_bank(card, "PLAIN", "TEST", rows, pool, seed=37, count=count)
     other = write_bank(
-        card, "OTHER", "TEST", rows, pool, seed=37, count=count, groove=groove, groove_seed=0
+        card, "OTHER", "TEST", rows, pool, seed=37, count=count, groove=groove, groove_seed=0,
+        micro_timing=True,
     )
 
     def tree(root):
@@ -155,6 +160,69 @@ def test_zero_groove_and_milestone_are_byte_identical(library, count, groove) ->
     assert all(not _read_offsets(data, i) for i in range(count))
 
 
+def test_groove_requires_explicit_micro_timing_opt_in(library) -> None:
+    card, pool, rows = library
+    with pytest.raises(ValueError, match="micro_timing=True"):
+        write_bank(card, "OFF", "TEST", rows, pool, seed=37, groove=0.5)
+    with pytest.raises(ValueError, match="micro_timing=True"):
+        write_kit_banks(card, "OFF", "TEST", rows, pool, seed=37, kits=2, groove=0.5)
+    with pytest.raises(TypeError):
+        write_bank(card, "OFF", "TEST", rows, pool, seed=37, micro_timing=1)
+    assert not (card / "OFF").exists()
+
+
+def test_default_writers_emit_no_micro_timing(library) -> None:
+    card, pool, rows = library
+    default = write_bank(card, "DEFAULT", "TEST", rows, pool, seed=37)
+    data = bytearray((default.project_dir / "bank01.work").read_bytes())
+    assert all(not _read_offsets(data, i) for i in range(16))
+
+    source = write_bank(card, "SOURCE", "TEST", rows, pool, seed=37)
+    filled = write_existing(
+        card, source.project_dir, "FILLED", rows, pool, banks=[1], patterns=[2, 7], seed=51
+    )
+    data = bytearray((filled.project_dir / "bank01.work").read_bytes())
+    assert all(not _read_offsets(data, i) for i in range(16))
+
+
+def test_break_bank_ignores_offsets_unless_opted_in() -> None:
+    pattern = Break("DnB", 172, (Hit(0, 5, 80),))
+    micro = [{(0, 5): 12}]
+    off = _break_bank(120, [pattern.hits], {0: 1}, micro=micro)
+    on = _break_bank(120, [pattern.hits], {0: 1}, micro=micro, micro_timing=True)
+    assert get_micro_offset(bytearray(off), 0, 0, 5) == 0
+    assert get_micro_offset(bytearray(on), 0, 0, 5) == 12
+    assert off == _break_bank(120, [pattern.hits], {0: 1})
+
+
+def test_fill_bank_gates_groove_behind_opt_in() -> None:
+    original = bytes(_break_bank(120, [()], {0: 1}))
+    (pattern,) = generate_bank(51, count=1)
+    with pytest.raises(ValueError, match="micro_timing=True"):
+        fill_bank(original, [1], [pattern], {0: 1}, groove=1.0, groove_seed=0)
+    on = fill_bank(
+        original, [1], [pattern], {0: 1}, groove=1.0, groove_seed=0, micro_timing=True
+    )
+    off = fill_bank(original, [1], [pattern], {0: 1})
+    assert any(_read_offsets(bytearray(on), 0).values())
+    assert not _read_offsets(bytearray(off), 0)
+
+
+def test_banks_cli_groove_needs_micro_timing_flag(library, capsys) -> None:
+    card, pool, rows = library
+    index = card / "index.json"
+    index.write_text(json.dumps(rows))
+    base = [str(card), "--set", "CLI", "--project", "TEST", "--pool", str(pool),
+            "--index", str(index), "--seed", "37", "--groove", "0.5"]
+    assert banks_main(base) == 2
+    assert "micro_timing=True" in capsys.readouterr().err
+    assert not (card / "CLI").exists()
+
+    assert banks_main([*base, "--micro-timing"]) == 0
+    data = bytearray((card / "CLI" / "TEST" / "bank01.work").read_bytes())
+    assert any(_read_offsets(data, i) for i in range(16))
+
+
 @pytest.mark.parametrize(("tracks", "groove_seed"), [(3, 0), (4, None)])
 def test_written_offsets_and_preflight(library, tracks, groove_seed) -> None:
     card, pool, rows = library
@@ -162,7 +230,8 @@ def test_written_offsets_and_preflight(library, tracks, groove_seed) -> None:
     before, after = card / "before.json", card / "after.json"
     preflight.snapshot(card, before)
     written = write_bank(
-        card, "GROOVE", "TEST", rows[:tracks], pool, seed=37, groove=1.0, groove_seed=groove_seed
+        card, "GROOVE", "TEST", rows[:tracks], pool, seed=37, groove=1.0, groove_seed=groove_seed,
+        micro_timing=True,
     )
     preflight.snapshot(card, after)
     report = preflight.check_set(
@@ -187,7 +256,7 @@ def test_fill_only_changes_picked_patterns_and_checksum(library) -> None:
     picked = [2, 7]
     filled = write_existing(
         card, source.project_dir, "FILLED", rows, pool, banks=[1], patterns=picked,
-        seed=51, groove=0.5, groove_seed=0,
+        seed=51, groove=0.5, groove_seed=0, micro_timing=True,
     )
     diff = diff_projects(source.project_dir, filled.project_dir)
     assert {name for name, f in diff["files"].items() if f["status"] != "identical"} == {
@@ -213,7 +282,7 @@ def test_single_pattern_fill_uses_bank_seed_by_default(library) -> None:
     source = write_bank(card, "SOURCE", "TEST", rows, pool, seed=37)
     filled = write_existing(
         card, source.project_dir, "FILLED", rows, pool, banks=[3], patterns=[5],
-        seed=51, groove=1.0,
+        seed=51, groove=1.0, micro_timing=True,
     )
     data = bytearray((filled.project_dir / "bank03.work").read_bytes())
     (pattern,) = generate_bank(53, count=1)
@@ -226,7 +295,7 @@ def test_explicit_groove_seed_follows_bank_number_across_selections(library) -> 
     for dest, banks in (("BOTH", [3, 1]), ("ALONE", [3])):
         filled = write_existing(
             card, source.project_dir, dest, rows, pool, banks=banks, patterns=[5],
-            seed=51, groove=1.0, groove_seed=37,
+            seed=51, groove=1.0, groove_seed=37, micro_timing=True,
         )
         for number in banks:
             data = bytearray((filled.project_dir / f"bank{number:02}.work").read_bytes())

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import time
 from dataclasses import dataclass
@@ -35,7 +34,7 @@ from ghostbreak.audition.cli import main as audition_main
 from ghostbreak.audition.features import FEATURE_FIELDS
 from ghostbreak.audition.render import FADE_S, amp_vol_to_gain_approximate
 from ghostbreak.audition.session import load_blind_mapping
-from ghostbreak.kits import Kit, KitEntry
+from ghostbreak.kits import Kit, KitEntry, kit_id
 from ghostbreak.kits.manifest import CORE_ROLES
 from ghostbreak.project.breakbeat import Hit
 from ghostbreak.samples.features import CACHE_VERSION, CALIBRATION_VERSION
@@ -244,36 +243,66 @@ def _nested_row(digest: str, scale: float) -> dict:
     }
 
 
+def _patch_kit_loading(monkeypatch: pytest.MonkeyPatch, kits: dict[str, Kit]) -> None:
+    monkeypatch.setattr(audition_cli, "load_kit", kits.__getitem__)
+    monkeypatch.setattr(
+        audition_cli,
+        "_load_kit_voices",
+        lambda kit, pool: {0: _click(), 1: _click(), 2: _click()},
+    )
+
+
+def _run_cli_with_features(
+    tmp_path: Path, features: Path, answers: list[str]
+) -> int:
+    feed = iter(answers)
+    return audition_main(
+        [
+            "--seed", "3", "--pairs", "1", "--kits", "one", "two",
+            "--pool", str(tmp_path), "--features", str(features),
+            "--session-root", str(tmp_path / "s"),
+        ],
+        input_fn=lambda prompt: next(feed),
+    )
+
+
 def test_cli_features_file_feeds_ratings_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    kits = [_kit(seed=1), _kit(seed=2)]
+    kits = {"one": _kit(seed=1), "two": _kit(seed=2)}
+    _patch_kit_loading(monkeypatch, kits)
     rows = [
         _nested_row(entry.sha256, scale=float(kit.seed))
-        for kit in kits
+        for kit in kits.values()
         for entry in kit.core.values()
     ]
     features = tmp_path / "features.json"
-    features.write_text(json.dumps({"rows": rows}), encoding="utf-8")
-    args = argparse.Namespace(
-        seed=3, pairs=1, kits=["one", "two"], pool=tmp_path, synthetic=False,
-        style="jungle", bpm=None, scale="1X", bars=1, features=features,
-    )
-    by_name = dict(zip(("one", "two"), kits, strict=True))
-    monkeypatch.setattr(audition_cli, "load_kit", by_name.__getitem__)
-    monkeypatch.setattr(
-        audition_cli, "_load_kit_voices", lambda kit, pool: {0: _click(), 1: _click(), 2: _click()}
-    )
-    (pair,) = audition_cli._build_pairs(args)
-    assert pair.features_by_sha is not None
-    diff = feature_difference(pair.kit_a, pair.kit_b, pair.features_by_sha)
-    assert any(value != 0.0 for value in diff)
-    # kick centroid: kit_a scale vs kit_b scale on the first descriptor.
-    expected = float(pair.kit_a.seed) - float(pair.kit_b.seed)
-    assert diff[0] == pytest.approx(expected)
-    # nested envelope fields are read too (decay_20db_s is field index 11).
-    assert diff[11] == pytest.approx(0.1 * expected)
+    features.write_text(json.dumps(rows), encoding="utf-8")  # production array layout
+
+    assert _run_cli_with_features(tmp_path, features, ["1", "", "2", ""]) == 0
+
+    records = _cli_records(tmp_path)
+    assert len(records) == 2  # one pair plus its repeat
+    for record in records:
+        sign = 1.0 if record["kit_a_id"] == kit_id(kits["one"]) else -1.0
+        diff = record["feature_difference"]
+        # kick centroid and kick decay_20db_s (nested envelope) at scales 1 vs 2.
+        assert diff[0] == pytest.approx(-sign)
+        assert diff[11] == pytest.approx(-sign * 0.1)
+        assert any(value != 0.0 for value in diff)
+
+
+def test_cli_features_cache_without_kit_rows_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _patch_kit_loading(monkeypatch, {"one": _kit(seed=1), "two": _kit(seed=2)})
+    features = tmp_path / "features.json"
+    features.write_text(json.dumps([_nested_row("f" * 64, scale=1.0)]), encoding="utf-8")
+
+    assert _run_cli_with_features(tmp_path, features, []) == 2
+    assert "no rows for any kit core sample" in capsys.readouterr().err
 
 
 def test_cli_missing_features_file_is_an_error(
