@@ -209,6 +209,7 @@ def _break_bank(
     bpm: int, patterns: Iterable[tuple[Hit, ...]], track_slots: Mapping[int, int],
     *, bars: int = 4,
     micro: Sequence[Mapping[tuple[int, int], int]] | None = None,
+    micro_timing: bool = False,
 ) -> bytes:
     bank = new_bank(bpm, sealed=False)
     for pattern, hits in enumerate(patterns):
@@ -216,7 +217,7 @@ def _break_bank(
             set_four_bar_scale(bank, pattern)
         else:
             set_normal_pair_scale(bank, pattern, bars=bars)
-        offsets = micro[pattern] if micro is not None else {}
+        offsets = micro[pattern] if micro is not None and micro_timing else {}
         for hit in hits:
             if hit.track not in track_slots:
                 continue

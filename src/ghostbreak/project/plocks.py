@@ -2,8 +2,9 @@
 
 Patterns (0–15) and tracks (0–7) are zero-based. Steps run from 1 to 64.
 Each step has a 32-byte record starting at audio track+98 for step 1.
-Only indices 0–29 are available here. The sample-lock fields at 30 and 31
-are unresolved (docs/project-writer.md and the format notes §§5, 11–13).
+Only indices 0–29 are available here. Index 31 is the Flex sample lock
+(see samplelocks.py and docs/research/parameter-locks.md). Index 30 stays
+unconfirmed (it remained 0xFF on Flex), so neither is written here.
 
 Edits leave all trig masks and the checksum alone. Call bank.seal_bank
 once after the last edit.

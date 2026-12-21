@@ -27,10 +27,23 @@ def _check_groove(bars: int, groove: float) -> None:
         raise ValueError("groove requires bars=4 (sixteenth-note grid)")
 
 
-def _timing_seed(seed: int, groove_seed: int | None, bars: int, groove: float) -> int:
+def _check_micro_timing(groove: float, micro_timing: bool) -> None:
+    if not isinstance(micro_timing, bool):
+        raise TypeError("micro_timing must be a bool")
+    if groove != 0 and not micro_timing:
+        raise ValueError(
+            "groove writes micro-timing bytes that are unverified on hardware (#19); "
+            "pass micro_timing=True to opt in"
+        )
+
+
+def _timing_seed(
+    seed: int, groove_seed: int | None, bars: int, groove: float, micro_timing: bool = False
+) -> int:
     _check_groove(bars, groove)
     timing_seed = seed if groove_seed is None else groove_seed
     _validate_groove(timing_seed, groove)
+    _check_micro_timing(groove, micro_timing)
     return timing_seed
 
 
@@ -73,6 +86,7 @@ def write_bank(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    micro_timing: bool = False,
     kits: int = 1,
     variants: bool = False,
     flex_ram_budget_mb: float = 64.0,
@@ -82,6 +96,8 @@ def write_bank(
     All patterns share one kit until Part switching is verified on hardware.
     The same seed drives rhythm generation and indexed sample selection.
     Four-bar groove defaults to the bank seed. The milestone break stays on the grid.
+    Micro-timing bytes are unverified on hardware (#19), so a nonzero ``groove``
+    needs ``micro_timing=True``; the default output has no micro-timing offsets.
 
     Pass ``kits`` > 1 to write the same breaks into banks 1..N with one kit
     per bank (#82). ``kits=1`` keeps today's single-bank byte layout.
@@ -107,11 +123,12 @@ def write_bank(
             bars=bars,
             groove=groove,
             groove_seed=groove_seed,
+            micro_timing=micro_timing,
             variants=variants,
             flex_ram_budget_mb=flex_ram_budget_mb,
         )
 
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove)
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing)
     if type(bars) is int and bars == 4:
         patterns = generate_bank(seed, count=count, styles=styles)
     else:
@@ -133,7 +150,9 @@ def write_bank(
             [_representative(patterns)], rows, source_pool, audio_dir, seed=seed
         )
         track_slots = {item.track: item.slot for item in plan.breaks[0].tracks}
-        bank = _break_bank(bpm, (p.hits for p in patterns), track_slots, bars=bars, micro=micro)
+        bank = _break_bank(bpm, (p.hits for p in patterns), track_slots, bars=bars, micro=micro,
+            micro_timing=micro_timing,
+        )
         return plan.slots, bank
 
     return _write_set(card_folder, set_name, project_name, bpm, os_version, prepare)

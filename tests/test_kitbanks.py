@@ -295,6 +295,7 @@ def test_microtiming_identical_across_banks(tmp_path: Path) -> None:
         count=4,
         kits=3,
         groove=0.5,
+        micro_timing=True,
     )
     banks = [
         bytearray((written.project_dir / f"bank{n:02d}.work").read_bytes())
