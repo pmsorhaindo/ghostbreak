@@ -31,6 +31,8 @@ Add the track's push/pull to swing and draw −1, 0 or +1 tick for each hat
 and percussion hit. Multiply the sum by intensity (0–1), round once to the
 nearest tick (ties to even) and clamp to ±23. Clamp early hits on step 1
 and late hits on step 64 to zero. Interior page boundaries are unrestricted.
+A custom bank written with micro-timing refuses a stored pattern that breaks
+either edge rule, however it was made, and the bank writer itself raises.
 
 ## Python
 

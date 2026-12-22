@@ -8,6 +8,7 @@ from dataclasses import replace
 from ghostbreak.generator import (
     Break, GrooveTemplate, apply_groove, generate_bank, get_template, groove_offsets,
 )
+from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.model.pattern_doc import BREAK_STEPS, Groove, PatternDocument, Provenance
 from ghostbreak.project.breakbeat import Hit
 
@@ -94,33 +95,48 @@ def groove_document(
 
     if not isinstance(document, PatternDocument):
         raise TypeError("document must be a PatternDocument")
-    if template is None:
-        template = get_template(document.style)
+    if template is not None and not isinstance(template, GrooveTemplate):
+        raise TypeError("template must be a GrooveTemplate or None")
     if seed is None:
         seed = document.provenance.seed or 0
+    _validate_groove(seed, intensity)
+    if isinstance(pattern_index, bool) or not isinstance(pattern_index, int):
+        raise TypeError("pattern_index must be an integer")
+    if pattern_index < 0:
+        raise ValueError("pattern_index must be non-negative")
+    if intensity == 0:
+        return document
+    if template is None:
+        template = get_template(document.style)
+    if document.length != BREAK_STEPS:
+        raise ValueError(f"only {BREAK_STEPS}-step patterns can be grooved")
+    grooved_tracks = len(template.push_pull)
+    # Silent steps count too: one sharing a place with a trig would take its velocity.
+    places = [
+        (track.index, step.step)
+        for track in document.tracks
+        if track.index < grooved_tracks
+        for step in track.steps
+    ]
+    if len(set(places)) != len(places):
+        raise ValueError("a pattern with stacked trigs cannot be grooved")
     trigs = sorted(
         (step.step, track.index, step.velocity)
         for track in document.tracks
         for step in track.steps
-        if track.index < len(template.push_pull) and step.velocity
+        if track.index < grooved_tracks and step.velocity
     )
     # Documents need not name a generator style, and an explicit template needs none.
     pattern = Break(
         document.style, document.bpm_hint, tuple(Hit(t, step, v) for step, t, v in trigs)
     )
-    shaped, offsets = apply_groove(
-        pattern, seed=seed, intensity=intensity, pattern_index=pattern_index, template=template
-    )
-    if intensity == 0:
-        return document
-    if document.length != BREAK_STEPS:
-        raise ValueError(f"only {BREAK_STEPS}-step patterns can be grooved")
-    if len({(track, step) for step, track, _ in trigs}) != len(trigs):
-        raise ValueError("a pattern with stacked trigs cannot be grooved")
     if not _velocities_are_generated(document, pattern):
         raise ValueError(
             "the pattern already has a groove; start from one generated with groove intensity 0"
         )
+    shaped, offsets = apply_groove(
+        pattern, seed=seed, intensity=intensity, pattern_index=pattern_index, template=template
+    )
     velocities = {(hit.track, hit.step): hit.velocity for hit in shaped.hits}
     return replace(
         document,
@@ -151,8 +167,11 @@ def groove_document(
 def _velocities_are_generated(document: PatternDocument, pattern: Break) -> bool:
     """Whether the document is on the grid or holds only a style default's timing.
 
-    A learned template may share a style's id, so the recorded ticks are compared
-    with what that style would have written.
+    The style defaults have no feel, so they leave velocities as generated, and
+    no template with a feel may take a style's id (the generator refuses one and
+    built-ins win every lookup). A recorded style id therefore proves the
+    velocities untouched. The recorded ticks must still be what that style
+    writes, so hand-edited timing is refused too.
     """
 
     groove, offsets = document.groove, document.offsets()

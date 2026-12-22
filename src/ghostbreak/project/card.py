@@ -218,6 +218,10 @@ def _break_bank(
         else:
             set_normal_pair_scale(bank, pattern, bars=bars)
         offsets = micro[pattern] if micro is not None and micro_timing else {}
+        last = bars * 16
+        if any((step == 1 and t < 0) or (step == last and t > 0) for (_, step), t in offsets.items()):
+            # The edge rule of docs/groove.md, held here whatever made the offsets.
+            raise ValueError("step 1 cannot play early and the last step cannot play late")
         for hit in hits:
             if hit.track not in track_slots:
                 continue

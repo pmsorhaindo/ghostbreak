@@ -416,3 +416,244 @@ def test_kits_are_ranked_by_the_learned_texture(server, app, pool_file, card) ->
         ({"template": "bright", "kit_ids": ["gone"], "pattern": pattern}, KIT_NOT_FOUND),
     ):
         assert _code(server, "groove.match_kits", **params) == code
+
+
+# Review fixes: anonymity, privacy, idempotency, edges, family order, dynamics
+
+
+PRIVATE = "/Volumes/Secret Pack/kick.wav"
+
+
+def test_no_profile_id_repeats_a_source(server, pool_file, loops, tmp_path, log) -> None:
+    # A mixed folder gives -break and -toploop ids too: each is checked.
+    _save(loops / "Mine-break.wav", render_hits(planted_break(), 172, 4, seed=5))
+    alias = tmp_path / "Hidden Alias"
+    alias.symlink_to(loops, target_is_directory=True)
+    for params in (
+        {"paths": [str(loops)], "id": "Mine"},
+        {"paths": [str(alias)], "id": "Hidden Alias"},
+        {"paths": [str(alias / "tops")], "id": "hidden-alias"},
+        {"paths": [str(loops)], "id": "tops"},
+        {"paths": [str(loops)], "id": "zz shaker 172bpm"},
+        {"paths": [str(loops / "Mine-break.wav")], "id": "mine break"},
+        {"paths": [str(loops)], "id": "DnB"},
+        {"paths": [str(loops)], "id": "dnb-liquid"},
+    ):
+        response = _raw(server, "reference.analyze", **params)
+        assert response["error"]["code"] == INVALID_PARAMS, params
+        text = json.dumps(response)
+        _clean(text, tmp_path=tmp_path)
+        assert "Mine" not in text and "Alias" not in text
+    assert not pool_file.exists()
+    _clean(log.getvalue(), tmp_path=tmp_path)
+    ids = [p["id"] for p in _call(server, "reference.analyze", paths=[str(loops)], id="Own")["profiles"]]
+    assert ids == ["Own-break", "Own-toploop", "Own"]
+
+
+def _family(server: RpcServer, genre: str = "jungle", **params: Any) -> dict[str, Any]:
+    return _call(server, "patterns.generate_family", genre=genre, seed=2, name="RAIN", **params)
+
+
+def test_apply_refuses_private_names_anywhere(server, app, loops, tmp_path, log) -> None:
+    from ghostbreak.patterns.store import PatternStore
+
+    _learn(server, loops)
+    base = _family(server, save=False)["patterns"][0]
+    loose = {key: value for key, value in base.items() if key != "id"}
+    track = base["tracks"][0]
+    for bad in (
+        {**base, "meta": {"name": "Private.wav (DnB)"}},
+        {**base, "meta": {"nested": {"source": PRIVATE}}},
+        {**base, "meta": {"zz_secret.wav": 1}},
+        {**base, "meta": {"list": [1, {"deep": ["Secret.aif"]}]}},
+        {**loose, "style": "/Volumes/Secret Pack/snare.wav"},
+        {**loose, "secret-snare.wav": 1},
+        {**loose, "schema": PRIVATE},
+        {**loose, "tracks": [{**track, "name": "SecretRecording.wav"}, *base["tracks"][1:]]},
+        {**loose, "tracks": [{**track, PRIVATE: 1}, *base["tracks"][1:]]},
+        {**loose, "provenance": {**base["provenance"], "generator": PRIVATE}},
+        {**loose, "groove": {"source": "generated", "seed": 1, "intensity": 0.5,
+                             "pattern_index": 0, "template_id": PRIVATE}},
+    ):
+        for params in (
+            {"groove": {"intensity": 0.8}, "save": True},
+            {"groove": {"template": "jungle-chopped", "intensity": 0}, "save": True},
+        ):
+            response = _raw(server, "groove.apply", pattern=bad, **params)
+            assert response["error"]["code"] == INVALID_PARAMS, bad
+            _clean(json.dumps(response), tmp_path=tmp_path)
+        response = _raw(server, "groove.match_kits", template="my feel", kit_ids=["k1"], pattern=bad)
+        assert response["error"]["code"] == INVALID_PARAMS
+        _clean(json.dumps(response), tmp_path=tmp_path)
+    assert not (app / "patterns").exists()
+
+    # A stored pattern that already holds a private name is refused too.
+    document = PatternDocument.from_dict({**base, "meta": {"name": "Private.wav"}})
+    PatternStore(app).save([document])
+    before = _tree(app)
+    response = _raw(server, "groove.apply", pattern_id=document.id, groove={"intensity": 1}, save=True)
+    assert response["error"]["code"] == INVALID_PARAMS
+    _clean(json.dumps(response), tmp_path=tmp_path)
+    assert _tree(app) == before
+    _clean(log.getvalue(), tmp_path=tmp_path)
+
+    # A clean inline document is grooved, saved and returned without anything private.
+    clean = {**base, "meta": {"name": "Mine", "notes": "late hats"}}
+    result = _call(server, "groove.apply", pattern=clean, groove={"intensity": 0.8}, save=True)
+    assert result["grooved"] and result["pattern"]["meta"]["name"] == "Mine (jungle)"
+    stored = _call(server, "patterns.get", pattern_id=result["pattern"]["id"])
+    assert stored["pattern"] == result["pattern"]
+    _clean(json.dumps(result), json.dumps(stored), log.getvalue(), tmp_path=tmp_path)
+
+
+def test_zero_intensity_never_rewrites_a_stored_pattern(server, app) -> None:
+    made = _family(server, "dnb")
+    original = made["patterns"][1]
+    before = _tree(app)
+    forged = {**original, "meta": {"name": "Hijacked", "other": 1}}
+    for params in ({"pattern": forged}, {"pattern_id": original["id"]}):
+        for groove in ({"intensity": 0}, {"template": "dnb-liquid", "intensity": 0, "seed": 3}):
+            result = _call(server, "groove.apply", groove=groove, save=True, **params)
+            assert (result["saved"], result["grooved"]) == (False, False)
+            assert result["pattern"]["id"] == original["id"]
+    assert _tree(app) == before
+    got = _call(server, "patterns.get", pattern_id=original["id"])
+    assert got["pattern"] == original and got["name"] == "RAIN_B"
+    assert got["pattern"]["meta"]["family_id"] == made["family"]["family_id"]
+    listed = _call(server, "patterns.list")
+    assert [len(f["patterns"]) for f in listed["families"]] == [4] and listed["ungrouped"] == []
+
+    # Nor does a saved copy replace a record the library already holds.
+    groove = {"template": "dnb-liquid", "intensity": 0.6}
+    first = _call(server, "groove.apply", pattern_id=original["id"], groove=groove, save=True)
+    again = _call(server, "groove.apply", pattern=forged, groove=groove, save=True)
+    assert again["pattern"] == first["pattern"] and first["pattern"]["meta"]["name"] == "RAIN_B (dnb-liquid)"
+
+
+def _named_kit(app: Path, kit_id: str, *, name: str = "Kit", kick: bytes | None = None) -> None:
+    """A kit whose kick has a private file name, optionally with broken bytes."""
+
+    _kit(app, kit_id)
+    folder = app / "kits" / kit_id
+    secret = folder / "samples" / "SecretRecording.wav"
+    (folder / "samples" / "kick.wav").rename(secret)
+    if kick is not None:
+        secret.write_bytes(kick)
+    samples = {role: {"path": f"samples/{role}.wav"} for role in ("snare", "hat", "perc")}
+    samples["kick"] = {"path": "samples/SecretRecording.wav"}
+    (folder / "kit.json").write_text(json.dumps({"name": name, "samples": samples}))
+
+
+def test_match_kits_never_names_a_sample(server, app, pool_file, loops, tmp_path, log, monkeypatch) -> None:
+    _learn(server, loops)
+    pattern = generate_pattern_bank(3, 1, ["DnB"])[0].to_dict()
+    _named_kit(app, "private", name="Secret Pack/kick.wav")
+    _named_kit(app, "plain", name="Studio kit")
+    ranked = _call(server, "groove.match_kits", template="my feel", kit_ids=["private", "plain"],
+                   pattern=pattern)["kits"]
+    assert {row["kit_id"]: row["name"] for row in ranked} == {"private": "private", "plain": "Studio kit"}
+    _clean(json.dumps(ranked), tmp_path=tmp_path)
+
+    _named_kit(app, "empty", kick=b"")
+    _named_kit(app, "garbled", kick=b"RIFF0000WAVEnot really audio")
+    _named_kit(app, "missing")
+    (app / "kits" / "missing" / "samples" / "SecretRecording.wav").unlink()
+    for kit_id in ("empty", "garbled", "missing"):
+        response = _raw(server, "groove.match_kits", template="my feel", kit_ids=["plain", kit_id],
+                        pattern=pattern)
+        assert response["error"]["code"] == STORE_ERROR, kit_id
+        assert "SecretRecording" not in json.dumps(response)
+        _clean(json.dumps(response), tmp_path=tmp_path)
+
+    from ghostbreak.kits import stored
+    from ghostbreak.samples import audio
+
+    for module, name, value in ((stored, "MAX_SAMPLE_SECONDS", 0.001), (audio, "MAX_SOURCE_BYTES", 64)):
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, value)
+            response = _raw(server, "groove.match_kits", template="my feel", kit_ids=["plain"],
+                            pattern=pattern)
+        assert response["error"]["code"] == STORE_ERROR, name
+        assert response["error"]["data"]["detail"] == "kit_ids[0]: a sample could not be read or decoded"
+    assert _code(server, "groove.match_kits", template="my feel", kit_ids=["../x"],
+                 pattern=pattern) == INVALID_PARAMS
+    _clean(log.getvalue(), tmp_path=tmp_path)
+
+
+def test_bank_refuses_outward_edges_from_a_stored_pattern(server, app, card) -> None:
+    from ghostbreak.generator.patterns import Break
+    from ghostbreak.patterns.store import PatternStore
+    from ghostbreak.project.breakbeat import Hit
+
+    _kit(app, "k1")
+    hits = (Hit(0, 1, 110), Hit(1, 5, 100), Hit(2, 3, 80), Hit(2, 64, 80))
+    plain = Break("DnB", 170, hits)
+    early = PatternDocument.from_break(plain, {(0, 1): -12})
+    late = PatternDocument.from_break(plain, {(2, 64): 12})
+    inward = PatternDocument.from_break(plain, {(0, 1): 5, (2, 64): -5})
+    PatternStore(app).save([early, late, inward])
+    for document in (early, late):
+        plan = _call(server, "banks.preview_plan", slots=[{"pattern_id": document.id}], kit_id="k1",
+                     micro_timing=True)
+        assert plan["ready"] is False
+        assert [(i["code"], i["slots"]) for i in plan["issues"] if i["level"] == "error"] == [
+            ("micro-timing-edges", ["A01"])
+        ]
+        assert _code(server, "banks.build", slots=[{"pattern_id": document.id}], kit_id="k1",
+                     micro_timing=True, set_name="EDGE", project_name="P") == INVALID_PARAMS
+        assert not (card / "EDGE").exists()
+        # On the grid nothing outward is written, so the plan is fine.
+        assert _call(server, "banks.preview_plan", slots=[{"pattern_id": document.id}], kit_id="k1")["ready"]
+    plan = _call(server, "banks.preview_plan", slots=[{"pattern_id": inward.id}], kit_id="k1",
+                 micro_timing=True)
+    assert plan["ready"] is True
+
+
+def test_a_family_on_two_kits_stays_in_passes_whatever_the_grooves(server, app) -> None:
+    for kit_id in ("k1", "k2"):
+        _kit(app, kit_id)
+    made = _family(server, "dnb")
+    family_id, ids = made["family"]["family_id"], [p["id"] for p in made["patterns"]]
+    want = [(i, "k1") for i in ids] + [(i, "k2") for i in ids]
+    liquid = {"template": "dnb-liquid", "intensity": 0.8}
+    for second in (
+        {"template": "dnb-two-step", "intensity": 0.8},
+        {**liquid, "intensity": 0.3},
+        {**liquid, "seed": 77},
+    ):
+        slots = [
+            {"family_id": family_id, "kit_id": "k1", "groove": liquid},
+            {"family_id": family_id, "kit_id": "k2", "groove": second},
+        ]
+        plan = _call(server, "banks.preview_plan", slots=slots)
+        assert [(s["pattern_id"], s["kit_id"]) for s in plan["slots"]] == want, second
+
+
+def test_a_learned_feel_never_shapes_velocities_twice(server, pool_file, loops) -> None:
+    from ghostbreak.groove import write_pool
+    from ghostbreak.groove.templates import profile_from_dict
+
+    profile = _learn(server, loops)
+    # An older pool may hold a learned feel under a style's id. It is never used.
+    styled = profile_from_dict({**profile, "template": {**profile["template"], "id": "DnB"}})
+    write_pool(pool_file, [*read_pool(pool_file).values(), styled])
+    rows = [row for row in _call(server, "groove.list")["templates"] if row["id"] == "DnB"]
+    assert [(row["source"], row["has_feel"]) for row in rows] == [("style", False)]
+    assert _call(server, "groove.get", template="DnB")["source"] == "style"
+    assert _code(server, "groove.save", profile={**profile, "template": {**profile["template"], "id": "DnB"}},
+                 replace=True) == INVALID_PARAMS
+
+    plain = generate_pattern_bank(5, 1, ["DnB"])[0].to_dict()
+    velocities = [s["velocity"] for t in plain["tracks"] for s in t["steps"]]
+    once = _call(server, "groove.apply", pattern=plain, groove={"template": "DnB", "intensity": 0.05})
+    twice = _call(server, "groove.apply", pattern=once["pattern"], groove={"template": "DnB", "intensity": 0.05})
+    for result in (once, twice):
+        assert [s["velocity"] for t in result["pattern"]["tracks"] for s in t["steps"]] == velocities
+
+    # A learned feel at low intensity can round its timing away, but not its record.
+    shaped = _call(server, "groove.apply", pattern=plain, groove={"template": "my feel", "intensity": 0.05})
+    assert shaped["pattern"]["groove"]["template_id"] == "my feel"
+    for template in ("my feel", "DnB"):
+        response = _raw(server, "groove.apply", pattern=shaped["pattern"],
+                        groove={"template": template, "intensity": 0.05})
+        assert "already has a groove" in response["error"]["data"]["detail"]

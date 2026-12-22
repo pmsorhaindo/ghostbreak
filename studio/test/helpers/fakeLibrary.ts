@@ -1,9 +1,11 @@
 import type { RpcEnvelope } from "../../src/shared/protocol";
 import type {
   BankPlan,
+  BankPlanGroove,
   BankPlanParams,
   ComboRateParams,
   GenerateFamilyParams,
+  GrooveParams,
   PatternAuditionParams,
   PatternsListParams,
   RankedRating,
@@ -212,7 +214,7 @@ export class FakeLibrary {
       const kit = this.kits.find((item) => item.kit_id === slot.kit_id);
       if (pattern === undefined) return fail(-32006, "Pattern not found", "no stored pattern");
       if (kit === undefined) return fail(-32005, "Kit not found", `no stored kit ${slot.kit_id}`);
-      entries.push({ pattern, kit });
+      entries.push({ pattern, kit, groove: plannedGroove(slot.groove === undefined ? params.groove : slot.groove) });
     }
     const blocks = new Map<string, typeof entries>();
     entries.forEach((entry, i) => {
@@ -225,13 +227,14 @@ export class FakeLibrary {
       bpm: params.bpm ?? 172,
       micro_timing: params.micro_timing ?? false,
       pad_leading: false,
-      slots: ordered.map(({ pattern, kit }, i) => ({
+      slots: ordered.map(({ pattern, kit, groove }, i) => ({
         slot: `A${String(i + 1).padStart(2, "0")}`,
         pattern_id: pattern.pattern_id,
         name: pattern.name,
         family_id: pattern.family_id,
         variation_label: pattern.variation_label,
         bpm_hint: pattern.bpm,
+        groove,
         kit_id: kit.kit_id,
         kit_name: kit.name,
         trigs_written: 50,
@@ -244,6 +247,12 @@ export class FakeLibrary {
     };
     return ok(plan);
   }
+}
+
+/** Like the sidecar: null without a groove, else what the slot is written with. */
+function plannedGroove(groove: GrooveParams | null | undefined): BankPlanGroove | null {
+  if (!groove || !groove.intensity) return null;
+  return { template: groove.template ?? "DnB", intensity: groove.intensity, seed: groove.seed ?? 0 };
 }
 
 function genreInfo(genre: string, subgenre: string | null) {

@@ -8,9 +8,18 @@ from pathlib import Path
 from typing import NoReturn
 
 from ghostbreak.generator import STYLES
-from ghostbreak.groove.mining import DEFAULT_MIN_FIT, MINE_KINDS, build_profiles, mine_loops
+from ghostbreak.groove.mining import (
+    DEFAULT_MIN_FIT,
+    MINE_KINDS,
+    audio_files,
+    build_profiles,
+    check_anonymous,
+    mine_loops,
+    profile_ids,
+    source_names,
+)
 from ghostbreak.groove.private import is_inside, private_json, private_root
-from ghostbreak.groove.templates import POOL_FILE, read_pool, write_pool
+from ghostbreak.groove.templates import POOL_FILE, check_learned_id, read_pool, write_pool
 
 
 class _QuietParser(argparse.ArgumentParser):
@@ -30,7 +39,10 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("folders", nargs="+", type=Path, help="folders of WAV or AIFF loops")
-    parser.add_argument("--id", required=True, help="template id; do not use a pack name")
+    parser.add_argument(
+        "--id", required=True,
+        help="template id; not a source's file, folder or pack name, nor a built-in id",
+    )
     parser.add_argument(
         "--kind", choices=MINE_KINDS, default="auto",
         help="auto treats a loop without kick and snare as a top loop",
@@ -48,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_intermixed_args(argv)
 
     try:
+        check_learned_id(args.id)
+        given = [folder.absolute() for folder in args.folders]
         folders = [folder.resolve() for folder in args.folders]
         if not all(folder.is_dir() for folder in folders):
             raise ValueError("a source folder does not exist")
@@ -59,14 +73,15 @@ def main(argv: list[str] | None = None) -> int:
         if is_inside(output, folders):
             raise ValueError("output must be outside the source folders")
         pool = read_pool(output) if output.exists() else {}
-        found, skipped = mine_loops(
-            folders, kind=args.kind, bpm=args.bpm, min_fit=args.min_fit
-        )
+        files = list(audio_files(folders))
+        names = source_names([*given, *folders, *files])
+        check_anonymous(profile_ids(args.id), names)
+        found, skipped = mine_loops(files, kind=args.kind, bpm=args.bpm, min_fit=args.min_fit)
         for reason, count in sorted(skipped.items()):
             print(f"skipped {count}: {reason}", file=sys.stderr)
         if dense := sum(loop.dense for loops in found.values() for loop, _ in loops):
             print(f"{dense} loops are so fast that quiet hits may be missing", file=sys.stderr)
-        profiles = build_profiles(args.id, found, args.style)
+        profiles = build_profiles(args.id, found, args.style, sources=names)
         if not profiles:
             raise ValueError("no loop could be measured")
         write_pool(output, {**pool, **{profile.id: profile for profile in profiles}}.values())

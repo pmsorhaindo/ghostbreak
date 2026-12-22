@@ -13,7 +13,9 @@ What reaches the bank file is limited to bytes the project already writes:
   plain trigs and ``FILL`` trigs are left out, and the plan warns about both.
 * **One kit is the Part default.** Other kits are reached by Flex sample locks
   (record index 31), because pattern-to-Part switching is unverified (#6).
-* **Micro-timing is off** unless asked for (#19).
+* **Micro-timing is off** unless asked for (#19). With it on, an early trig on
+  step 1 or a late one on step 64 blocks the plan, whatever made the pattern:
+  neither is verified on hardware (docs/groove.md).
 * **Nothing is padded.** Samples are imported without a recipe, so
   ``pad_leading`` stays off (docs/padding-policy.md).
 """
@@ -135,7 +137,7 @@ class CustomBankPlan:
             slots.append(
                 {
                     "slot": slot_name(index),
-                    "pattern_id": entry.pattern_id or entry.pattern.id,
+                    "pattern_id": _library_id(entry),
                     "name": meta.get("name"),
                     "family_id": meta.get("family_id"),
                     "variation_label": meta.get("variation_label"),
@@ -209,7 +211,7 @@ def _family_passes(block: Sequence[BankEntry]) -> list[BankEntry]:
     kits: dict[str, set[str]] = {}
     kit_rank: dict[str, int] = {}
     for entry in block:
-        kits.setdefault(entry.pattern.id, set()).add(entry.kit.kit_id)
+        kits.setdefault(_library_id(entry), set()).add(entry.kit.kit_id)
         kit_rank.setdefault(entry.kit.kit_id, len(kit_rank))
     by_kit = any(len(used) > 1 for used in kits.values())
     seen: Counter[tuple[str, str]] = Counter()
@@ -217,11 +219,17 @@ def _family_passes(block: Sequence[BankEntry]) -> list[BankEntry]:
     for entry in block:
         order = entry.pattern.meta.get("bank_order_hint")
         order = order if isinstance(order, int) else 0
-        pair = (entry.pattern.id, entry.kit.kit_id)
+        pair = (_library_id(entry), entry.kit.kit_id)
         rank = kit_rank[entry.kit.kit_id] if by_kit else 0
         keyed.append(((rank, seen[pair], order), entry))
         seen[pair] += 1
     return [entry for _, entry in sorted(keyed, key=lambda item: item[0])]
+
+
+def _library_id(entry: BankEntry) -> str:
+    """The stored pattern's id. A grooved copy's own id changes with the groove."""
+
+    return entry.pattern_id or entry.pattern.id
 
 
 def plan_custom_bank(
@@ -260,6 +268,17 @@ def plan_custom_bank(
     for index, entry in enumerate(ordered):
         for code, message in _blockers(entry):
             report("error", code, message, [slot_name(index)])
+    if micro_timing:
+        outward = where(lambda e: _outward_edges(e))
+        if outward:
+            report(
+                "error",
+                "micro-timing-edges",
+                f"step 1 cannot play early and step {LENGTH_64} cannot play late; their "
+                "encoding is unverified on hardware. Move those offsets or leave "
+                "micro_timing off",
+                outward,
+            )
 
     conditional = where(
         lambda e: any(s.trig_condition in (FILL, NOT_FILL) for _, s in _steps(e.pattern))
@@ -388,6 +407,26 @@ def _groove_summary(pattern: Pattern) -> dict[str, Any] | None:
     if groove.source == "none":
         return None
     return {"template": groove.template_id, "intensity": groove.intensity, "seed": groove.seed}
+
+
+def _outward_edges(entry: BankEntry) -> bool:
+    """Whether a written trig is early on step 1 or late on the last step.
+
+    Generated grooves never do this, but a stored pattern can hold any offsets,
+    so the plan checks what would reach the bank whatever made the pattern.
+    """
+
+    last = entry.pattern.length
+    written = {(hit.track, hit.step) for hit in _bank_hits(entry)}
+    try:
+        offsets = entry.pattern.offsets()
+    except ValueError:  # Stacked trigs that disagree, already a blocker.
+        return False
+    return any(
+        (step == 1 and ticks < 0) or (step == last and ticks > 0)
+        for (track, step), ticks in offsets.items()
+        if (track, step) in written
+    )
 
 
 def _tracks(pattern: Pattern) -> set[int]:

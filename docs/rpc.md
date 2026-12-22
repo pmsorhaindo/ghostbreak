@@ -653,7 +653,8 @@ the 13 built-in subgenres, or one learned from your own loops.
 Wherever a method takes `groove`, it is `{template, intensity, seed}`:
 
 - `template` is an id from `groove.list`. Left out or `null`, each pattern uses
-  its own style. Learned ids win over built-in ones.
+  its own style. Built-in ids win over learned ones, and no learned template
+  can take a built-in id.
 - `intensity` is 0 to 1. At 0 the output is exactly what it is without a groove.
   `generate.bank` defaults to 0 and `generate.candidates` to 0.5. Everywhere
   else, and in `generate.bank` when a template is named, it is required.
@@ -670,7 +671,7 @@ written; without it only the dynamics are.
 | `groove.get` | `template` | a summary plus `profile` |
 | `groove.save` | `profile` from `reference.analyze`, optional `replace` (false) | `saved`, `replaced`, the summary |
 | `groove.delete` | `template` | `deleted`, `template` |
-| `groove.apply` | `pattern` or `pattern_id`, `groove`, optional `save` (false) | `saved`, `pattern` (a grooved copy) |
+| `groove.apply` | `pattern` or `pattern_id`, `groove`, optional `save` (false) | `saved`, `grooved`, `pattern` (a grooved copy, or the pattern itself at intensity 0) |
 | `groove.match_kits` | `template` (one with a texture), `pattern` or `pattern_id`, `kit_ids` (1 to 16), optional `tempo` | `kits` (`kit_id`, `name`, `distance`), nearest texture first |
 
 A summary has `id`, `source` (`style`, `subgenre`, `learned` or `analyzed`),
@@ -679,8 +680,9 @@ A summary has `id`, `source` (`style`, `subgenre`, `learned` or `analyzed`),
 
 `reference.analyze` only reads, and it blocks the sidecar while it measures. When
 it finds both breaks and top loops it returns three profiles: `<id>-break`,
-`<id>-toploop` and the two layered as `<id>`. An `id` that equals the name of a
-source file or folder is refused.
+`<id>-toploop` and the two layered as `<id>`. Each of those ids that equals the
+name of a source file or folder, as given or resolved, or of a file found in
+one, is refused, as is a built-in id.
 
 `groove.save` accepts mined profiles only, rejects any unknown field or stray
 text, and refuses the id of a built-in. `shareable` is a floor of five loops, not
@@ -688,7 +690,16 @@ permission to publish.
 
 `groove.apply` takes a pattern on the grid or with a style's own timing. One that
 already carries dynamics or hand-set offsets is `-32602`, also as a bank slot. A
-saved copy leaves its family, so the family keeps its size.
+saved copy leaves its family, so the family keeps its size, and never replaces a
+record the library already holds: that record comes back instead. At intensity 0
+nothing changes, so nothing is written whatever `save` says, and `grooved` and
+`saved` are false.
+
+A pattern given inline to `groove.apply` or `groove.match_kits` is `-32602` when
+any key or string in it, metadata included, is a path or audio file name. The
+error does not say which. `groove.match_kits` names no sample either: a kit whose
+samples cannot be read or decoded is `-32004` with only its place in `kit_ids`,
+and a kit name that is a path or file name comes back as the kit id.
 
 Errors: `-32602` for bad params and unknown templates, `-32004` when a source or
 the learned templates cannot be read or written, and `-32005` / `-32006` as above.

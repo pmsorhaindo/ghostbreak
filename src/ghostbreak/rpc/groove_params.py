@@ -33,7 +33,7 @@ def learned_profiles() -> dict[str, GrooveProfile]:
 
 
 def profile_named(template_id: Any) -> GrooveProfile:
-    """The template with this id: learned first, then subgenres, then styles."""
+    """The template with this id: subgenres, then styles, then learned."""
 
     return find_profile(template_id, learned_profiles())
 

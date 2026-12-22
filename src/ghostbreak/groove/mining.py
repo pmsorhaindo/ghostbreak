@@ -25,6 +25,47 @@ _BPM = re.compile(r"(?<![0-9.])([0-9]{2,3})[ _-]?bpm", re.IGNORECASE)
 MinedLoop = tuple[LoopAnalysis, LoopTexture]
 
 
+class SourceNameError(ValueError):
+    """A template id repeats the name of a source. The message names neither."""
+
+    def __init__(self) -> None:
+        super().__init__("the template id repeats the name of a source; choose one that does not")
+
+
+def _plain(text: str) -> str:
+    return "".join(filter(str.isalnum, text.casefold()))
+
+
+def source_names(paths: Iterable[Path]) -> frozenset[str]:
+    """Every folder, file and stem name in ``paths``, as compared with a template id.
+
+    Give the paths as supplied and as resolved, and the files found in them, so
+    that a link's own name counts as well as its target's.
+    """
+
+    names = set()
+    for path in paths:
+        names.update(_plain(part) for part in (*path.parts, path.stem))
+    names.discard("")
+    return frozenset(names)
+
+
+def profile_ids(template_id: str) -> tuple[str, ...]:
+    """Every id :func:`build_profiles` can give for ``template_id``."""
+
+    return (template_id, *(f"{template_id}-{kind}" for kind in KINDS[:2]))
+
+
+def check_anonymous(template_ids: Iterable[str], names: frozenset[str]) -> None:
+    """Refuse any id that is a source's own file, folder or pack name.
+
+    ``names`` comes from :func:`source_names`. Raises :class:`SourceNameError`.
+    """
+
+    if any(_plain(template_id) in names for template_id in template_ids):
+        raise SourceNameError()
+
+
 def _sources(folder: Path) -> Iterator[Path]:
     for path in sorted(folder.iterdir()):
         if path.is_symlink() or path.name.startswith("."):
@@ -96,9 +137,17 @@ def mine_loops(
 
 
 def build_profiles(
-    template_id: str, found: Mapping[str, list[MinedLoop]], style: str | None
+    template_id: str, found: Mapping[str, list[MinedLoop]], style: str | None,
+    *, sources: frozenset[str],
 ) -> list[GrooveProfile]:
-    """One profile per kind found, plus their layered hybrid when both are."""
+    """One profile per kind found, plus their layered hybrid when both are.
+
+    ``sources`` is :func:`source_names` of every path mined. Each id given,
+    including the ``-break`` and ``-toploop`` ones, is checked against it
+    before anything is returned.
+    """
+
+    check_anonymous(profile_ids(template_id), sources)
 
     mixed = all(found.values())
     profiles = []
@@ -111,4 +160,5 @@ def build_profiles(
             ))
     if mixed:
         profiles.append(layer_toploop(template_id, *profiles))
+    check_anonymous((profile.id for profile in profiles), sources)
     return profiles

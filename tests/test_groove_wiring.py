@@ -23,7 +23,6 @@ from ghostbreak.project import bank as bank_format
 from ghostbreak.project import preflight
 from ghostbreak.project.bank import velocity_to_amp_vol
 from ghostbreak.project.bankwrite import write_bank
-from ghostbreak.project.breakbeat import Hit
 from ghostbreak.project.card import _break_bank
 from ghostbreak.project.existing import main as existing_main
 from ghostbreak.project.existing import write_existing
@@ -343,10 +342,16 @@ def test_a_style_groove_can_be_replaced_but_dynamics_never_stack() -> None:
     default = groove_document(plain, intensity=0.5)
     assert (default.tracks, default.groove) == (static.tracks, static.groove)
 
-    impostor = replace(JUNGLE, id="jungle")  # A learned template with a style's id.
-    shaped = groove_document(plain, impostor, intensity=1)
+    # A feel under a style's id would leave a document that looks untouched.
+    impostor = replace(JUNGLE, id="jungle")
+    for intensity in (0.05, 1):
+        with pytest.raises(ValueError, match="style default's id"):
+            groove_document(plain, impostor, intensity=intensity)
+        with pytest.raises(ValueError, match="style default's id"):
+            generate_pattern_bank(3, 1, ["jungle"], groove_intensity=intensity,
+                                  groove_template=impostor)
     moved = replace(plain, groove=Groove("explicit"))
-    for document in (want, shaped, moved, replace(want, groove=Groove())):
+    for document in (want, moved, replace(want, groove=Groove())):
         with pytest.raises(ValueError, match="already has a groove"):
             groove_document(document, JUNGLE, intensity=1)
 
@@ -368,6 +373,27 @@ def test_grooving_keeps_what_a_break_cannot_hold() -> None:
     with pytest.raises(ValueError, match="stacked"):
         stacked = Track(0, (kick, Step(1, 80, 2)))
         groove_document(replace(document, tracks=(stacked, document.tracks[1])), late, intensity=1)
+
+
+def test_intensity_zero_is_checked_then_returns_early() -> None:
+    document = PatternDocument("own style", 120, (Track(0, (Step(1, 100, 0),)),))
+    assert groove_document(document, intensity=0) is document
+    assert groove_document(replace(document, length=32), intensity=0.0) is not None
+    for bad in (-0.1, 1.5, float("nan"), True, "1"):
+        with pytest.raises((TypeError, ValueError)):
+            groove_document(document, intensity=bad)
+    with pytest.raises(TypeError):
+        groove_document(document, intensity=0, seed="3")
+    with pytest.raises(TypeError):
+        groove_document(document, "jungle", intensity=0)  # type: ignore[arg-type]
+
+
+def test_a_silent_step_beside_a_trig_is_stacked() -> None:
+    late = GrooveTemplate("late", 0, (4, 0, 0, 0))
+    for steps in ((Step(1, 100, 0), Step(1, 0, 1)), (Step(1, 0, 0), Step(1, 100, 1))):
+        document = PatternDocument("own style", 120, (Track(0, steps),))
+        with pytest.raises(ValueError, match="stacked"):
+            groove_document(document, late, intensity=1)
 
 
 def test_every_template_is_found_as_a_profile() -> None:

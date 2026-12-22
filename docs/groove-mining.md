@@ -169,8 +169,11 @@ few choices that follow a paper. Tune them by ear.
 - A file reached twice counts once. Two *copies* of a file still count twice.
 - The JSON has no field for a source. Reading it rejects unknown keys, text or
   out-of-range values in number fields, and any `basis` line that is not built in.
-- The `--id` is stored. Do not use a pack or track name. `reference.analyze`
-  refuses an id that equals the name of a source file or folder.
+- The `--id` is stored. Do not use a pack or track name. The command and
+  `reference.analyze` refuse an id when it, or a `-break` or `-toploop` id made
+  from it, equals the name of a source file or folder (as given or resolved,
+  links included) or of a loop found in one. Built-in ids are refused too:
+  a learned feel under a style's id could later be applied twice.
 - Over RPC, analysis writes nothing, and saving a template is a separate call.
 - `shareable` needs five loops, and a step then needs two loops behind it.
   That is a floor, not permission: quoting or publishing any mined result

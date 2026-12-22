@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ghostbreak.appdata import resolve_app_data
 from ghostbreak.audition.pattern_render import render_pattern
+from ghostbreak.audition.ratings import is_private_name
 from ghostbreak.contained import LinkedPathError
 from ghostbreak.generator.variations import DEFAULT_VARIATIONS, generate_family, resolve_genre
 from ghostbreak.kits.stored import StoredKit, StoredKitNotFound, find_stored_kit
@@ -437,6 +438,9 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
     store = _store(ctx)
     kits: dict[Any, StoredKit] = {}
     entries: list[BankEntry] = []
+    # Checked once, even when every slot gives its own.
+    bank_groove = p.mapping(params, "groove")
+    bank_choice = None if bank_groove is None else parse_groove(bank_groove, None)
     with _library_errors():
         for index, slot in enumerate(raw):
             if not isinstance(slot, Mapping):
@@ -456,8 +460,10 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
             # Each selection still to come adds at least one more pattern.
             if len(entries) + len(patterns) + len(raw) - index - 1 > BANK_SLOTS:
                 raise invalid_params(too_many)
-            groove = p.mapping(slot if "groove" in slot else params, "groove")
-            choice = None if groove is None else parse_groove(groove, None)
+            choice = bank_choice
+            if "groove" in slot:
+                groove = p.mapping(slot, "groove")
+                choice = None if groove is None else parse_groove(groove, None)
             for item in patterns:
                 document = item.document
                 if choice is not None:
@@ -467,7 +473,8 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
                             seed=choice.seed,
                         )
                     except (TypeError, ValueError) as exc:
-                        raise invalid_params(f"slots[{index}]: {exc}") from None
+                        detail = "the pattern cannot be grooved" if is_private_name(str(exc)) else exc
+                        raise invalid_params(f"slots[{index}]: {detail}") from None
                 entries.append(BankEntry(document, kits[kit_id], item.pattern_id))
     return plan_custom_bank(
         entries,
