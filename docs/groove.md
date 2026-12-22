@@ -2,7 +2,8 @@
 
 One tick is 1/384 of a whole note. At 1X a sixteenth takes 24 ticks at any
 tempo. Positive ticks play late and negative ticks play early. These are
-listening starting points. None of the presets were measured.
+listening starting points. None of the presets were measured. To measure your
+own loops, see [groove mining](groove-mining.md).
 
 | Style | Swing | Kick | Snare | Hat | Perc | Hat/perc jitter |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,6 +48,27 @@ loose = GrooveTemplate("loose", swing=4, push_pull=(0, 1, -1, 0), jitter=2)
 groove_offsets(pattern, seed=37, template=loose)
 groove_offsets(pattern, seed=37, template=get_template("jungle"))
 ```
+
+### Templates with a feel
+
+`GrooveTemplate.feel` is optional and none of the four defaults has one. A
+template that does, mined from your loops or built in for a subgenre, also
+carries timing and accents by step, ghost-note feel, a correlated humanizer
+and a drift across bars. See [groove-mining.md](groove-mining.md).
+
+```python
+from ghostbreak.generator import apply_groove
+from ghostbreak.groove import find_template
+
+shaped, offsets = apply_groove(pattern, seed=37, template=find_template("jungle-chopped"))
+```
+
+`groove_velocities` returns only the new hits. One dB is 127/64 of velocity, so
+−12 dB takes off 24. That is the inverse of the audition renderer, which counts
+one amp VOL step as 1 dB, so an audition plays the measured contour. It is a
+convention: the Octatrack's VOL curve is uncaptured, and both must change once
+it is known. Tracks and steps never change, and
+without a feel neither do velocities.
 
 Documents from `generate_pattern_bank` with groove record the template in
 `groove.template_id`. The key is left out when unset, so earlier documents
