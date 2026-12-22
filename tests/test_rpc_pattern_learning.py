@@ -79,6 +79,15 @@ LIBRARY_METHODS = {
     "banks.preview_plan",
     "banks.build",
 }
+GROOVE_METHODS = {
+    "reference.analyze",
+    "groove.list",
+    "groove.get",
+    "groove.save",
+    "groove.delete",
+    "groove.apply",
+    "groove.match_kits",
+}
 
 
 @pytest.fixture()
@@ -149,7 +158,7 @@ class TestMethodTable:
     def test_new_methods_registered_and_legacy_kept(self) -> None:
         assert NEW_METHODS <= set(METHODS)
         assert LEGACY_METHODS <= set(METHODS)
-        assert set(METHODS) == NEW_METHODS | LEGACY_METHODS | LIBRARY_METHODS
+        assert set(METHODS) == NEW_METHODS | LEGACY_METHODS | LIBRARY_METHODS | GROOVE_METHODS
 
     def test_targets_are_public_python_functions(self) -> None:
         assert METHODS["rating.pair"].target is render_matched_pair

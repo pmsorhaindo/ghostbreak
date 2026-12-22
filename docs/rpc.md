@@ -40,6 +40,10 @@ four application codes from the JSON-RPC server range, listed under
   leads out of the library is refused.
 - The test card (`--test-card`, then `$GHOSTBREAK_TEST_CARD`) is a server
   setting with no default. `banks.build` writes only within it.
+- `reference.analyze` takes private paths as params and never gives one back:
+  results, errors, stored templates and log records hold numbers and the chosen
+  id. `groove.save` and `groove.delete` write the learned templates in
+  `data/private/groove/templates.json` (git-ignored) and nowhere else.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
   Path-like strings and audio filenames (`audition.ratings.is_private_name`)
@@ -55,7 +59,7 @@ Each method calls one public Python function and only converts JSON.
 | Method | Python function | Params | Result |
 | --- | --- | --- | --- |
 | `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit` or `kit_id`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`), `fill_active`, `fill_last_bar` | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version`, `fill_active`, `fill_last_bar`, `kit_id` |
-| `generate.bank` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed` (0), `count` (16), `styles`, `groove` (`{seed, intensity}`) | `count`, `patterns` (PatternDocument v1 objects) |
+| `generate.bank` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed` (0), `count` (16), `styles`, `groove` (`{seed, intensity, template}`, [below](#groove-templates-108)) | `count`, `patterns` (PatternDocument v1 objects) |
 | `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
 | `kit.layout` | `ghostbreak.project.kitlayout.plan_layout` (`compare_layouts` for `"compare"`) | `kits`, optional `layout` (`"one-slot-per-hit"`), `slot_type`, `guard_frames`, `max_slices`, `flex_ram_budget_mb`, `flex_ram_margin` | a `ghostbreak.kit-layout` plan, or a `ghostbreak.kit-layout-comparison` |
 | `kit.chain_preview` | `ghostbreak.audition.chain_preview.render_chain_preview` | optional `kit`, `bits` (16), `guard_frames` (0), `zero_cross_window` (0) | a `ghostbreak.slice-playback` document |
@@ -71,6 +75,7 @@ Each method calls one public Python function and only converts JSON.
 | `process.commit` | `ghostbreak.samples.recipe_preview.commit_recipe` | `source`, `audio_pool`, optional `recipe`, `bit_depth`, `container`, `dither_seed` | one imported pool file with `ProcessingRecord` provenance |
 | `kits.*` | see [Stored kits](#stored-kits-147-148) | | |
 | `patterns.*`, `combo.*`, `banks.*` | see [Pattern library](#pattern-library-149-150) | | |
+| `reference.analyze`, `groove.*` | see [Groove templates](#groove-templates-108) | | |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
@@ -429,7 +434,7 @@ optional):
 | `seed` | integer | `0` | Bank seed. |
 | `count` | integer 1 to 16 | `8` | Candidates. |
 | `styles` | list of styles | all | Cycled in order, as `generate.bank`. |
-| `groove` | `{seed, intensity}` or `null` | `{"intensity": 0.5}` | Micro-timing, as `generate.bank` but audible by default. `intensity` 0 gives `generate.bank`'s patterns. |
+| `groove` | `{seed, intensity, template}` or `null` | `{"intensity": 0.5}` | Micro-timing, as `generate.bank` but audible by default. `intensity` 0 gives `generate.bank`'s patterns. |
 | `rank` | boolean | `true` | Rank by the current preferences when there are any. |
 | `preview` | `{kit, tempo, scale}` or `null` | `null` | Render every candidate as `pattern.render` does and attach the result. Every key is optional. |
 
@@ -606,19 +611,23 @@ Behaviour is described in [pattern-library.md](pattern-library.md).
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `patterns.generate_family` | `genre`, optional `subgenre`, `seed` (0), `count` (4, from 2 to 8), `name`, `bpm`, `groove_intensity` (0), `save` (true) | `saved`, `family`, `patterns` (PatternDocuments in bank order) |
+| `patterns.generate_family` | `genre`, optional `subgenre`, `seed` (0), `count` (4, from 2 to 8), `name`, `bpm`, `groove_intensity` (0), `groove_template`, `save` (true) | `saved`, `family`, `patterns` (PatternDocuments in bank order) |
 | `patterns.list` | optional `group` (`"family"` or `"flat"`), `genre`, `subgenre`, `family_id`, `kit_id`, `min_rating`, `sort` (`"newest"`, `"name"`, `"rating"`) | `total`, `unreadable`, then `families` and `ungrouped`, or `patterns` |
 | `patterns.get` | `pattern_id` | metadata, `rating`, `pattern` |
 | `patterns.delete` | `pattern_id` or `family_id` | `deleted` ids, `count` |
 | `patterns.audition` | `pattern_id`, optional `kit_id` or `kit`, `tempo`, `scale`, `fill_active`, `fill_last_bar` | as `pattern.render`, plus `name` |
 | `combo.rate` | `pattern_id`, `kit_id`, any of `pattern_rating`, `kit_rating`, `combo_rating` (1 to 5), optional `notes` | `recorded`, then `pattern`, `kit` and `combo` statistics |
 | `combo.ratings` | optional `pattern_id`, `kit_id` | `total`, `corrupt_count`, `patterns`, `kits`, `combos`, best first |
-| `banks.preview_plan` | `slots`, optional `kit_id`, `bpm`, `micro_timing` (false), `flex_ram_budget_mb` (64) | the plan: `ready`, `slots`, `flex_slots`, `flex_ram`, `issues` |
+| `banks.preview_plan` | `slots`, optional `kit_id`, `groove`, `bpm`, `micro_timing` (false), `flex_ram_budget_mb` (64) | the plan: `ready`, `slots`, `flex_slots`, `flex_ram`, `issues` |
 | `banks.build` | as above, plus `set_name`, `project_name`, optional `card`, `os_version` | `set_dir`, `project_dir`, `samples`, `bank_checksum`, `preflight`, `plan` |
 
 A slot is `{"pattern_id": id}` or `{"family_id": id}`, which adds the whole
 family. A request holds at most 16 slots and 16 patterns. Either kind may carry
-its own `kit_id`; otherwise the top-level one applies.
+its own `kit_id` and `groove`; otherwise the top-level one applies, and
+`"groove": null` opts a slot out. A bank groove is applied to a copy: the plan
+still names the stored pattern, and each slot's `groove` says what it plays with.
+A stored `template_id` that is a path or audio file name (only an older version
+could record one) is shown as `null`.
 With `kit_id` set, `patterns.list` sorts and filters by the combination's rating
 instead of the pattern's own.
 
@@ -635,6 +644,71 @@ parent folder is manual ([run sheet](full-bank-run-sheet.md#custom-banks)).
 An unknown kit is `-32005`, an unknown pattern or family is `-32006`, and a
 library that cannot be read or written, or is reached through a link, is
 `-32004`.
+
+## Groove templates (#108)
+
+A groove template is a style (`DnB`, `jungle`, `house`, `groovier techno`), one of
+the 13 built-in subgenres, or one learned from your own loops.
+[groove-mining.md](groove-mining.md) explains what is measured and
+[groove.md](groove.md) what is written.
+
+Wherever a method takes `groove`, it is `{template, intensity, seed}`:
+
+- `template` is an id from `groove.list`. Left out or `null`, each pattern uses
+  its own style. Built-in ids win over learned ones, and no learned template
+  can take a built-in id.
+- `intensity` is 0 to 1. At 0 the output is exactly what it is without a groove.
+  `generate.bank` defaults to 0 and `generate.candidates` to 0.5. Everywhere
+  else, and in `generate.bank` when a template is named, it is required.
+- `seed` defaults to the seed of the bank or of the stored pattern.
+
+`patterns.generate_family` has the same settings as `groove_intensity` and
+`groove_template`. In `banks.*`, `micro_timing` still decides whether offsets are
+written; without it only the dynamics are.
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `reference.analyze` | `paths` (1 to 64 absolute WAV/AIFF files or folders), optional `id` (`"reference"`), `kind` (`"auto"`, `"break"`, `"toploop"`), `style`, `bpm`, `min_fit` (0.6), `limit` (64 files, up to 512) | `profiles`, `loops` (numbers per loop), `skipped` counts by reason |
+| `groove.list` | optional `style` | `templates` (summaries), `learned_readable` |
+| `groove.get` | `template` | a summary plus `profile` |
+| `groove.save` | `profile` from `reference.analyze`, optional `replace` (false) | `saved`, `replaced`, the summary |
+| `groove.delete` | `template` | `deleted`, `template` |
+| `groove.apply` | `pattern` or `pattern_id`, `groove`, optional `save` (false) | `saved`, `grooved`, `pattern` (a grooved copy, or the pattern itself at intensity 0) |
+| `groove.match_kits` | `template` (one with a texture), `pattern` or `pattern_id`, `kit_ids` (1 to 16), optional `tempo` | `kits` (`kit_id`, `name`, `distance`), nearest texture first |
+
+A summary has `id`, `source` (`style`, `subgenre`, `learned` or `analyzed`),
+`origin` (`mined`, or `design` for the unmeasured built-ins), `kind`, `style`,
+`bpm`, `loops`, `hits`, `swing`, `has_feel`, `has_texture` and `shareable`.
+
+`reference.analyze` only reads, and it blocks the sidecar while it measures. When
+it finds both breaks and top loops it returns three profiles: `<id>-break`,
+`<id>-toploop` and the two layered as `<id>`. Each of those ids that equals the
+name of a source file or folder, as given or resolved, or of a file found in
+one, is refused, as is a built-in id.
+
+`groove.save` accepts mined profiles only, rejects any unknown field or stray
+text, and refuses the id of a built-in. `shareable` is a floor of five loops, not
+permission to publish.
+
+`groove.apply` takes a pattern on the grid or with a style's own timing. One that
+already carries dynamics or hand-set offsets is `-32602`, also as a bank slot. A
+pattern from `generate.bank` or `generate.candidates` records its place in the
+bank as `meta.bank_generation` (`styles`, `count`, `index`), so one from any style
+sequence can be grooved again. The record is checked by regenerating the bank,
+never trusted: hits that differ from what it names are refused all the same. A
+saved copy leaves its family, so the family keeps its size, and never replaces a
+record the library already holds: that record comes back instead. At intensity 0
+nothing changes, so nothing is written whatever `save` says, and `grooved` and
+`saved` are false.
+
+A pattern given inline to `groove.apply` or `groove.match_kits` is `-32602` when
+any key or string in it, metadata included, is a path or audio file name. The
+error does not say which. `groove.match_kits` names no sample either: a kit whose
+samples cannot be read or decoded is `-32004` with only its place in `kit_ids`,
+and a kit name that is a path or file name comes back as the kit id.
+
+Errors: `-32602` for bad params and unknown templates, `-32004` when a source or
+the learned templates cannot be read or written, and `-32005` / `-32006` as above.
 
 ## Golden fixtures
 

@@ -16,7 +16,9 @@ This fills B01–B08 and C01–C08 in `<card-folder>/FILLED/BREAKS`.
 Bank and pattern numbers run from 1 to 16. Both options accept comma
 lists and inclusive ranges. Omit `--patterns` to replace all 16 patterns
 in each chosen bank. Use `--index` for a non-default index. Keep the
-set, index, audio and reports private.
+set, index, audio and reports private. `--groove`, `--groove-seed`,
+`--groove-template` and `--micro-timing` put the hits off the grid
+([groove.md](groove.md#writing-it-to-a-bank)).
 
 The Python entry point is `ghostbreak.project.existing.write_existing`.
 Pass `card_folder, source, dest_set, rows, source_pool` followed by

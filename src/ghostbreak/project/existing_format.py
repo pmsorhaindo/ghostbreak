@@ -10,9 +10,9 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ghostbreak.generator import Break, groove_offsets
+from ghostbreak.generator import Break, GrooveTemplate
 from ghostbreak.project import bank
-from ghostbreak.project.bankwrite import _check_groove, _check_micro_timing
+from ghostbreak.project.bankwrite import _check_groove, _check_micro_timing, _groove_breaks
 from ghostbreak.project.card import _break_bank
 from ghostbreak.project.checksum import store_checksum, stored_checksum
 from ghostbreak.project.project_text import FlexSlot, _check_slots, _sample
@@ -251,22 +251,23 @@ def shared_defaults(
 def fill_bank(
     original: bytes, patterns: Sequence[int], breaks: Sequence[Break],
     track_slots: Mapping[int, int], *, bars: int = 4,
-    groove: float = 0.0, groove_seed: int | None = None, micro_timing: bool = False,
+    groove: float = 0.0, groove_seed: int | None = None,
+    groove_template: GrooveTemplate | None = None, micro_timing: bool = False,
 ) -> bytes:
     _check_groove(bars, groove)
     _check_micro_timing(groove, micro_timing)
     if len(patterns) != len(breaks):
         raise ValueError("expected one break per selected pattern")
-    micro = None
+    hits, micro = [p.hits for p in breaks], None
     if bars == 4:
         # write_existing supplies the bank seed. Standalone breaks carry no seed.
         timing_seed = 0 if groove_seed is None else groove_seed
-        micro = [
-            groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=number - 1)
-            for number, p in zip(patterns, breaks, strict=True)
-        ]
+        hits, micro = _groove_breaks(
+            breaks, (number - 1 for number in patterns), seed=timing_seed, intensity=groove,
+            template=groove_template,
+        )
     # The scratch bank's tempo is never copied.
-    generated = _break_bank(120, (p.hits for p in breaks), track_slots, bars=bars, micro=micro,
+    generated = _break_bank(120, hits, track_slots, bars=bars, micro=micro,
         micro_timing=micro_timing,
     )
     result = bytearray(original)

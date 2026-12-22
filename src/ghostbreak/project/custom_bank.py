@@ -13,7 +13,9 @@ What reaches the bank file is limited to bytes the project already writes:
   plain trigs and ``FILL`` trigs are left out, and the plan warns about both.
 * **One kit is the Part default.** Other kits are reached by Flex sample locks
   (record index 31), because pattern-to-Part switching is unverified (#6).
-* **Micro-timing is off** unless asked for (#19).
+* **Micro-timing is off** unless asked for (#19). With it on, an early trig on
+  step 1 or a late one on step 64 blocks the plan, whatever made the pattern:
+  neither is verified on hardware (docs/groove.md).
 * **Nothing is padded.** Samples are imported without a recipe, so
   ``pad_leading`` stays off (docs/padding-policy.md).
 """
@@ -27,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from ghostbreak.audition.ratings import is_private_name
 from ghostbreak.kits.stored import StoredKit
 from ghostbreak.project.bank import LENGTH_64, seal_bank
 from ghostbreak.project.bankwrite import MODWERK_OS_VERSION
@@ -65,6 +68,7 @@ class Pattern(Protocol):
 
     length: int
     bpm_hint: int
+    groove: Any
     meta: Mapping[str, Any]
     tracks: Sequence[Any]
 
@@ -80,6 +84,8 @@ class BankEntry:
 
     pattern: Pattern
     kit: StoredKit
+    pattern_id: str | None = None
+    """The library id, when ``pattern`` is a grooved copy of the stored one."""
 
 
 @dataclass(frozen=True)
@@ -132,11 +138,12 @@ class CustomBankPlan:
             slots.append(
                 {
                     "slot": slot_name(index),
-                    "pattern_id": entry.pattern.id,
-                    "name": meta.get("name"),
-                    "family_id": meta.get("family_id"),
-                    "variation_label": meta.get("variation_label"),
+                    "pattern_id": _library_id(entry),
+                    "name": _text(meta.get("name")),
+                    "family_id": _text(meta.get("family_id")),
+                    "variation_label": _text(meta.get("variation_label")),
                     "bpm_hint": entry.pattern.bpm_hint,
+                    "groove": _groove_summary(entry.pattern),
                     "kit_id": entry.kit.kit_id,
                     "kit_name": entry.kit.name,
                     "trigs_written": len(_bank_hits(entry)),
@@ -205,7 +212,7 @@ def _family_passes(block: Sequence[BankEntry]) -> list[BankEntry]:
     kits: dict[str, set[str]] = {}
     kit_rank: dict[str, int] = {}
     for entry in block:
-        kits.setdefault(entry.pattern.id, set()).add(entry.kit.kit_id)
+        kits.setdefault(_library_id(entry), set()).add(entry.kit.kit_id)
         kit_rank.setdefault(entry.kit.kit_id, len(kit_rank))
     by_kit = any(len(used) > 1 for used in kits.values())
     seen: Counter[tuple[str, str]] = Counter()
@@ -213,11 +220,17 @@ def _family_passes(block: Sequence[BankEntry]) -> list[BankEntry]:
     for entry in block:
         order = entry.pattern.meta.get("bank_order_hint")
         order = order if isinstance(order, int) else 0
-        pair = (entry.pattern.id, entry.kit.kit_id)
+        pair = (_library_id(entry), entry.kit.kit_id)
         rank = kit_rank[entry.kit.kit_id] if by_kit else 0
         keyed.append(((rank, seen[pair], order), entry))
         seen[pair] += 1
     return [entry for _, entry in sorted(keyed, key=lambda item: item[0])]
+
+
+def _library_id(entry: BankEntry) -> str:
+    """The stored pattern's id. A grooved copy's own id changes with the groove."""
+
+    return entry.pattern_id or entry.pattern.id
 
 
 def plan_custom_bank(
@@ -256,6 +269,17 @@ def plan_custom_bank(
     for index, entry in enumerate(ordered):
         for code, message in _blockers(entry):
             report("error", code, message, [slot_name(index)])
+    if micro_timing:
+        outward = where(lambda e: _outward_edges(e))
+        if outward:
+            report(
+                "error",
+                "micro-timing-edges",
+                f"step 1 cannot play early and step {LENGTH_64} cannot play late; their "
+                "encoding is unverified on hardware. Move those offsets or leave "
+                "micro_timing off",
+                outward,
+            )
 
     conditional = where(
         lambda e: any(s.trig_condition in (FILL, NOT_FILL) for _, s in _steps(e.pattern))
@@ -347,7 +371,7 @@ def write_custom_bank(
     defaults = {track: slot for track, slot in defaults.items() if track in used}
 
     def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
-        micro = [entry.pattern.offsets() for entry in plan.entries]
+        micro = [_written_offsets(entry) for entry in plan.entries]
         bank = bytearray(
             _break_bank(plan.bpm, hits, defaults, micro=micro, micro_timing=plan.micro_timing)
         )
@@ -377,6 +401,50 @@ def write_custom_bank(
 
 def _steps(pattern: Pattern) -> list[tuple[int, Any]]:
     return [(track.index, step) for track in pattern.tracks for step in track.steps]
+
+
+def _text(value: Any) -> str | None:
+    """Free-form display metadata as the string it should be, or ``None``."""
+
+    return value if isinstance(value, str) else None
+
+
+def _groove_summary(pattern: Pattern) -> dict[str, Any] | None:
+    groove = pattern.groove
+    if groove.source == "none":
+        return None
+    # A stored pattern may predate the id rules, so a path-like id is never shown.
+    template = None if is_private_name(groove.template_id) else groove.template_id
+    return {"template": template, "intensity": groove.intensity, "seed": groove.seed}
+
+
+def _written_offsets(entry: BankEntry) -> dict[tuple[int, int], int]:
+    """The pattern's offsets on the trigs the bank will hold, and no others.
+
+    Plan and writer both use this, so a trig left out of the bank (an unvoiced
+    track, a FILL-only trig) can neither block a plan nor fail a build.
+    """
+
+    written = {(hit.track, hit.step) for hit in _bank_hits(entry)}
+    return {key: ticks for key, ticks in entry.pattern.offsets().items() if key in written}
+
+
+def _outward_edges(entry: BankEntry) -> bool:
+    """Whether a written trig is early on step 1 or late on the last step.
+
+    Generated grooves never do this, but a stored pattern can hold any offsets,
+    so the plan checks what would reach the bank whatever made the pattern.
+    """
+
+    last = entry.pattern.length
+    try:
+        offsets = _written_offsets(entry)
+    except ValueError:  # Stacked trigs that disagree, already a blocker.
+        return False
+    return any(
+        (step == 1 and ticks < 0) or (step == last and ticks > 0)
+        for (_, step), ticks in offsets.items()
+    )
 
 
 def _tracks(pattern: Pattern) -> set[int]:

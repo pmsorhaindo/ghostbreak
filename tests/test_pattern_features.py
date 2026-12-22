@@ -388,7 +388,8 @@ def test_corpus_is_deterministic_and_synthetic() -> None:
     finally:
         pf.synthetic_corpus.cache_clear()
     assert [d.id for d in again] == [d.id for d in corpus]
-    assert all(not d.meta for d in corpus)
+    # Generated patterns record only their place in the bank; nothing is named.
+    assert all(set(d.meta) <= {"bank_generation"} for d in corpus)
     assert {d.provenance.generator for d in corpus} <= {"generate_bank", None}
     assert len({d.id for d in corpus}) > 600
 

@@ -13,7 +13,15 @@
     },
     "id": "456683ee684bfc13961c463400439178f733e49e3b6aba3dbac510e9c4bf6d84",
     "length": 64,
-    "meta": {},
+    "meta": {
+     "bank_generation": {
+      "count": 2,
+      "index": 0,
+      "styles": [
+       "jungle"
+      ]
+     }
+    },
     "provenance": {
      "generator": "generate_bank",
      "parent_id": null,
@@ -1003,7 +1011,15 @@
     },
     "id": "717f5c5b2393714e8e1997db6f43eca994808e2e8098efc403b7b98ce96b9ac9",
     "length": 64,
-    "meta": {},
+    "meta": {
+     "bank_generation": {
+      "count": 2,
+      "index": 1,
+      "styles": [
+       "jungle"
+      ]
+     }
+    },
     "provenance": {
      "generator": "generate_bank",
      "parent_id": null,

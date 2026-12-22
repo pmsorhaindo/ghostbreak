@@ -23,8 +23,15 @@ Use `find_template("dnb-liquid")` for a built-in. `apply_groove(pattern, seed=â€
 template=â€¦)` does the same for one `Break` and returns the pattern with new
 velocities plus its tick offsets.
 
-The bank writers and the RPC methods still use the four style defaults. They do
-not take a template yet.
+The bank writers, variation families and stored patterns take the same templates
+([groove.md](groove.md#writing-it-to-a-bank)), as do the
+[RPC methods](rpc.md#groove-templates-108). On the command line, mined ids are
+looked up in `data/private/groove/templates.json`:
+
+```sh
+ghostbreak-banks "<card-folder>" --set MINE --project BREAKS --pool "<pool>" --seed 39 \
+  --groove 0.7 --groove-template "my jungle" --micro-timing
+```
 
 ## What it assumes about a loop
 
@@ -71,7 +78,10 @@ under it. `role_by_step` overrides a label.
 Texture (`measure_texture`) is level-independent: air and high-shelf tilt,
 crest, transient sharpness, noise floor, tail level and density, side/mid
 width and correlation. `TextureProfile.distance` ranks a render or a kit
-against a mined texture. Texture does not change generated patterns.
+against a mined texture. Texture is a property of sound, so it does not move a
+trig or change a sample. It chooses the kit: `ghostbreak.groove.match.rank_kits`
+(`groove.match_kits` over RPC) renders a pattern on each stored kit and puts the
+nearest first. Subgenre templates have no texture, because nobody measured one.
 
 ## Accuracy
 
@@ -159,7 +169,12 @@ few choices that follow a paper. Tune them by ear.
 - A file reached twice counts once. Two *copies* of a file still count twice.
 - The JSON has no field for a source. Reading it rejects unknown keys, text or
   out-of-range values in number fields, and any `basis` line that is not built in.
-- The `--id` is stored. Do not use a pack or track name.
+- The `--id` is stored. Do not use a pack or track name. The command and
+  `reference.analyze` refuse an id when it, or a `-break` or `-toploop` id made
+  from it, equals the name of a source file or folder (as given or resolved,
+  links included) or of a loop found in one. Built-in ids are refused too:
+  a learned feel under a style's id could later be applied twice.
+- Over RPC, analysis writes nothing, and saving a template is a separate call.
 - `shareable` needs five loops, and a step then needs two loops behind it.
   That is a floor, not permission: quoting or publishing any mined result
   waits for Michael's approval (#26).

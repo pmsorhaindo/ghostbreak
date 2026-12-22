@@ -35,6 +35,11 @@ Genres are `dnb`, `jungle`, `techno` and `house`, with the subgenre names of the
 kit taxonomy (#147). Every pattern has a fill in bar 4: `snare-roll`,
 `perc-rush`, `kick-dropout` or `break-chop`.
 
+`groove_intensity` and `groove_template` give the whole family one
+[groove](groove.md), for example `dnb-liquid`. The template is part of the family
+id, so the same family with another groove is a separate family. `groove.apply`
+makes a grooved copy of one stored pattern instead.
+
 ## App-data folder
 
 `--app-data`, then `$GHOSTBREAK_APP_DATA`, then the per-user data folder
@@ -59,6 +64,9 @@ keeps its ratings in the log.
 Up to 16 patterns, each with its own kit, become bank A of a **new** set. A
 family stays adjacent, in family order, at the place of its first chosen member.
 A family chosen on two kits plays through once per kit, first-chosen kit first.
+
+A bank can also put a [groove template](rpc.md#groove-templates-108) on patterns
+stored on the grid, for all slots or slot by slot. The stored patterns do not change.
 
 Over RPC the set goes to the server's `--test-card` folder and nowhere else.
 

@@ -6,6 +6,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from ghostbreak.audition.ratings import is_private_name
 from ghostbreak.rpc.errors import invalid_params
 
 
@@ -17,7 +18,9 @@ def take(params: Mapping[str, Any], required: set[str], optional: set[str]) -> N
         raise invalid_params(f"missing params {sorted(missing)}")
     unknown = set(params) - required - optional
     if unknown:
-        raise invalid_params(f"unknown params {sorted(unknown)}")
+        # A misplaced value may be a private path.
+        names = sorted({"<redacted>" if is_private_name(name) else name for name in unknown})
+        raise invalid_params(f"unknown params {names}")
 
 
 def integer(

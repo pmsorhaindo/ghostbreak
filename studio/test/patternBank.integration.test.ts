@@ -10,7 +10,7 @@ import { StudioApi } from "../src/renderer/api";
 import { auditionParams } from "../src/renderer/patternAudition";
 import { PatternBankApi } from "../src/renderer/patternBankApi";
 import { BankDraft } from "../src/renderer/patternBankModel";
-import type { StoredKitSummary, StoredPatternSummary } from "../src/shared/patternBankWire";
+import type { BankPlan, StoredKitSummary, StoredPatternSummary } from "../src/shared/patternBankWire";
 import type { ProcessPreviewResult } from "../src/shared/wire";
 import { FakeLibrary, storedFamily, storedKit } from "./helpers/fakeLibrary";
 import { realSidecarCommand } from "./helpers/sidecar";
@@ -124,6 +124,15 @@ suite("pattern library against the real sidecar", () => {
     await same("patterns.audition", pair, fakePair);
     // One slot on one kit reports only the FILL warning, whose shape stands for every issue.
     await same("banks.preview_plan", { slots: [pair] }, { slots: [fakePair] });
+    // A grooved slot reports its groove; the plain one above reports null.
+    const groove = { template: "dnb-liquid", intensity: 0.5, seed: 7 };
+    await same("banks.preview_plan", { slots: [{ ...pair, groove }] }, { slots: [{ ...fakePair, groove }] });
+    await same("banks.preview_plan", { slots: [pair], groove }, { slots: [fakePair], groove });
+    const grooved = await client.call<BankPlan>("banks.preview_plan", { slots: [pair], groove });
+    expect(grooved.slots[0]!.groove).toEqual(groove);
+    expect(grooved.slots[0]!.pattern_id).toBe(pair.pattern_id);
+    expect((await client.call<BankPlan>("banks.preview_plan", { slots: [{ ...pair, groove: null }], groove })).slots[0]!.groove).toBeNull();
+    expect((await api.previewBank({ slots: [pair] })).slots[0]!.groove).toBeNull();
     const page = { limit: 500, offset: 0 };
     await same("kits.list", page, page);
     expect(other.kit_id).not.toBe(real.kit_id);

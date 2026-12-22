@@ -21,11 +21,12 @@ from ghostbreak.generator import (
 )
 from ghostbreak.groove import (
     SUBGENRES, LoopAnalysisError, analyze_loop, analyze_toploop, find_template, is_toploop,
-    layer_toploop, measure_texture, pool_loops, pool_textures, read_pool, subgenres_for,
+    build_profiles, layer_toploop, measure_texture, pool_loops, pool_textures, read_pool, subgenres_for,
     summarise_toploop, write_pool,
 )
 from ghostbreak.groove.analyzer import detect_onsets, swing_ratio, swing_ticks, tick_ms
 from ghostbreak.groove.cli import main as mine_main
+from ghostbreak.groove.mining import SourceNameError, check_anonymous, source_names
 from ghostbreak.groove.private import private_root
 from ghostbreak.groove.templates import profile_from_dict, profile_to_dict
 from ghostbreak.model.generate import generate_pattern_bank
@@ -802,9 +803,13 @@ def test_subgenres_shape_generated_patterns(name) -> None:
     )
 
 
-def test_find_template_prefers_the_pool(mined) -> None:
+def test_built_in_templates_win_over_the_pool(mined) -> None:
+    # An older pool could hold a learned template under a built-in id. It is never used.
     own = replace(mined, template=replace(mined.template, id="dnb-liquid"))
-    assert find_template("dnb-liquid", {"dnb-liquid": own}) is own.template
+    assert find_template("dnb-liquid", {"dnb-liquid": own}) is SUBGENRES["dnb-liquid"].template
+    styled = replace(mined, template=replace(mined.template, id="DnB"))
+    assert find_template("DnB", {"DnB": styled}).feel is None
+    assert find_template("my feel", {"my feel": mined}) is mined.template
     assert find_template("dnb-liquid") is SUBGENRES["dnb-liquid"].template
     with pytest.raises(ValueError, match="unknown groove template"):
         find_template("nope")
@@ -855,9 +860,9 @@ def test_cli_mines_a_folder_without_leaking_names(
             assert secret not in text
 
     # A second run adds to the pool and replaces its own id.
-    args = [str(loops / "tops"), "--id", "tops", "--output", str(output), "--kind", "toploop"]
+    args = [str(loops / "tops"), "--id", "shaker feel", "--output", str(output), "--kind", "toploop"]
     assert mine_main(args) == 0 and mine_main(args) == 0
-    assert set(read_pool(output)) == {*pool, "tops"}
+    assert set(read_pool(output)) == {*pool, "shaker feel"}
     pattern = generate_pattern_bank(
         3, 1, ["DnB"], groove_intensity=1.0,
         groove_template=find_template("my feel", read_pool(output)),
@@ -884,6 +889,40 @@ def test_cli_refuses_unsafe_or_empty_runs(
         assert mine_main(args) == 2
     assert "Secret" not in capsys.readouterr().err
     assert not private.exists() and not inside.exists()
+
+
+def test_cli_refuses_ids_that_repeat_a_source(
+    tmp_path: Path, private: Path, loops: Path, capsys
+) -> None:
+    output = private / "groove" / "pool.json"
+    alias = tmp_path / "Hidden Alias"
+    alias.symlink_to(loops, target_is_directory=True)
+    audio = render_hits(planted_break(), 172, 4, seed=5)
+    write_pcm_wav(loops / "Mine-break.wav", np.rint(audio / np.abs(audio).max() * 30_000).astype(np.int16), SR)
+    for folder, template_id in (
+        (loops, "Mine"),  # Its -break id is that file's name.
+        (alias, "Hidden Alias"),
+        (loops, "tops"),
+        (loops, "zz shaker 172 BPM"),
+        (loops, "DnB"),
+        (loops, "jungle-chopped"),
+    ):
+        assert mine_main([str(folder), "--id", template_id, "--output", str(output)]) == 2
+        printed = capsys.readouterr()
+        for secret in ("Secret", "Mine", "Alias", "zz_", str(tmp_path)):
+            assert secret not in printed.err + printed.out
+    assert not output.exists()
+
+
+def test_every_built_id_is_checked() -> None:
+    names = source_names([Path("/Volumes/Pack/Secret-toploop.wav")])
+    with pytest.raises(SourceNameError):
+        build_profiles("Secret", {"break": [], "toploop": []}, None, sources=names)
+    with pytest.raises(SourceNameError):
+        check_anonymous(["secret toploop"], names)
+    assert build_profiles("Other", {"break": [], "toploop": []}, None, sources=names) == []
+    with pytest.raises(ValueError, match="built-in"):
+        pool_loops("DnB", [])
 
 
 def _unsafe_outputs(checkout: Path, outside: Path) -> dict[str, Path]:

@@ -22,10 +22,13 @@ from ghostbreak.generator.groove import (
     GrooveFeel, GrooveTemplate,
 )
 from ghostbreak.groove.analyzer import MAX_TICKS, ROLES, TICKS_PER_STEP, LoopAnalysis
-from ghostbreak.groove.private import private_json
+from ghostbreak.groove.private import private_json, private_root
 from ghostbreak.groove.texture import TEXTURE_FIELDS, LoopTexture
 
 POOL_SCHEMA = "ghostbreak.groove-pool.v1"
+POOL_FILE = Path("groove", "templates.json")
+"""The learned templates, relative to the private root."""
+
 KINDS = ("break", "toploop", "hybrid")
 ORIGINS = ("mined", "design")
 SHAREABLE_LOOPS = 5
@@ -144,6 +147,19 @@ def _check_id(value: object) -> None:
         raise ValueError("id must be 1-64 letters, digits, spaces, hyphens or underscores")
 
 
+def check_learned_id(value: object) -> None:
+    """Refuse an id for a learned template that a built-in template already has.
+
+    A document records only the template's id. Were a learned feel allowed a
+    style's id, nothing could tell its shaped velocities from untouched ones,
+    and they could be shaped twice. Built-ins therefore always win a lookup.
+    """
+
+    _check_id(value)
+    if value in BUILTIN_TEMPLATES or value in SUBGENRES:
+        raise ValueError("a built-in template has this id; choose another")
+
+
 # Pooling
 
 
@@ -163,7 +179,7 @@ def pool_loops(
     Accents and ghosts are in dB against the track's loudest step.
     """
 
-    _check_id(template_id)
+    check_learned_id(template_id)
     if not analyses:
         raise ValueError("pool at least one loop")
     support = 2 if len(analyses) >= SHAREABLE_LOOPS else 1
@@ -264,6 +280,8 @@ def layer_toploop(template_id: str, base: GrooveProfile, top: GrooveProfile) -> 
         template_id, low.swing, join(low.push_pull, high.push_pull), high.jitter, feel
     )
     origin = "mined" if "mined" in (base.origin, top.origin) else "design"
+    if origin == "mined":
+        check_learned_id(template_id)
     # A pool is only as anonymous as its smaller mined half.
     counts = [p.loops for p in (base, top) if p.origin == "mined"]
     return GrooveProfile(
@@ -652,14 +670,48 @@ def subgenres_for(style: str) -> tuple[GrooveProfile, ...]:
     return tuple(profile for profile in SUBGENRES.values() if profile.style == style)
 
 
+def style_profiles() -> dict[str, GrooveProfile]:
+    """The four style defaults as profiles, so every template can be listed alike."""
+
+    return {
+        style: GrooveProfile(template, kind="hybrid", origin="design", style=style)
+        for style, template in BUILTIN_TEMPLATES.items()
+    }
+
+
+def find_profile(
+    template_id: str, pool: Mapping[str, GrooveProfile] | None = None
+) -> GrooveProfile:
+    """Look an id up in the subgenres, then the style defaults, then ``pool``.
+
+    Built-ins win, so a learned template saved under a built-in id by an older
+    version is never used in its place (see :func:`check_learned_id`). The
+    message for a malformed id does not repeat it: it may be a private path.
+    """
+
+    _check_id(template_id)
+    for profiles in (SUBGENRES, style_profiles(), pool or {}):
+        if template_id in profiles:
+            return profiles[template_id]
+    raise ValueError(f"unknown groove template: {template_id}")
+
+
 def find_template(
     template_id: str, pool: Mapping[str, GrooveProfile] | None = None
 ) -> GrooveTemplate:
-    """Look an id up in ``pool``, then the subgenres, then the style defaults."""
+    """The template of :func:`find_profile`."""
 
-    for profiles in (pool or {}, SUBGENRES):
-        if template_id in profiles:
-            return profiles[template_id].template
-    if template_id in BUILTIN_TEMPLATES:
-        return BUILTIN_TEMPLATES[template_id]
-    raise ValueError(f"unknown groove template: {template_id}")
+    return find_profile(template_id, pool).template
+
+
+def private_pool_path() -> Path:
+    """Where learned templates live: ``data/private/groove/templates.json``."""
+
+    return private_json(private_root() / POOL_FILE)
+
+
+def read_private_pool() -> dict[str, GrooveProfile]:
+    """Read the learned templates. Empty when nothing was mined yet."""
+
+    path = private_pool_path()
+    return read_pool(path) if path.exists() else {}

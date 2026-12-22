@@ -19,7 +19,7 @@ import json
 import random
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from ghostbreak.generator.fills import (
@@ -32,7 +32,7 @@ from ghostbreak.generator.fills import (
     Hits,
     add_fill,
 )
-from ghostbreak.generator.groove import get_template, groove_offsets
+from ghostbreak.generator.groove import GrooveTemplate, apply_groove, get_template
 from ghostbreak.generator.patterns import Break
 from ghostbreak.model.pattern_doc import Groove, PatternDocument, Provenance, Track
 from ghostbreak.project.breakbeat import Hit
@@ -220,12 +220,16 @@ def generate_family(
     name: str | None = None,
     bpm: int | None = None,
     groove_intensity: float = 0.0,
+    groove_template: GrooveTemplate | None = None,
 ) -> VariationFamily:
     """Generate ``count`` adjacent variations of one groove, each with a native fill.
 
     The same arguments give the same documents. ``bpm`` defaults to the
     subgenre's tempo and ``name`` to ``<GENRE>-<SUBGENRE>-<seed>``; members are
     called ``<name>_A``, ``<name>_B`` and so on.
+
+    ``groove_template`` replaces the style's own timing. One with a ``feel`` also
+    shapes velocity. It does nothing while ``groove_intensity`` is 0.
     """
 
     genre, subgenre = resolve_genre(genre, subgenre)
@@ -246,8 +250,13 @@ def generate_family(
         raise TypeError("groove_intensity must be a number")
     if not 0 <= groove_intensity <= 1:
         raise ValueError("groove_intensity must be 0 to 1")
+    if groove_template is not None and not isinstance(groove_template, GrooveTemplate):
+        raise TypeError("groove_template must be a GrooveTemplate or None")
 
     settings = [genre, subgenre, seed, count, name, bpm, float(groove_intensity)]
+    if groove_template is not None and groove_intensity:
+        # The whole template: mining again can change what an id stands for.
+        settings.append(asdict(groove_template))
     digest = hashlib.sha256(json.dumps(settings).encode("ascii")).hexdigest()
     family_id = f"{slug}-{seed}-{digest[:10]}"
 
@@ -273,10 +282,13 @@ def generate_family(
         offsets, groove = {}, Groove()
         if groove_intensity:
             # One pattern_index for all, so the family shares its timing feel.
-            offsets = groove_offsets(brk, seed=seed, intensity=groove_intensity)
+            template = groove_template or get_template(brk.style)
+            brk, offsets = apply_groove(
+                brk, seed=seed, intensity=groove_intensity, template=template
+            )
             groove = Groove(
                 "generated", seed=seed, intensity=groove_intensity, pattern_index=0,
-                template_id=get_template(brk.style).id,
+                template_id=template.id,
             )
         doc = PatternDocument.from_break(
             brk,

@@ -522,7 +522,13 @@ def test_generated_bank_pairs_round_trip_through_store(tmp_path) -> None:
     pairs = [_pair(bank[i], bank[i + 1], "1" if i % 2 else "2") for i in range(5)]
     for pair in pairs:
         store.append(pair)
-    assert store.pairs() == pairs
+    # Snapshots drop meta (here the bank record), which is not part of a pattern's id.
+    assert all(doc.meta for doc in bank)
+    assert store.pairs() == [
+        replace(pair, pattern_a=replace(pair.pattern_a, meta={}),
+                pattern_b=replace(pair.pattern_b, meta={}))
+        for pair in pairs
+    ]
 
 
 # --- kit regression --------------------------------------------------------

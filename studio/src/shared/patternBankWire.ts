@@ -87,6 +87,8 @@ export interface GenerateFamilyParams {
   name?: string;
   bpm?: number;
   groove_intensity?: number;
+  /** A groove.list id. Needs groove_intensity. */
+  groove_template?: string;
 }
 
 export interface GenerateFamilyResult {
@@ -155,10 +157,36 @@ export interface ComboRatingsResult {
   combos: RankedRating[];
 }
 
+/**
+ * A bank's or slot's `groove`: a template from groove.list (default: each pattern's style),
+ * an intensity from 0 to 1 (required here), and a seed.
+ */
+export interface GrooveParams {
+  template?: string;
+  intensity: number;
+  seed?: number;
+}
+
+export interface BankPlanSlotParams {
+  pattern_id: string;
+  kit_id: string;
+  /** Overrides the bank's groove for this slot. `null` keeps the stored pattern as it is. */
+  groove?: GrooveParams | null;
+}
+
 export interface BankPlanParams {
-  slots: { pattern_id: string; kit_id: string }[];
+  slots: BankPlanSlotParams[];
   bpm?: number;
   micro_timing?: boolean;
+  /** Put on every slot that gives none of its own. */
+  groove?: GrooveParams;
+}
+
+/** The groove a slot is written with, or null when it plays as stored with none. */
+export interface BankPlanGroove {
+  template: string | null;
+  intensity: number | null;
+  seed: number | null;
 }
 
 export interface BankPlanSlot {
@@ -168,6 +196,7 @@ export interface BankPlanSlot {
   family_id: string | null;
   variation_label: string | null;
   bpm_hint: number;
+  groove: BankPlanGroove | null;
   kit_id: string;
   kit_name: string;
   trigs_written: number;

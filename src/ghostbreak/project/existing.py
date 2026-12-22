@@ -11,7 +11,7 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from ghostbreak.generator import generate_bank, generate_phrase_bank
+from ghostbreak.generator import GrooveTemplate, generate_bank, generate_phrase_bank
 from ghostbreak.project.bankwrite import _timing_seed
 from ghostbreak.project.card import CardWriteError, WrittenSet, _existing_dir, _segment
 from ghostbreak.project.checksum import stored_checksum
@@ -21,6 +21,7 @@ from ghostbreak.project.existing_format import (
     shared_defaults,
     validate_project,
 )
+from ghostbreak.project.groove_args import add_groove_arguments, groove_options
 from ghostbreak.samples import import_samples
 from ghostbreak.samples.index import DEFAULT_INDEX
 from ghostbreak.samples.selection import _representative, assign_slots, select_samples
@@ -113,10 +114,15 @@ def write_existing(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    groove_template: GrooveTemplate | None = None,
     micro_timing: bool = False,
 ) -> WrittenSet:
-    """Copy the source project's whole set and fill one-based banks and patterns."""
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing)
+    """Copy the source project's whole set and fill one-based banks and patterns.
+
+    ``groove``, ``groove_seed``, ``groove_template`` and ``micro_timing`` work as
+    in :func:`~ghostbreak.project.bankwrite.write_bank`.
+    """
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing, groove_template)
     selected = _numbers(banks, "banks")
     picked = _numbers(patterns, "patterns")
     if Path(card_folder).is_symlink():
@@ -156,7 +162,8 @@ def write_existing(
         new = {i: assigned[sample] for i, sample in needed[path].items()}
         files[path] = fill_bank(
             files[path], picked, group, defaults[path] | new, bars=bars, groove=groove,
-            groove_seed=timing_seed + n - 1, micro_timing=micro_timing,
+            groove_seed=timing_seed + n - 1, groove_template=groove_template,
+            micro_timing=micro_timing,
         )
 
     root = Path(source_pool).resolve()
@@ -208,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--patterns", type=_ranges, default="1-16", help="default 1-16")
     parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4, help="bars per break")
     parser.add_argument("--seed", type=int, required=True)
+    add_groove_arguments(parser)
     parser.add_argument("--pool", type=Path, required=True, help="indexed one-shot folder")
     parser.add_argument("--index", type=Path, default=DEFAULT_INDEX)
     args = parser.parse_args(argv)
@@ -220,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         written = write_existing(
             args.card, args.source, args.dest_set, rows, args.pool,
             banks=args.banks, patterns=args.patterns, seed=args.seed, bars=args.bars,
+            **groove_options(args),
         )
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"existing: {exc}", file=sys.stderr)

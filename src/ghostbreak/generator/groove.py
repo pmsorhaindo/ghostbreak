@@ -182,6 +182,10 @@ def _resolve(
             raise ValueError(f"unknown style: {pattern.style}")
     elif not isinstance(template, GrooveTemplate):
         raise TypeError("template must be a GrooveTemplate or None")
+    elif template.feel is not None and template.id in BUILTIN_TEMPLATES:
+        # A document records only the id, and a style's id must mean velocities
+        # left as generated. Otherwise a feel could later be applied twice.
+        raise ValueError("a template with a feel cannot use a style default's id")
     _validate_groove(seed, intensity)
     if isinstance(pattern_index, bool) or not isinstance(pattern_index, int):
         raise TypeError("pattern_index must be an integer")
