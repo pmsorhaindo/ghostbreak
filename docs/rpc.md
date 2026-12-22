@@ -39,7 +39,8 @@ four application codes from the JSON-RPC server range, listed under
   are named by id. A link at or below `patterns/`, `kits/` or `ratings/` that
   leads out of the library is refused.
 - The test card (`--test-card`, then `$GHOSTBREAK_TEST_CARD`) is a server
-  setting with no default. `banks.build` writes only within it.
+  setting with no default. `banks.build` and `export.project` write only within
+  it, and `preflight.run` inspects only sets inside it.
 - `reference.analyze` takes private paths as params and never gives one back:
   results, errors, stored templates and log records hold numbers and the chosen
   id. `groove.save` and `groove.delete` write the learned templates in
@@ -60,7 +61,9 @@ Each method calls one public Python function and only converts JSON.
 | --- | --- | --- | --- |
 | `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit` or `kit_id`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`), `fill_active`, `fill_last_bar` | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version`, `fill_active`, `fill_last_bar`, `kit_id` |
 | `generate.bank` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed` (0), `count` (16), `styles`, `groove` (`{seed, intensity, template}`, [below](#groove-templates-108)) | `count`, `patterns` (PatternDocument v1 objects) |
-| `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
+| `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `default_allowed`, `renderer_preview_locks`, `counts`, `locks` (index, key, page, label, status, preview_only, source, range, writer, document_field) |
+| `export.project` | `ghostbreak.project.export.export_project` | `patterns` (1–16 PatternDocument v1), `set_name`, `project_name`, optional `card`, `kit` or `kit_id`, `bpm`, `micro_timing`, `allow_locks`, `os_version`, `flex_ram_budget_mb` | `exported`, `set_dir`, `project_dir`, `bpm`, `patterns`, `steps`, `samples`, `bank_checksum`, `micro_timing`, `allowed_locks`, `locks_written`, `written_locks`, `preview_only`, `preview_only_locks`, `warnings`, `preflight` |
+| `preflight.run` | `ghostbreak.project.preflight.check_set` | `set_dir` or `set_name` (inside `--test-card`), optional `card`, `patterns`, `steps`, `bpm`, `bars`, `banks`, `custom`, `allow_locks`, `parent_listing_before`, `parent_listing_after` | `passed`, `listing_passed`, `project_passed`, `parent_passed`, `listing`, `project`, `parent`, `files`, `hashes`, `slots`, `project_slots`, `allowed_locks`, `observed_locks`, `preview_only_locks` |
 | `kit.layout` | `ghostbreak.project.kitlayout.plan_layout` (`compare_layouts` for `"compare"`) | `kits`, optional `layout` (`"one-slot-per-hit"`), `slot_type`, `guard_frames`, `max_slices`, `flex_ram_budget_mb`, `flex_ram_margin` | a `ghostbreak.kit-layout` plan, or a `ghostbreak.kit-layout-comparison` |
 | `kit.chain_preview` | `ghostbreak.audition.chain_preview.render_chain_preview` | optional `kit`, `bits` (16), `guard_frames` (0), `zero_cross_window` (0) | a `ghostbreak.slice-playback` document |
 | `rating.pair` | `ghostbreak.audition.pattern_session.render_matched_pair` | `seed` or `pattern_a` and `pattern_b`, plus options | a blind trial: `trial_id`, `first`, `second` (level-matched WAVs) |
@@ -85,8 +88,14 @@ is decoded. The limit covers slow scales and a slow `bpm_hint`. WAVs are
 44.1 kHz, 24-bit, stereo, peak limited to full scale, undithered, so the same
 request gives the same bytes.
 
-The reference renderer plays each step once. `trig_count`, `sample_lock`,
-`slice` and `locks` in a document are ignored by `pattern.render` for now.
+The reference renderer plays each step once by default. `sample_lock` and
+`slice` in a document are ignored by `pattern.render` for now. Preview-only
+approximations apply for `ptch` (pitch), `atk`/`hold`/`rel` (AHR envelope),
+`vol` (explicit AMP VOL) and `rtrg`/`rtim` (retrig) — all inferred controls
+whose byte-to-unit scaling is unverified on MKII OS 1.40C. When a rendered
+document carries locks, the result adds `preview_only: true`,
+`preview_only_locks`, `ignored_locks` and `preview_only_note`; documents
+without locks produce the exact same bytes and fields as before.
 `FILL` and `!FILL` trig conditions are honoured: `fill_active` turns FILL mode on
 throughout and `fill_last_bar` for the last bar of each loop. Trigs with any
 other condition always play.
@@ -103,10 +112,21 @@ Families come from `ghostbreak.samples.synth`.
 `locks.registry` is built from [`project/lockspec.py`](../src/ghostbreak/project/lockspec.py),
 the evidence-graded `KNOWN` / `INFERRED` / `UNKNOWN` map of lock indices 0 to 31
 transcribed from [`research/parameter-locks.md`](research/parameter-locks.md).
+Every inferred and unknown entry is explicitly flagged `preview_only: true`
+(only index 31, the hardware-known Flex sample lock, has `preview_only: false`).
 `record` also carries the hardware-known layout facts (`base` 98, `stride` 32,
 `unlocked` 255, `trig_mask_offset` 9, `sample_lock_index` 31 stored as `slot - 1`).
 `tests/test_lockspec.py` fails if the doc table and `lockspec.py` drift apart.
-The registry is metadata only and does not change the writer or preflight.
+`export.project` and `preflight.run` both use the same registry policy:
+`allow_locks` defaults to `[15, 31]` (AMP VOL and Flex sample locks), rejecting
+all other inferred and unknown locks unless explicitly opted in. Supplying
+`allow_locks` **replaces** that default allowlist rather than extending it:
+when exporting patterns with velocity-derived AMP VOL, include `"vol"` (or `15`
+/ `"inferred"`) alongside any opted-in locks. In `export.project`, the inline
+`preflight` summary reports `listing: "passed"`, `project: "passed"`,
+`parent: "pending"` and `passed: false`, because comparing the card's parent
+folder requires separate before/after snapshots passed to `preflight.run` (just
+as with `banks.build`).
 
 `lock_registry(entries)` accepts any iterable of `LockEntry`, so another
 table can be supplied in the same shape.

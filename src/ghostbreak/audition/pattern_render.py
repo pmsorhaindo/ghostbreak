@@ -38,6 +38,8 @@ from typing import Any
 import numpy as np
 
 from ghostbreak.audition.render import (
+    LOCK_APPROXIMATION_NOTE,
+    PREVIEW_ONLY_LOCK_KEYS,
     RENDER_VERSION,
     SAMPLE_RATE,
     SCALES,
@@ -92,9 +94,17 @@ class PatternRender:
     fill_active: bool = False
     fill_last_bar: bool = False
     kit_id: str | None = None
+    preview_only_locks: tuple[str, ...] = ()
+    ignored_locks: tuple[str, ...] = ()
+
+    @property
+    def preview_only(self) -> bool:
+        """True when the render approximated or encountered preview-only step locks."""
+
+        return bool(self.preview_only_locks or self.ignored_locks)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "path": str(self.path),
             "sha256": self.sha256,
             "pattern_id": self.pattern_id,
@@ -112,6 +122,12 @@ class PatternRender:
             "fill_last_bar": self.fill_last_bar,
             "kit_id": self.kit_id,
         }
+        if self.preview_only:
+            data["preview_only"] = True
+            data["preview_only_locks"] = list(self.preview_only_locks)
+            data["ignored_locks"] = list(self.ignored_locks)
+            data["preview_only_note"] = LOCK_APPROXIMATION_NOTE
+        return data
 
 
 @dataclass(frozen=True)
@@ -174,6 +190,36 @@ def synthetic_kit(
     return kit
 
 
+def _active_step_lock_keys(
+    document: PatternDocument,
+    *,
+    scale: str,
+    fill_active: bool,
+    fill_last_bar: bool,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Collect active step lock keys split into preview-only vs ignored keys."""
+
+    fill_from = document.length + 1
+    if fill_active:
+        fill_from = 1
+    elif fill_last_bar:
+        bar = STEPS_PER_BAR[scale]
+        fill_from = (document.length - 1) // bar * bar + 1
+
+    modeled: set[str] = set()
+    ignored: set[str] = set()
+    for track in document.tracks:
+        for step in track.steps:
+            if not step.plays(fill=step.step >= fill_from):
+                continue
+            for key in step.locks:
+                if key in PREVIEW_ONLY_LOCK_KEYS:
+                    modeled.add(key)
+                else:
+                    ignored.add(key)
+    return tuple(sorted(modeled)), tuple(sorted(ignored))
+
+
 def render_pattern_audio(
     document: PatternDocument,
     kit: Mapping[int, np.ndarray],
@@ -200,17 +246,19 @@ def render_pattern_audio(
         bar = STEPS_PER_BAR[scale]
         fill_from = (document.length - 1) // bar * bar + 1
     ordered = sorted(
-        (step.seq, Hit(track.index, step.step, step.velocity))
+        (step.seq, Hit(track.index, step.step, step.velocity), step.locks)
         for track in document.tracks
         for step in track.steps
         if step.plays(fill=step.step >= fill_from)
     )
-    break_ = _DocumentBreak(document.length, tuple(hit for _, hit in ordered))
+    break_ = _DocumentBreak(document.length, tuple(hit for _, hit, _ in ordered))
+    hit_locks = tuple(locks or None for _, _, locks in ordered)
     return render(
         break_,
         kit,
         float(document.bpm_hint if tempo is None else _tempo(tempo)),
         groove=document.offsets(),
+        locks=hit_locks if any(hit_locks) else None,
         scale=scale,
     )
 
@@ -272,6 +320,9 @@ def render_pattern(
         fill_active=fill_active,
         fill_last_bar=fill_last_bar,
     )
+    preview_only_locks, ignored_locks = _active_step_lock_keys(
+        document, scale=scale, fill_active=fill_active, fill_last_bar=fill_last_bar
+    )
     data = encode_render(audio)
     digest = hashlib.sha256(data).hexdigest()
 
@@ -294,6 +345,8 @@ def render_pattern(
         fill_active=fill_active,
         fill_last_bar=fill_last_bar,
         kit_id=kit_id,
+        preview_only_locks=preview_only_locks,
+        ignored_locks=ignored_locks,
     )
 
 

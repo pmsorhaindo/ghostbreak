@@ -6,6 +6,8 @@ RPC method                Python function
 ``pattern.render``        ``ghostbreak.audition.pattern_render.render_pattern``
 ``generate.bank``         ``ghostbreak.model.generate.generate_pattern_bank``
 ``locks.registry``        ``ghostbreak.project.lockregistry.lock_registry``
+``export.project``        ``ghostbreak.project.export.export_project``
+``preflight.run``         ``ghostbreak.project.preflight.check_set``
 ``kit.layout``            ``ghostbreak.project.kitlayout.plan_layout``
 ``kit.chain_preview``     ``ghostbreak.audition.chain_preview.render_chain_preview``
 ``rating.pair``           ``ghostbreak.audition.pattern_session.render_matched_pair``
@@ -92,6 +94,7 @@ from ghostbreak.groove.templates import find_profile, read_private_pool, write_p
 from ghostbreak.model.generate import generate_pattern_bank, groove_document
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.project.custom_bank import plan_custom_bank, write_custom_bank
+from ghostbreak.project.export import export_project
 from ghostbreak.project.kitbanks import LAYOUTS
 from ghostbreak.project.kitlayout import (
     DEFAULT_LAYOUT,
@@ -99,6 +102,7 @@ from ghostbreak.project.kitlayout import (
     compare_layouts,
     plan_layout,
 )
+from ghostbreak.project.preflight import check_set
 from ghostbreak.patterns.combo_ratings import append_combo_ratings, scan_combo_ratings
 from ghostbreak.patterns.learn import load_pattern_fit
 from ghostbreak.patterns.ratings import (
@@ -112,7 +116,12 @@ from ghostbreak.kits.store import delete_kit, generate_kits, get_kit, list_kits
 from ghostbreak.kits.subgenres import genre_tree
 from ghostbreak.project.lockregistry import lock_registry
 from ghostbreak.rpc import (
-    groove as groove_rpc, kits as kits_rpc, library, pattern_learning, process as process_rpc,
+    export_preflight,
+    groove as groove_rpc,
+    kits as kits_rpc,
+    library,
+    pattern_learning,
+    process as process_rpc,
 )
 from ghostbreak.rpc.errors import invalid_params
 from ghostbreak.rpc.groove_params import parse_groove
@@ -241,6 +250,8 @@ METHODS: dict[str, Method] = {
         Method("pattern.render", render_pattern, _pattern_render),
         Method("generate.bank", generate_pattern_bank, _generate_bank),
         Method("locks.registry", lock_registry, _locks_registry),
+        Method("export.project", export_project, export_preflight.export_project_rpc),
+        Method("preflight.run", check_set, export_preflight.preflight_run_rpc),
         Method("kit.layout", plan_layout, _kit_layout),
         Method("kit.chain_preview", render_chain_preview, _kit_chain_preview),
         Method("rating.pair", render_matched_pair, pattern_learning.rating_pair),

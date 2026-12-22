@@ -16,8 +16,10 @@ from typing import Any
 
 from ghostbreak.project.lockspec import (
     DOC_PATH,
+    KNOWN,
     LOCK_INDEX_COUNT,
     LOCK_SPECS,
+    SAMPLE_LOCK_INDEX,
     LockSpec,
     LockStatus,
     record_facts,
@@ -27,6 +29,25 @@ REGISTRY_SCHEMA = "ghostbreak.locks/1"
 SOURCE_DOC = DOC_PATH
 STATUSES = tuple(status.value for status in LockStatus)
 WRITER_SUPPORT = ("raw-plock", "velocity", "sample-lock", "none")
+
+# Legacy default lock set: hardware-known Flex sample lock (31) plus the
+# writer-assumed AMP VOL (15). Every other index is rejected until opted in.
+AMP_VOL_INDEX = 15
+DEFAULT_ALLOWED_LOCKS: frozenset[int] = frozenset({AMP_VOL_INDEX, SAMPLE_LOCK_INDEX})
+
+# Preview-only renderer approximations in ghostbreak.audition.render (#107 F4-F).
+RENDERER_PREVIEW_LOCKS: tuple[str, ...] = (
+    "atk",
+    "hold",
+    "ptch",
+    "rel",
+    "rtim",
+    "rtrg",
+    "vol",
+)
+
+AllowedLockToken = int | str | LockStatus
+AllowedLocks = AllowedLockToken | Iterable[AllowedLockToken]
 
 
 @dataclass(frozen=True)
@@ -53,6 +74,12 @@ class LockEntry:
         if not self.key:
             raise ValueError("lock key must not be empty")
 
+    @property
+    def preview_only(self) -> bool:
+        """True for inferred and unknown locks (everything except hardware-known)."""
+
+        return self.status != KNOWN.value
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "index": self.index,
@@ -60,6 +87,7 @@ class LockEntry:
             "page": self.page,
             "label": self.label,
             "status": self.status,
+            "preview_only": self.preview_only,
             "source": self.source,
             "range": self.range,
             "writer": self.writer,
@@ -126,6 +154,55 @@ def entry_from_spec(spec: LockSpec) -> LockEntry:
 
 
 LOCK_ENTRIES: tuple[LockEntry, ...] = tuple(entry_from_spec(spec) for spec in LOCK_SPECS)
+LOCK_ENTRIES_BY_INDEX: dict[int, LockEntry] = {entry.index: entry for entry in LOCK_ENTRIES}
+LOCK_ENTRIES_BY_KEY: dict[str, LockEntry] = {entry.key: entry for entry in LOCK_ENTRIES}
+
+
+def resolve_allowed_locks(allow: AllowedLocks | None = None) -> frozenset[int]:
+    """Resolve an ``allow`` policy to a set of permitted lock indices (0-31).
+
+    ``None`` returns :data:`DEFAULT_ALLOWED_LOCKS` (AMP VOL at 15 and Flex
+    sample lock at 31), matching the default writer and preflight behaviour.
+    Otherwise ``allow`` may be a single token or an iterable of:
+
+    * :class:`LockStatus` or status name (``"known"``, ``"inferred"``,
+      ``"unknown"``) — permits every index carrying that evidence status.
+    * A registry key from :data:`LOCK_ENTRIES` (for example ``"vol"``,
+      ``"sample_lock"``, ``"ptch"``, ``"rel"``).
+    * An integer index in ``0..31``.
+    """
+
+    if allow is None:
+        return DEFAULT_ALLOWED_LOCKS
+    if isinstance(allow, (LockStatus, str, int)) and not isinstance(allow, bool):
+        tokens: Iterable[Any] = (allow,)
+    elif isinstance(allow, bool):
+        raise TypeError("allow must be a lock token, status, or iterable of tokens")
+    elif isinstance(allow, Iterable):
+        tokens = allow
+    else:
+        raise TypeError("allow must be a lock token, status, or iterable of tokens")
+
+    resolved: set[int] = set()
+    for token in tokens:
+        if isinstance(token, LockStatus):
+            resolved.update(spec.index for spec in LOCK_SPECS if spec.status is token)
+        elif isinstance(token, str):
+            if token in STATUSES:
+                resolved.update(
+                    spec.index for spec in LOCK_SPECS if spec.status.value == token
+                )
+            elif token in LOCK_ENTRIES_BY_KEY:
+                resolved.add(LOCK_ENTRIES_BY_KEY[token].index)
+            else:
+                raise ValueError(f"unknown lock key or status {token!r}")
+        elif isinstance(token, int) and not isinstance(token, bool):
+            if not 0 <= token < LOCK_INDEX_COUNT:
+                raise ValueError(f"lock index {token} must be within 0-31")
+            resolved.add(token)
+        else:
+            raise TypeError(f"invalid lock allowance token {token!r}")
+    return frozenset(resolved)
 
 
 def lock_registry(entries: Iterable[LockEntry] | None = None) -> dict[str, Any]:
@@ -144,6 +221,8 @@ def lock_registry(entries: Iterable[LockEntry] | None = None) -> dict[str, Any]:
         "source": SOURCE_DOC,
         "record": record_facts(),
         "statuses": list(STATUSES),
+        "default_allowed": sorted(DEFAULT_ALLOWED_LOCKS),
+        "renderer_preview_locks": list(RENDERER_PREVIEW_LOCKS),
         "counts": {
             status: sum(1 for item in ordered if item.status == status)
             for status in STATUSES

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
@@ -33,8 +34,8 @@ from ghostbreak.project.bankwrite import (
 from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.groove_args import add_groove_arguments, groove_options
+from ghostbreak.project.plocks import LockWrite, apply_locks
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
-from ghostbreak.project.samplelocks import set_sample_lock
 from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.audio import probe
 from ghostbreak.samples.index import DEFAULT_INDEX
@@ -111,9 +112,24 @@ def estimate_flex_ram(
 ) -> FlexRamEstimate:
     """Estimate Flex RAM for ``(frames, channels)`` slots at 16-bit and 24-bit."""
 
-    if isinstance(budget_mb, bool) or not isinstance(budget_mb, (int, float)) or budget_mb <= 0:
+    if isinstance(budget_mb, bool) or not isinstance(budget_mb, (int, float)):
         raise ValueError("flex RAM budget must be a positive number of megabytes")
-    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin < 1:
+    try:
+        budget_float = float(budget_mb)
+    except OverflowError:
+        raise ValueError("flex RAM budget is out of range") from None
+    if not math.isfinite(budget_float) or budget_float <= 0:
+        raise ValueError("flex RAM budget must be a positive number of megabytes")
+    budget_scaled = budget_float * 1024 * 1024
+    if not math.isfinite(budget_scaled):
+        raise ValueError("flex RAM budget is out of range")
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)):
+        raise ValueError("flex RAM margin must be in [0, 1)")
+    try:
+        margin_float = float(margin)
+    except OverflowError:
+        raise ValueError("flex RAM margin must be in [0, 1)") from None
+    if not math.isfinite(margin_float) or not 0 <= margin_float < 1:
         raise ValueError("flex RAM margin must be in [0, 1)")
     total_16 = 0
     total_24 = 0
@@ -127,8 +143,8 @@ def estimate_flex_ram(
     return FlexRamEstimate(
         bytes_16bit=total_16,
         bytes_24bit=total_24,
-        budget_bytes=int(budget_mb * 1024 * 1024),
-        margin=float(margin),
+        budget_bytes=int(budget_scaled),
+        margin=margin_float,
     )
 
 
@@ -655,6 +671,7 @@ def _apply_variant_locks(
     for pattern_index, pattern in enumerate(patterns):
         hats = 0
         percs = 0
+        pattern_locks: list[LockWrite] = []
         for hit in pattern.hits:
             track = hit.track
             if track >= len(kit.defaults):
@@ -672,8 +689,11 @@ def _apply_variant_locks(
             )
             locked = slot_of[(bank_index, path)]
             if locked != track_slots[track]:
-                set_sample_lock(bank, pattern_index, track, hit.step, locked)
-                written += 1
+                pattern_locks.append(LockWrite(track, hit.step, sample_lock=locked))
+        if pattern_locks:
+            written += apply_locks(
+                bank, pattern_index, pattern_locks, include_velocity=False
+            ).written
     return written
 
 

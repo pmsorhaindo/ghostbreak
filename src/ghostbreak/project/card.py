@@ -19,15 +19,14 @@ from ghostbreak.project.bank import (
     flex_markers,
     new_bank,
     seal_bank,
-    set_amp_volume_plock,
     set_four_bar_scale,
     set_normal_pair_scale,
     set_sample_trig,
-    velocity_to_amp_vol,
 )
 from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.checksum import stored_checksum
 from ghostbreak.project.microtiming import set_micro_offset
+from ghostbreak.project.plocks import LockWrite, apply_locks
 from ghostbreak.project.project_text import (
     DEFAULT_OS_VERSION,
     FlexSlot,
@@ -222,15 +221,15 @@ def _break_bank(
         if any((step == 1 and t < 0) or (step == last and t > 0) for (_, step), t in offsets.items()):
             # The edge rule of docs/groove.md, held here whatever made the offsets.
             raise ValueError("step 1 cannot play early and the last step cannot play late")
+        lock_writes: list[LockWrite] = []
         for hit in hits:
             if hit.track not in track_slots:
                 continue
             set_sample_trig(bank, pattern, hit.track, hit.step)
             if ticks := offsets.get((hit.track, hit.step)):
                 set_micro_offset(bank, pattern, hit.track, hit.step, ticks)
-            set_amp_volume_plock(
-                bank, pattern, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
-            )
+            lock_writes.append(LockWrite(hit.track, hit.step, velocity=hit.velocity))
+        apply_locks(bank, pattern, lock_writes)
     for track, slot in track_slots.items():
         assign_flex(bank, track, slot)
     seal_bank(bank)
