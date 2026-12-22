@@ -73,6 +73,7 @@ export class SlicePlayer {
     try {
       buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
     } catch (error) {
+      // A superseded load has nothing to report; `dispose()` may have closed the context under it.
       if (generation !== this.generation) return null;
       throw error;
     }
@@ -91,11 +92,15 @@ export class SlicePlayer {
     await this.start({ mode: "chain" }, 0, playback.duration_s);
   }
 
-  /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
+  /**
+   * Stops for good and releases the audio context, which this player owns: later loads and plays do
+   * nothing. For work still pending when a view closes.
+   */
   dispose(): void {
     if (this.disposed) return;
     this.stop();
     this.disposed = true;
+    this.buffer = null;
     closeContext(this.ctx);
   }
 
@@ -201,6 +206,7 @@ export class WavPlayer {
     try {
       buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
     } catch (error) {
+      // A superseded load has nothing to report; `dispose()` may have closed the context under it.
       if (generation !== this.generation) return null;
       throw error;
     }
@@ -270,11 +276,15 @@ export class WavPlayer {
     this.set({ mode: "playing", label });
   }
 
-  /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
+  /**
+   * Stops for good and releases the audio context, which this player owns: later loads and plays do
+   * nothing. For work still pending when a view closes.
+   */
   dispose(): void {
     if (this.disposed) return;
     this.stop();
     this.disposed = true;
+    this.buffer = null;
     closeContext(this.ctx);
   }
 

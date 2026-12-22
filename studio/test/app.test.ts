@@ -61,7 +61,23 @@ describe("app shell", () => {
     expect(recipe.textContent).toBe("Recipe editor");
     recipe.click();
     expect(root.querySelector("section[data-view='recipe']")).not.toBeNull();
-    expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating", "recipe", "pattern-bank"]);
+    expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating", "recipe", "pattern-bank", "kits"]);
+  });
+
+  it("opens the kits tab and tells a view when it closes", () => {
+    const root = document.createElement("div");
+    mountApp(root, ctx);
+    root.querySelector<HTMLButtonElement>("[data-testid='tab-kits']")!.click();
+    expect(root.querySelector("section[data-view='kits']")).not.toBeNull();
+
+    let signal: AbortSignal | undefined;
+    mountApp(root, ctx, [
+      { id: "one", title: "one", render: (viewCtx) => ((signal = viewCtx.signal), document.createElement("section")) },
+      { id: "two", title: "two", render: () => document.createElement("section") },
+    ]);
+    expect(signal?.aborted).toBe(false);
+    root.querySelector<HTMLButtonElement>("[data-testid='tab-two']")!.click();
+    expect(signal?.aborted).toBe(true);
   });
 
   it("stops a view's players when another tab opens", () => {
@@ -114,6 +130,7 @@ describe("app shell", () => {
       await audition;
       expect(created).toHaveLength(1);
       expect(audio.sources).toHaveLength(0);
+      expect(audio.closed).toBe(1);
     }
   });
 });

@@ -1,4 +1,5 @@
 export const RPC_CHANNEL = "studio:rpc";
+export const FOLDER_CHANNEL = "studio:pick-folder";
 export const AUDIO_SCHEME = "gb-audio";
 export const AUDIO_HOST = "cache";
 
@@ -17,8 +18,16 @@ export const ALLOWED_METHODS = [
   "process.preview",
   "process.commit",
   "kits.genres",
+  "kits.sources.list",
+  "kits.sources.set",
+  "kits.sources.scan",
+  "kits.generate",
   "kits.list",
+  "kits.get",
   "kits.delete",
+  "kits.evaluate",
+  "kits.rate",
+  "kits.learn",
   "patterns.generate_family",
   "patterns.list",
   "patterns.delete",
@@ -47,6 +56,8 @@ export type RpcEnvelope<T = unknown> =
 
 export interface StudioBridge {
   rpc(method: string, params?: unknown): Promise<RpcEnvelope>;
+  /** Opens the system folder picker. Resolves to null when it is cancelled. */
+  pickFolder?(): Promise<string | null>;
 }
 
 export const CACHE_WAV_PATTERN = /^[0-9a-f]{64}\.wav$/;

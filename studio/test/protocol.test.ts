@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { audioRequestName, readRegularFile, serveAudioRequest } from "../src/main/audioProtocol";
-import { RPC_CHANNEL, audioUrlForPath, cacheWavName } from "../src/shared/protocol";
+import { FOLDER_CHANNEL, RPC_CHANNEL, audioUrlForPath, cacheWavName } from "../src/shared/protocol";
 
 const SHA = "a".repeat(64);
 
@@ -80,8 +80,9 @@ describe("audio cache files", () => {
 });
 
 describe("preload", () => {
-  it("repeats the shared channel name exactly, because a sandboxed preload cannot import it", () => {
+  it("repeats the shared channel names exactly, because a sandboxed preload cannot import it", () => {
     const source = readFileSync(join(__dirname, "..", "src", "preload", "preload.ts"), "utf8");
     expect(source).toContain(`const RPC_CHANNEL = "${RPC_CHANNEL}";`);
+    expect(source).toContain(`const FOLDER_CHANNEL = "${FOLDER_CHANNEL}";`);
   });
 });

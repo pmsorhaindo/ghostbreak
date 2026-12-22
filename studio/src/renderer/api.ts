@@ -57,9 +57,17 @@ export async function fetchAudioBytes(
 export class StudioApi {
   constructor(private readonly bridge: StudioBridge) {}
 
-  /** One allow-listed call, for typed wrappers kept in their own module (see `patternBankApi.ts`). */
+  /** One allow-listed call, for typed wrappers kept in their own module (see `kitApi.ts` and `patternBankApi.ts`). */
   async call<T>(method: AllowedMethod, params: object = {}): Promise<T> {
     return unwrap<T>(await this.bridge.rpc(method, params));
+  }
+
+  get canPickFolder(): boolean {
+    return this.bridge.pickFolder !== undefined;
+  }
+
+  async pickFolder(): Promise<string | null> {
+    return (await this.bridge.pickFolder?.()) ?? null;
   }
 
   async kitLayoutCompare(params: Omit<KitLayoutParams, "layout">): Promise<LayoutComparison> {

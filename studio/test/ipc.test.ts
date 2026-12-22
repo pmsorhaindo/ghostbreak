@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { pickFolder } from "../src/main/folderPicker";
 import { createRpcHandler } from "../src/main/ipc";
 import { RpcCallError } from "../src/main/rpcClient";
 import { ALLOWED_METHODS, isAllowedMethod } from "../src/shared/protocol";
@@ -27,8 +28,16 @@ describe("createRpcHandler", () => {
       "process.preview",
       "process.commit",
       "kits.genres",
+      "kits.sources.list",
+      "kits.sources.set",
+      "kits.sources.scan",
+      "kits.generate",
       "kits.list",
+      "kits.get",
       "kits.delete",
+      "kits.evaluate",
+      "kits.rate",
+      "kits.learn",
       "patterns.generate_family",
       "patterns.list",
       "patterns.delete",
@@ -85,5 +94,15 @@ describe("createRpcHandler", () => {
     const envelope = await opaque("kit.layout", {});
     expect(JSON.stringify(envelope)).not.toContain("/secret/path");
     expect(envelope.ok).toBe(false);
+  });
+});
+
+describe("pickFolder", () => {
+  it("asks for one directory and returns its path, or null when cancelled", async () => {
+    const show = vi.fn().mockResolvedValue({ canceled: false, filePaths: ["/samples"] });
+    await expect(pickFolder(show)).resolves.toBe("/samples");
+    expect(show.mock.calls[0]![0].properties).toEqual(["openDirectory"]);
+    await expect(pickFolder(async () => ({ canceled: true, filePaths: [] }))).resolves.toBeNull();
+    await expect(pickFolder(async () => ({ canceled: false, filePaths: [] }))).resolves.toBeNull();
   });
 });
