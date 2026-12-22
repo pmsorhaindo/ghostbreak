@@ -48,3 +48,12 @@ table.metrics th { width: 40%; color: #9aa3b5; font-weight: normal; }
   .ab-panels { grid-template-columns: 1fr; }
   .metrics-grid { grid-template-columns: 1fr; }
 }
+.kit-panel { border-top: 1px solid #262a35; margin-top: 16px; }
+.kit-panel h4 { margin: 0; font-size: 16px; }
+.kit-panel tr[aria-current="true"] { background: #243049; }
+.kit-panel button[aria-pressed="true"] { border-color: #ffbe50; background: #3a2f14; }
+.kit-panel button.danger { border-color: #8a2d2d; color: #ffb0b0; }
+.kit-panel .path { overflow-wrap: anywhere; }
+.kit-panel .score { display: inline-flex; align-items: center; gap: 8px; }
+.kit-panel .fit-score { font-size: 18px; margin-bottom: 0; }
+.kit-panel .warnings { color: #f1d9a0; }

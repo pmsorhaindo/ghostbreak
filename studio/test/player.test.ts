@@ -154,3 +154,60 @@ describe("superseded playback", () => {
     expect(player.state).toEqual({ mode: "slice", index: 1 });
   });
 });
+
+describe("dispose", () => {
+  const players = {
+    WavPlayer: (ctx: FakeContext, fetch: () => Promise<ArrayBuffer>) => {
+      const player = new WavPlayer(ctx, fetch);
+      return { player, load: () => player.load("u", 1), play: () => player.play("x") };
+    },
+    SlicePlayer: (ctx: FakeContext, fetch: () => Promise<ArrayBuffer>) => {
+      const player = new SlicePlayer(ctx, fetch);
+      return { player, load: () => player.load("u", chainPreview()), play: () => player.playChain() };
+    },
+  };
+
+  for (const [name, create] of Object.entries(players)) {
+    it(`${name} stops its source and closes its audio context once`, async () => {
+      const ctx = new FakeContext(fakeBuffer());
+      const { player, load, play } = create(ctx, async () => new ArrayBuffer(4));
+      await load();
+      await play();
+      player.dispose();
+      player.dispose();
+      expect(ctx.sources[0]!.stopped).toBe(true);
+      expect(ctx.closed).toBe(1);
+      await expect(load()).resolves.toBeNull();
+      await play();
+      expect(ctx.sources).toHaveLength(1);
+    });
+
+    it(`${name} stays quiet when the closed context rejects work already under way`, async () => {
+      const ctx = new FakeContext(fakeBuffer());
+      const { player, load, play } = create(ctx, async () => new ArrayBuffer(4));
+      await load();
+      let fail = () => {};
+      ctx.resume = () => new Promise((_, reject) => (fail = () => reject(new Error("closed"))));
+      const playing = play();
+      player.dispose();
+      fail();
+      await expect(playing).resolves.toBeUndefined();
+
+      const other = create(new FakeContext(fakeBuffer()), () => new Promise((_, reject) => (fail = () => reject(new Error("closed")))));
+      const loading = other.load();
+      other.player.dispose();
+      fail();
+      await expect(loading).resolves.toBeNull();
+    });
+
+    it(`${name} still reports a decode or resume failure of its own`, async () => {
+      const ctx = new FakeContext(fakeBuffer());
+      const { load, play } = create(ctx, async () => new ArrayBuffer(4));
+      await load();
+      ctx.resume = () => Promise.reject(new Error("no device"));
+      await expect(play()).rejects.toThrow("no device");
+      ctx.decodeAudioData = () => Promise.reject(new Error("bad wav"));
+      await expect(load()).rejects.toThrow("bad wav");
+    });
+  }
+});

@@ -21,6 +21,7 @@ export interface AudioContextLike {
   decodeAudioData(bytes: ArrayBuffer): Promise<AudioBufferLike>;
   createBufferSource(): SourceLike;
   resume(): Promise<void>;
+  close?(): Promise<void>;
 }
 
 export type PlayState =
@@ -61,7 +62,14 @@ export class SlicePlayer {
     this.buffer = null;
     this.playback = playback;
     const generation = this.generation;
-    const buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    let buffer: AudioBufferLike;
+    try {
+      buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    } catch (error) {
+      // A superseded load has nothing to report; `dispose()` may have closed the context under it.
+      if (generation !== this.generation) return null;
+      throw error;
+    }
     if (generation !== this.generation) return null;
     this.buffer = buffer;
     return buffer;
@@ -77,10 +85,16 @@ export class SlicePlayer {
     await this.start({ mode: "chain" }, 0, playback.duration_s);
   }
 
-  /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
+  /**
+   * Stops for good and releases the audio context, which this player owns: later loads and plays do
+   * nothing. For work still pending when a view closes.
+   */
   dispose(): void {
+    if (this.disposed) return;
     this.stop();
     this.disposed = true;
+    this.buffer = null;
+    void this.ctx.close?.().catch(() => {});
   }
 
   stop(): void {
@@ -110,7 +124,11 @@ export class SlicePlayer {
     if (!this.buffer) throw new Error("no chain loaded");
     this.stop();
     const generation = this.generation;
-    await this.ctx.resume();
+    try {
+      await this.ctx.resume();
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
     if (generation !== this.generation) return;
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffer;
@@ -175,7 +193,14 @@ export class WavPlayer {
     this.buffer = null;
     this.durationS = durationS;
     const generation = this.generation;
-    const buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    let buffer: AudioBufferLike;
+    try {
+      buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    } catch (error) {
+      // A superseded load has nothing to report; `dispose()` may have closed the context under it.
+      if (generation !== this.generation) return null;
+      throw error;
+    }
     if (generation !== this.generation) return null;
     this.buffer = buffer;
     return buffer;
@@ -186,7 +211,11 @@ export class WavPlayer {
     if (!this.buffer) throw new Error("no audio loaded");
     this.stop();
     const generation = this.generation;
-    await this.ctx.resume();
+    try {
+      await this.ctx.resume();
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
     if (generation !== this.generation) return;
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffer;
@@ -202,10 +231,16 @@ export class WavPlayer {
     this.set({ mode: "playing", label });
   }
 
-  /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
+  /**
+   * Stops for good and releases the audio context, which this player owns: later loads and plays do
+   * nothing. For work still pending when a view closes.
+   */
   dispose(): void {
+    if (this.disposed) return;
     this.stop();
     this.disposed = true;
+    this.buffer = null;
+    void this.ctx.close?.().catch(() => {});
   }
 
   stop(): void {

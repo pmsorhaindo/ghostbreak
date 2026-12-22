@@ -25,6 +25,13 @@ Views so far:
   `process.commit`. Recipe presets and `KitFlags.recipe` JSON load into the
   builder; DSP stays in Python. `pad_leading` remains off by default
   ([padding-policy.md](../docs/padding-policy.md)).
+- **Kits** (#151) configures and scans your sample folders (`kits.sources.*`,
+  read-only), generates kits per genre and subgenre (`kits.generate`), shows
+  genre fit per slot (`kits.evaluate`), plays each one-shot, and keeps a library
+  to filter, rate, learn from and delete (`kits.list`, `kits.rate`,
+  `kits.learn`, `kits.delete`). Kits live in the sidecar's
+  [app-data folder](../docs/kits.md#app-data-147). One-shots play through a
+  `process.preview` cache WAV without a recipe, so AIFF samples work too.
 
 Octatrack binary marker writes (`markers.work` / `.ot`) remain gated until
 hardware capture (#110 / #111). Layout and slice playback are plan-only or
@@ -69,9 +76,11 @@ npm test            # Vitest: unit, component (jsdom) and real-sidecar tests
 npm run typecheck   # tsc over src and test
 ```
 
-`test/sidecar.integration.test.ts` runs the real `ghostbreak-rpc`, so it needs
-the Python install above. Without it the file is skipped, unless
-`GHOSTBREAK_REQUIRE_RPC=1` is set (CI does). It compares live responses with
+`test/sidecar.integration.test.ts` and `test/kitSidecar.integration.test.ts` run
+the real `ghostbreak-rpc`, so they need the Python install above. The kit test
+uses synthetic samples and a temporary app-data folder. Without the sidecar both
+files are skipped, unless
+`GHOSTBREAK_REQUIRE_RPC=1` is set (CI does). The first compares live responses with
 the fixtures in `test/fixtures/` and checks that the chain preview's slice
 offsets equal `kit.layout`'s chain placements. If a Python change alters a
 response, regenerate the fixtures:
@@ -85,7 +94,7 @@ UPDATE_FIXTURES=1 npx vitest run test/sidecar.integration.test.ts
 | Path | Role |
 | --- | --- |
 | `src/main/` | Electron main process: sidecar launcher, NDJSON `RpcClient`, IPC handler (allow-lists the studio methods), audio protocol |
-| `src/preload/` | `contextBridge` exposing `window.studio.rpc(method, params)` |
+| `src/preload/` | `contextBridge` exposing `window.studio.rpc(method, params)` and `pickFolder()` |
 | `src/shared/` | Wire types (`wire.ts`) and IPC constants (`protocol.ts`) |
 | `src/renderer/` | The UI. `app.ts` holds the view list; add a `StudioView` there |
 | `test/` | Vitest tests and fixtures |
