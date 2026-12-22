@@ -72,6 +72,7 @@ After it loads, save the project on the MKII and copy it back. That save is the 
 - [Kit-per-bank writer](docs/kit-banks-run-sheet.md) (`ghostbreak-banks --kits N`) copies the same breaks into banks 1..N, one kit per bank (#82).
 - [Kit layout planner](docs/kit-layout.md) compares `one-slot-per-hit` (the default) with `layout="chain"` slot and RAM budgets. Plan only, nothing is written (#106 F3-C).
 - [`generate_bank(seed)`](docs/break-generator.md) returns 16 distinct 4-bar breaks in memory by default (#37).
+- [`ghostbreak-groove-mine`](docs/groove-mining.md) measures the timing, dynamics and texture of your own breaks and top loops, and pools them into anonymous groove templates for the generator (#108, #26).
 - The [milestone-1 writer](docs/project-writer.md) (`ghostbreak-project`) uses the [sample importer](docs/sample-import.md) to copy three one-shots at 44.1 kHz and writes one 64-step break in a new set. Playback on the MKII with the updated Flex trim ends still needs confirmation.
 
 See the [research notes](docs/research/) for background.

@@ -559,6 +559,60 @@
 
 ---
 
+## (e) Subgenre Groove Evidence and Gaps (#26)
+
+Searched 22 Dec 2026: general web search and Crossref title queries, for microtiming, microrhythm, swing and onset timing with each style name, "UK garage", "hi-hat", "shaker", "ghost notes" and "J Dilla". Google Scholar, *Dancecult* and the ISMIR proceedings were not searched systematically. "None found" means none found by those queries.
+
+"Abstract" below means only the abstract was read. No effect size is quoted from such a paper.
+
+### Evidence by style
+
+| Style | Measured timing | Interview or structural sources |
+| :--- | :--- | :--- |
+| Classic breaks (raw material of jungle and DnB) | **Measured.** Frane (2017), 30 breaks | Hockman (2013) |
+| Jungle | None found | Hockman, Davies & Fujinaga (2012): downbeats in 206 hardcore, jungle and DnB pieces. Hockman & Davies (2015): break classification and resequencing. Neither reports microtiming |
+| DnB (two-step, liquid, halftime) | None found. **Open lead:** *Drum Groove Corpora* | As jungle |
+| House (deep, jackin, tech, garage) | None found | Brøvig-Hanssen et al. (2022) and Danielsen et al. (2023): interviews on EDM in general, not on house |
+| Techno (peak, minimal, dub, broken) | None found. **Open lead:** *Drum Groove Corpora* | As house |
+| Top loops (shaker, ride, percussion) in any of these | None found | Räsänen et al. (2015) and Räsänen et al. (2024) measure a drummer's hi-hat in pop-soul and rock |
+
+**Open lead.** Hosken, Bechtold, Hoesl, Kilchenmann & Senn (2021), *Drum Groove Corpora*, Empirical Musicology Review 16(1), 114–123, <https://doi.org/10.18061/emr.v16i1.7642>, publishes onset timings of drum-kit performances under a CC 4.0 licence. Search excerpts list drum and bass and techno among its styles. The journal site could not be reached, so the number of such performances, and whether timing is reported by style, is `UNVERIFIED`. These would be drummers playing in a style, not records in it. Check this before repeating "none found" for DnB or techno.
+
+### What the measured work says
+
+| Finding | Source | Read | Use in Ghostbreak |
+| :--- | :--- | :--- | :--- |
+| Sixteenth swing in classic breaks is common and subtle: median ratio 1.2:1 (+2.2 ticks) | Frane (2017), <https://doi.org/10.1525/mp.2017.34.3.291> | Abstract | Base swing of the break-derived templates |
+| Ratios between 1.0 and 1.3 (0 to +3.1 ticks) predominate in those breaks, mostly at 80–100 BPM | Frane & Shams (2017), describing Frane (2017) | Full text | Upper bound for the same templates |
+| Snare often late on beat 2, not on beat 4 | Frane (2017) | Abstract | Beat 2 and beat 4 have separate offsets |
+| Swing magnitude did not correlate with tempo in those breaks | Frane (2017) | Abstract | Ticks are not rescaled between tempi. See the correction below |
+| Listeners just notice swing at 8.3 ms (drummers) and 18.2 ms (non-drummers) when swing density is high, 13.7 and 31.1 ms when it is low | Frane & Shams (2017), <https://doi.org/10.1121/1.4984285>, 60–140 BPM | Full text | At 172 BPM a tick is 3.6 ms, so +2 ticks of swing is about 7 ms and may go unheard. Accents matter more there |
+| Up to 65% of drum microtiming variability is recurring pattern | Hellmer & Madison (2015), <https://doi.org/10.1525/mp.2015.33.2.147> | Abstract | Recurring curves are kept apart from the residual |
+| Most of ten drummers played laid-back snare strokes louder than on-beat ones | Danielsen et al. (2015), <https://doi.org/10.1121/1.4930950> | Abstract | Sign of the snare coupling in break templates |
+| 22 drummers changed snare duration, and snare and hi-hat intensity, with timing style | Câmara et al. (2020), <https://doi.org/10.1525/mp.2020.38.1.1> | Abstract | Timing and level share one humanizer |
+| One drummer's sixteenth hi-hats: SD 8.7 ms, accents on every second sixteenth. Intervals anticorrelate in the short term (DFA 0.31) and correlate over longer spans (0.72); levels 0.63 | Räsänen et al. (2015), <https://doi.org/10.1371/journal.pone.0127902>, 96 BPM | Full text, in part | A humanizer with memory instead of white jitter |
+| Shuffle hi-hat: swing ratio 1.79, first note of the triplet about twice the amplitude of the last | Räsänen et al. (2024), <https://arxiv.org/abs/2411.06892> | Full text | Accent depth of about 6 dB is realistic |
+| Samba: systematic speeding and slowing over two- and four-beat phrases, and timing that interacts with intensity and spectrum | Naveda et al. (2011), <https://doi.org/10.1080/09298215.2011.603833> | Search summary | Precedent for phrase-level drift. Not evidence for club music |
+
+### What the perception work says
+
+The evidence that microtiming *causes* groove is mixed, and Ghostbreak should not claim otherwise.
+
+* Senn et al. (2016), <https://doi.org/10.3389/fpsyg.2016.01487>: expert swing and funk timing was rated equally high when fully quantized. Exaggerating it lowered ratings.
+* Davies et al. (2013), <https://doi.org/10.1525/mp.2013.30.5.497> (abstract): idiomatic systematic microtiming *lowered* groove ratings in funk and samba patterns, more so for experts. A simple jazz shuffle was the exception. Section (b) 7 above cites this paper for structured timing beating random jitter; its abstract does not say that.
+* Nelias et al. (2022), <https://doi.org/10.1038/s42005-022-00995-z> (abstract): small downbeat delays with synchronized offbeats enhanced swing in jazz.
+* Butterfield (2006), *The Power of Anacrusis*, Music Theory Online 12(4), <https://www.mtosmt.org/issues/mto.06.12.4/mto.06.12.4.butterfield.php>: timing can strengthen or weaken forward pull. An analytical argument that Benadon (2007) disputes in the same journal.
+* Brøvig-Hanssen et al. (2022), <https://doi.org/10.1093/mts/mtab013>, and Danielsen et al. (2023), <https://doi.org/10.1017/S0261143023000041> (abstracts): producers and musicians describe feel as timing, attack, timbre and level together.
+
+### Consequences
+
+1. **Correction to sections (b) 3 and (d) 2c.** They recommend compressing swing at high tempo, after jazz data in Friberg & Sundström (2002). The break data show no such correlation, over a narrow tempo range. Neither covers 160–180 BPM, so Ghostbreak applies no tempo scaling.
+2. The house and techno swing percentages in section (d) 2c (54–62%, 58–66%) describe production convention. They carry no measurement.
+3. The built-in subgenre templates are design choices. Only the points marked in the tables follow a paper.
+4. The gap can be closed locally: see the measurement protocol in [groove-mining.md](../groove-mining.md). Its results stay private until Michael approves.
+
+---
+
 ## Open Questions & Unverified Items
 
 1. **Exact Elektron Octatrack binary project/pattern format specification & MIT-licensed libraries:** While `ot-tools` / `ot-tools-io` (GPL-3.0) documents the format in Rust and Octatrack's `-23/384` to `+23/384` bar microtiming range is confirmed, whether a **permissively licensed (MIT/Apache/BSD)** Octatrack project/bank writer exists is currently **`UNVERIFIED`** (should be audited separately before building the exporter).
