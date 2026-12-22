@@ -1,0 +1,38 @@
+{
+  "genre": "techno",
+  "subgenre": "peak_time",
+  "label": "Peak time",
+  "description": "Big, punchy, sub-solid kicks with wide-band claps and bright, driving hats.",
+  "style": "groovier techno",
+  "bpm": 136,
+  "k": 1.6,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.1, "cohesion": 1.0, "pack_bonus": 0.4, "masking": 1.3},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 40.0, "hi": 70.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 50.0, "hi": 90.0, "source": "folklore"},
+      "early_crest_db": {"lo": 50.0, "hi": 85.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "band_sub": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 50.0, "hi": 85.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 65.0, "hi": 100.0, "source": "folklore"},
+      "early_crest_db": {"lo": 40.0, "hi": 75.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 30.0, "hi": 70.0, "source": "folklore"},
+      "band_air": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 65.0, "hi": 100.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 70.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 20.0, "hi": 60.0, "source": "folklore"},
+      "band_air": {"lo": 65.0, "hi": 100.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 15.0, "hi": 55.0, "source": "folklore"},
+      "early_crest_db": {"lo": 45.0, "hi": 80.0, "source": "folklore"}
+    }
+  }
+}

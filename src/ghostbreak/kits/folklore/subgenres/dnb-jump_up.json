@@ -1,0 +1,38 @@
+{
+  "genre": "dnb",
+  "subgenre": "jump_up",
+  "label": "Jump-up",
+  "description": "Loud, clicky kicks and bright, punchy snares that cut over a busy bassline.",
+  "style": "DnB",
+  "bpm": 175,
+  "k": 1.4,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.1, "cohesion": 0.9, "pack_bonus": 0.4, "masking": 1.1},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 90.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 60.0, "hi": 95.0, "source": "folklore"},
+      "early_crest_db": {"lo": 60.0, "hi": 95.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 10.0, "hi": 40.0, "source": "folklore"},
+      "band_body": {"lo": 50.0, "hi": 85.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 70.0, "hi": 100.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 65.0, "hi": 100.0, "source": "folklore"},
+      "early_crest_db": {"lo": 60.0, "hi": 95.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 10.0, "hi": 40.0, "source": "folklore"},
+      "band_air": {"lo": 60.0, "hi": 95.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 65.0, "hi": 95.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 5.0, "hi": 35.0, "source": "folklore"},
+      "band_air": {"lo": 60.0, "hi": 95.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 50.0, "hi": 85.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 5.0, "hi": 40.0, "source": "folklore"},
+      "early_crest_db": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "genre": "techno",
+  "subgenre": "raw_industrial",
+  "label": "Raw / industrial",
+  "description": "Distorted, dense kicks with rough mids, abrasive snares and noisy, full-range hats.",
+  "style": "groovier techno",
+  "bpm": 140,
+  "k": 1.5,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.2, "cohesion": 0.9, "pack_bonus": 0.3, "masking": 0.8},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "early_crest_db": {"lo": 20.0, "hi": 55.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 40.0, "hi": 80.0, "source": "folklore"},
+      "band_mid": {"lo": 55.0, "hi": 100.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 90.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 55.0, "hi": 95.0, "source": "folklore"},
+      "early_crest_db": {"lo": 15.0, "hi": 55.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 25.0, "hi": 65.0, "source": "folklore"},
+      "flatness_body": {"lo": 55.0, "hi": 100.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 90.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 15.0, "hi": 50.0, "source": "folklore"},
+      "flatness_body": {"lo": 60.0, "hi": 100.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 95.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 15.0, "hi": 60.0, "source": "folklore"},
+      "early_crest_db": {"lo": 25.0, "hi": 65.0, "source": "folklore"},
+      "flatness_body": {"lo": 50.0, "hi": 95.0, "source": "folklore"}
+    }
+  }
+}

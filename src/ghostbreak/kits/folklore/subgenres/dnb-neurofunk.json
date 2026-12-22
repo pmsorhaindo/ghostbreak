@@ -1,0 +1,39 @@
+{
+  "genre": "dnb",
+  "subgenre": "neurofunk",
+  "label": "Neurofunk",
+  "description": "Tight, hard-clipped kicks and dense, cracking snares with full-bandwidth, very short tops.",
+  "style": "DnB",
+  "bpm": 174,
+  "k": 1.3,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.2, "cohesion": 1.1, "pack_bonus": 0.4, "masking": 1.3},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 50.0, "hi": 80.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 65.0, "hi": 100.0, "source": "folklore"},
+      "early_crest_db": {"lo": 60.0, "hi": 95.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 0.0, "hi": 30.0, "source": "folklore"},
+      "band_sub": {"lo": 40.0, "hi": 75.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 85.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 70.0, "hi": 100.0, "source": "folklore"},
+      "early_crest_db": {"lo": 65.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 5.0, "hi": 35.0, "source": "folklore"},
+      "band_body": {"lo": 45.0, "hi": 80.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 65.0, "hi": 100.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 70.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 0.0, "hi": 20.0, "source": "folklore"},
+      "flatness_attack": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 50.0, "hi": 85.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 0.0, "hi": 30.0, "source": "folklore"},
+      "early_crest_db": {"lo": 55.0, "hi": 95.0, "source": "folklore"},
+      "band_mid": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    }
+  }
+}

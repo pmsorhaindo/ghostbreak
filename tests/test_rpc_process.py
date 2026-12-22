@@ -46,6 +46,17 @@ LEGACY_METHODS = {
     "prefs.get",
     "prefs.reload",
     "generate.candidates",
+    "kits.genres",
+    "kits.sources.list",
+    "kits.sources.set",
+    "kits.sources.scan",
+    "kits.generate",
+    "kits.list",
+    "kits.get",
+    "kits.delete",
+    "kits.evaluate",
+    "kits.rate",
+    "kits.learn",
 }
 
 HPF = {

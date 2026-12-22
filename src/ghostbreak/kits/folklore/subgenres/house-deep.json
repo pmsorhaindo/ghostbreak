@@ -1,0 +1,39 @@
+{
+  "genre": "house",
+  "subgenre": "deep",
+  "label": "Deep",
+  "description": "Warm, soft kicks with mellow, woody snares and gentle, rolled-off hats.",
+  "style": "house",
+  "bpm": 122,
+  "k": 1.7,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.0, "cohesion": 1.2, "pack_bonus": 0.6, "masking": 1.0},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 10.0, "hi": 40.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 20.0, "hi": 55.0, "source": "folklore"},
+      "early_crest_db": {"lo": 15.0, "hi": 50.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 40.0, "hi": 80.0, "source": "folklore"},
+      "band_sub": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 25.0, "hi": 55.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 30.0, "hi": 65.0, "source": "folklore"},
+      "early_crest_db": {"lo": 20.0, "hi": 55.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 25.0, "hi": 65.0, "source": "folklore"},
+      "band_body": {"lo": 45.0, "hi": 85.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 25.0, "hi": 55.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 30.0, "hi": 65.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 20.0, "hi": 60.0, "source": "folklore"},
+      "flatness_attack": {"lo": 20.0, "hi": 60.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 25.0, "hi": 60.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 25.0, "hi": 70.0, "source": "folklore"},
+      "early_crest_db": {"lo": 15.0, "hi": 55.0, "source": "folklore"},
+      "band_body": {"lo": 40.0, "hi": 80.0, "source": "folklore"}
+    }
+  }
+}
