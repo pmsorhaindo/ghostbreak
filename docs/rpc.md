@@ -7,7 +7,7 @@ gets one array back. Notifications (no `id`) get nothing. EOF on stdin exits
 with status 0.
 
 ```
-ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--quiet]
+ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--app-data DIR] [--quiet]
 python -m ghostbreak.rpc
 ```
 
@@ -30,6 +30,9 @@ four application codes from the JSON-RPC server range, listed under
   `data/private/ratings/pattern-ab.jsonl`) and the learned weights file
   (`--weights`, default `data/private/pattern-weights.json`) are server
   settings too. No param names either file, and no result returns their location.
+- The pattern library (`--app-data`, then `$GHOSTBREAK_APP_DATA`, then the
+  per-user data folder) is a server setting as well. Patterns, families and kits
+  are named by id.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
   Path-like strings (the `audition.ratings.is_path_like` rule that
@@ -43,7 +46,7 @@ Each method calls one public Python function and only converts JSON.
 
 | Method | Python function | Params | Result |
 | --- | --- | --- | --- |
-| `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`) | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version` |
+| `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit` or `kit_id`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`), `fill_active`, `fill_last_bar` | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version`, `fill_active`, `fill_last_bar`, `kit_id` |
 | `generate.bank` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed` (0), `count` (16), `styles`, `groove` (`{seed, intensity}`) | `count`, `patterns` (PatternDocument v1 objects) |
 | `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
 | `kit.layout` | `ghostbreak.project.kitlayout.plan_layout` (`compare_layouts` for `"compare"`) | `kits`, optional `layout` (`"one-slot-per-hit"`), `slot_type`, `guard_frames`, `max_slices`, `flex_ram_budget_mb`, `flex_ram_margin` | a `ghostbreak.kit-layout` plan, or a `ghostbreak.kit-layout-comparison` |
@@ -58,6 +61,7 @@ Each method calls one public Python function and only converts JSON.
 | `generate.candidates` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed`, `count`, `styles`, `groove`, `rank`, `preview` | seeded `candidates`, ranked when preferences exist |
 | `process.preview` | `ghostbreak.samples.recipe_preview.preview_recipe` | `source`, optional `recipe`, `bit_depth` (24) | cached preview WAV, before/after metrics, recipe provenance |
 | `process.commit` | `ghostbreak.samples.recipe_preview.commit_recipe` | `source`, `audio_pool`, optional `recipe`, `bit_depth`, `container`, `dither_seed` | one imported pool file with `ProcessingRecord` provenance |
+| `patterns.*`, `combo.*`, `banks.*` | see [Pattern library](#pattern-library-149-150) | | |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
@@ -66,6 +70,9 @@ limited to full scale, undithered, so the same request gives the same bytes.
 
 The reference renderer plays each step once. `trig_count`, `sample_lock`,
 `slice` and `locks` in a document are ignored by `pattern.render` for now.
+`FILL` and `!FILL` trig conditions are honoured: `fill_active` turns FILL mode on
+throughout and `fill_last_bar` for the last bar of each loop. Trigs with any
+other condition always play.
 
 A synthetic kit spec (no paths) is
 `{"kind": "synthetic", "family": "bright-clean", "seed": 0, "tracks": {"0": "kick"}}`.
@@ -541,6 +548,32 @@ Example:
 An empty or omitted recipe is the default import: no `pad_leading`, and
 flag-equivalent recipes keep the pool names and bytes the importer always
 produced.
+
+## Pattern library (#149, #150)
+
+Behaviour is described in [pattern-library.md](pattern-library.md).
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `patterns.generate_family` | `genre`, optional `subgenre`, `seed` (0), `count` (4, from 2 to 8), `name`, `bpm`, `groove_intensity` (0), `save` (true) | `saved`, `family`, `patterns` (PatternDocuments in bank order) |
+| `patterns.list` | optional `group` (`"family"` or `"flat"`), `genre`, `subgenre`, `family_id`, `kit_id`, `min_rating`, `sort` (`"newest"`, `"name"`, `"rating"`) | `total`, `unreadable`, then `families` and `ungrouped`, or `patterns` |
+| `patterns.get` | `pattern_id` | metadata, `rating`, `pattern` |
+| `patterns.delete` | `pattern_id` or `family_id` | `deleted` ids, `count` |
+| `patterns.audition` | `pattern_id`, optional `kit_id` or `kit`, `tempo`, `scale`, `fill_active`, `fill_last_bar` | as `pattern.render`, plus `name` |
+| `combo.rate` | `pattern_id`, `kit_id`, any of `pattern_rating`, `kit_rating`, `combo_rating` (1 to 5), optional `notes` | `recorded`, then `pattern`, `kit` and `combo` statistics |
+| `combo.ratings` | optional `pattern_id`, `kit_id` | `total`, `corrupt_count`, `patterns`, `kits`, `combos`, best first |
+| `banks.preview_plan` | `slots`, optional `kit_id`, `bpm`, `micro_timing` (false), `flex_ram_budget_mb` (64) | the plan: `ready`, `slots`, `flex_slots`, `flex_ram`, `issues` |
+| `banks.build` | as above, plus `card`, `set_name`, `project_name`, optional `os_version` | `set_dir`, `project_dir`, `samples`, `bank_checksum`, `preflight`, `plan` |
+
+A slot is `{"pattern_id": id}` or `{"family_id": id}`, which adds the whole
+family. Either may carry its own `kit_id`; otherwise the top-level one applies.
+With `kit_id` set, `patterns.list` sorts and filters by the combination's rating
+instead of the pattern's own.
+
+`banks.preview_plan` writes nothing. `banks.build` refuses a plan that is not
+`ready`. `card` must be an existing folder outside the library, and the set must
+not exist yet. An unknown kit is `-32005`, an unknown pattern or family is
+`-32006`, and a library that cannot be read or written is `-32004`.
 
 ## Golden fixtures
 

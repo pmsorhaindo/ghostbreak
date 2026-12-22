@@ -15,6 +15,8 @@ TRIAL_NOT_FOUND = -32001
 TRIAL_ALREADY_RATED = -32002
 RATINGS_LOG_CORRUPT = -32003
 STORE_ERROR = -32004
+KIT_NOT_FOUND = -32005
+PATTERN_NOT_FOUND = -32006
 
 MESSAGES = {
     PARSE_ERROR: "Parse error",
@@ -26,6 +28,8 @@ MESSAGES = {
     TRIAL_ALREADY_RATED: "Trial already rated",
     RATINGS_LOG_CORRUPT: "Ratings log corrupt",
     STORE_ERROR: "Store error",
+    KIT_NOT_FOUND: "Kit not found",
+    PATTERN_NOT_FOUND: "Pattern not found",
 }
 
 

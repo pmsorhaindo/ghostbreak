@@ -26,6 +26,13 @@ _BINARY = {
 }
 
 
+# Bank plans show this whenever a document has trig conditions. The readers in
+# this module cannot check condition bytes either, for the same reason.
+CONDITIONAL_TRIGS_PENDING = (
+    "hardware pending: how a bank file stores FILL and other trig conditions is "
+    "unverified on MKII OS 1.40C until the #110 capture, so none are written"
+)
+
 _BANK_LETTERS = "ABCDEFGHIJKLMNOP"
 
 
@@ -231,6 +238,8 @@ class Expectations:
     bpm: int = 165
     bars: int = 4
     banks: int = 1
+    # A caller-chosen rhythm, so one pattern need not be the milestone break.
+    custom: bool = False
 
     def __post_init__(self) -> None:
         if type(self.bars) is not int or self.bars not in _NORMAL_SCALE:
@@ -243,7 +252,8 @@ class Expectations:
     @property
     def milestone(self) -> bool:
         return (
-            self.patterns == 1
+            not self.custom
+            and self.patterns == 1
             and self.steps == 64
             and self.bars == 4
             and self.banks == 1
@@ -252,7 +262,7 @@ class Expectations:
     @property
     def generated(self) -> bool:
         """Include single long breaks, preserving custom step checks at 1X."""
-        return self.patterns > 1 or self.bars != 4 or self.banks > 1
+        return self.custom or self.patterns > 1 or self.bars != 4 or self.banks > 1
 
 
 # Page-local LEDs from the milestone break table in docs/project-writer.md.

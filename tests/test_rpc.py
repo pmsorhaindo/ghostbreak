@@ -274,6 +274,15 @@ class TestParity:
             "generate.candidates",
             "process.preview",
             "process.commit",
+            "patterns.generate_family",
+            "patterns.list",
+            "patterns.get",
+            "patterns.delete",
+            "patterns.audition",
+            "combo.rate",
+            "combo.ratings",
+            "banks.preview_plan",
+            "banks.build",
         }
 
     def test_methods_target_public_functions(self) -> None:
