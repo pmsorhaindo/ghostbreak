@@ -11,15 +11,17 @@ Timing facts used here:
 - One voice per track: a new trig cuts the previous voice with a 2 ms fade
   (assumed track monophony; hardware check still open).
 - **Preview-only lock approximations (#107 F4-F)**: ``ptch`` (index 0),
-  ``atk``/``hold``/``rel`` (AHR, indices 12–14) and ``rtrg``/``rtim`` (retrig,
-  indices 4–5) are **inferred** locks whose byte-to-unit curves are unverified
-  on MKII OS 1.40C. Their approximations here are strictly preview-only and
-  leave unlocked renders bit-identical.
+  ``atk``/``hold``/``rel`` (AHR, indices 12–14), ``vol`` (explicit AMP VOL,
+  index 15) and ``rtrg``/``rtim`` (retrig, indices 4–5) are **inferred** locks
+  whose byte-to-unit curves are unverified on MKII OS 1.40C. Their
+  approximations here are strictly preview-only and leave unlocked renders
+  bit-identical.
 """
 
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -40,7 +42,7 @@ MAX_RENDER_SECONDS = 300.0
 # Preview-only lock approximations (#107 F4-F). All of these controls have
 # LockStatus.INFERRED in lockspec.py; byte-to-unit scaling awaits #67 capture.
 PREVIEW_ONLY_LOCK_KEYS: frozenset[str] = frozenset(
-    {"ptch", "atk", "hold", "rel", "rtrg", "rtim"}
+    {"ptch", "atk", "hold", "rel", "rtrg", "rtim", "vol"}
 )
 LOCK_APPROXIMATION_NOTE = (
     "preview-only approximation: inferred lock byte-to-unit mappings are "
@@ -53,6 +55,10 @@ REL_INFINITE = 127
 RTRG_OFF = 0
 RTIM_DEFAULT = 79
 MAX_RETRIG_REPEATS = 16
+# Bounded mix chunk (~1 MiB stereo float64) and repitch cache budget so long
+# stored voices with many lock-varied hits cannot exhaust memory.
+_MIX_CHUNK_FRAMES = 65_536
+_MAX_PTCH_CACHE_BYTES = 64 * 1024 * 1024
 # ln(1000): -60 dB exponential decay factor at normalized t = 1.
 _EXP_DECAY_60DB = math.log(1000.0)
 
@@ -211,6 +217,99 @@ def apply_ptch_approximate(voice: np.ndarray, ptch: int) -> np.ndarray:
     return pitch_resample(voice, semitones).samples
 
 
+def _ahr_params(
+    *,
+    atk: int | None,
+    hold: int | None,
+    rel: int | None,
+    step_frames: float,
+    sample_rate: int,
+) -> tuple[bool, int, int | None, int | None]:
+    """Resolve validated AHR timings without allocating an envelope buffer."""
+
+    atk_val = ATK_DEFAULT if atk is None else _check_lock_byte("atk", atk)
+    rel_val = REL_INFINITE if rel is None else _check_lock_byte("rel", rel)
+    if hold is None:
+        hold_val = 0 if rel_val < REL_INFINITE else HOLD_INFINITE
+    else:
+        hold_val = _check_lock_byte("hold", hold)
+
+    if atk_val == 0 and (hold_val == HOLD_INFINITE or rel_val == REL_INFINITE):
+        return True, 0, None, None
+
+    attack_s = (atk_val / 127.0) ** 2 * 1.0
+    attack_frames = int(round(attack_s * sample_rate))
+    if hold_val < HOLD_INFINITE and rel_val < REL_INFINITE:
+        hold_steps = (hold_val / 126.0) * 16.0
+        hold_frames = int(round(hold_steps * step_frames))
+        rel_start = attack_frames + hold_frames
+        release_s = 0.005 + (rel_val / 126.0) ** 2 * 1.995
+        release_frames = max(1, int(round(release_s * sample_rate)))
+        return False, attack_frames, rel_start, release_frames
+    return False, attack_frames, None, None
+
+
+def _ahr_envelope_slice(
+    start: int,
+    stop: int,
+    *,
+    attack_frames: int,
+    rel_start: int | None,
+    release_frames: int | None,
+) -> np.ndarray:
+    """Compute ``ahr_envelope_approximate(...)[start:stop]`` for a bounded slice."""
+
+    env = np.ones(stop - start, dtype=np.float64)
+    if stop <= start:
+        return env
+    if attack_frames > 0 and start < attack_frames:
+        a_stop = min(stop, attack_frames)
+        env[: a_stop - start] = (
+            np.arange(start, a_stop, dtype=np.float64) / float(attack_frames)
+        )
+    if rel_start is not None and release_frames is not None:
+        rel_end = rel_start + release_frames
+        if stop > rel_start and start < rel_end:
+            r_start = max(start, rel_start)
+            r_stop = min(stop, rel_end)
+            t = np.arange(r_start - rel_start, r_stop - rel_start, dtype=np.float64) / float(
+                release_frames
+            )
+            decay = (np.exp(-_EXP_DECAY_60DB * t) - 1e-3) / (1.0 - 1e-3)
+            env[r_start - start : r_stop - start] *= np.clip(decay, 0.0, 1.0)
+        if stop > rel_end:
+            z_start = max(start, rel_end)
+            env[z_start - start :] = 0.0
+    return env
+
+
+def _ahr_effective_frames(
+    frames: int,
+    *,
+    atk: int | None,
+    hold: int | None,
+    rel: int | None,
+    step_frames: float,
+    sample_rate: int,
+) -> int:
+    """Exact trimmed frame length of :func:`apply_ahr_approximate` in O(1)."""
+
+    if frames <= 0:
+        return 0
+    if atk is None and hold is None and rel is None:
+        return frames
+    is_identity, _attack_frames, rel_start, release_frames = _ahr_params(
+        atk=atk,
+        hold=hold,
+        rel=rel,
+        step_frames=step_frames,
+        sample_rate=sample_rate,
+    )
+    if is_identity or rel_start is None or release_frames is None:
+        return frames
+    return max(1, min(frames, rel_start + release_frames))
+
+
 def ahr_envelope_approximate(
     frames: int,
     *,
@@ -232,39 +331,22 @@ def ahr_envelope_approximate(
         raise ValueError("frames must be a non-negative integer")
     if step_frames <= 0 or not math.isfinite(step_frames):
         raise ValueError("step_frames must be finite and positive")
-    atk_val = ATK_DEFAULT if atk is None else _check_lock_byte("atk", atk)
-    rel_val = REL_INFINITE if rel is None else _check_lock_byte("rel", rel)
-    if hold is None:
-        hold_val = 0 if rel_val < REL_INFINITE else HOLD_INFINITE
-    else:
-        hold_val = _check_lock_byte("hold", hold)
-
-    env = np.ones(int(frames), dtype=np.float64)
-    if frames == 0:
-        return env
-    if atk_val == 0 and (hold_val == HOLD_INFINITE or rel_val == REL_INFINITE):
-        return env
-
-    attack_s = (atk_val / 127.0) ** 2 * 1.0
-    attack_frames = int(round(attack_s * sample_rate))
-    if attack_frames > 0:
-        rise = min(int(frames), attack_frames)
-        env[:rise] = np.arange(rise, dtype=np.float64) / float(attack_frames)
-
-    if hold_val < HOLD_INFINITE and rel_val < REL_INFINITE:
-        hold_steps = (hold_val / 126.0) * 16.0
-        hold_frames = int(round(hold_steps * step_frames))
-        rel_start = attack_frames + hold_frames
-        if rel_start < frames:
-            release_s = 0.005 + (rel_val / 126.0) ** 2 * 1.995
-            release_frames = max(1, int(round(release_s * sample_rate)))
-            end = min(int(frames), rel_start + release_frames)
-            t = np.arange(end - rel_start, dtype=np.float64) / float(release_frames)
-            decay = (np.exp(-_EXP_DECAY_60DB * t) - 1e-3) / (1.0 - 1e-3)
-            env[rel_start:end] *= np.clip(decay, 0.0, 1.0)
-            if end < frames:
-                env[end:] = 0.0
-    return env
+    is_identity, attack_frames, rel_start, release_frames = _ahr_params(
+        atk=atk,
+        hold=hold,
+        rel=rel,
+        step_frames=step_frames,
+        sample_rate=sample_rate,
+    )
+    if frames == 0 or is_identity:
+        return np.ones(int(frames), dtype=np.float64)
+    return _ahr_envelope_slice(
+        0,
+        int(frames),
+        attack_frames=attack_frames,
+        rel_start=rel_start,
+        release_frames=release_frames,
+    )
 
 
 def apply_ahr_approximate(
@@ -324,7 +406,8 @@ def retrig_offsets_approximate(
 
     ``rtrg`` 0 or ``None`` emits only the initial hit ``(0,)``. Positive
     ``rtrg`` repeats the hit up to :data:`MAX_RETRIG_REPEATS` times spaced by
-    :func:`rtim_to_steps_approximate`. Unverified on MKII OS 1.40C.
+    :func:`rtim_to_steps_approximate`, rounding each cumulative offset rather
+    than rounding the single-step interval first. Unverified on MKII OS 1.40C.
     """
 
     if step_frames <= 0 or not math.isfinite(step_frames):
@@ -337,8 +420,87 @@ def retrig_offsets_approximate(
     repeats = min(count, MAX_RETRIG_REPEATS)
     if repeats == 0:
         return (0,)
-    interval = max(1, int(round(rtim_to_steps_approximate(rtim_val) * step_frames)))
-    return tuple(index * interval for index in range(repeats + 1))
+    interval_frames = rtim_to_steps_approximate(rtim_val) * step_frames
+    offsets: list[int] = [0]
+    for index in range(1, repeats + 1):
+        offset = int(round(index * interval_frames))
+        if offset <= offsets[-1]:
+            offset = offsets[-1] + 1
+        offsets.append(offset)
+    return tuple(offsets)
+
+
+def _retrig_repeat_onsets(
+    onset_base: float,
+    onset: int,
+    *,
+    rtrg: int | None,
+    rtim: int | None,
+    step_frames: float,
+) -> tuple[int, ...]:
+    """Absolute repeat onsets rounded cumulatively from the exact hit onset."""
+
+    count = RTRG_OFF if rtrg is None else _check_lock_byte("rtrg", rtrg)
+    rtim_val = RTIM_DEFAULT if rtim is None else _check_lock_byte("rtim", rtim)
+    repeats = min(count, MAX_RETRIG_REPEATS)
+    if repeats == 0:
+        return ()
+    interval_frames = rtim_to_steps_approximate(rtim_val) * step_frames
+    onsets: list[int] = []
+    prev = onset
+    for index in range(1, repeats + 1):
+        repeat_onset = int(round(onset_base + index * interval_frames))
+        if repeat_onset <= prev:
+            repeat_onset = prev + 1
+        onsets.append(repeat_onset)
+        prev = repeat_onset
+    return tuple(onsets)
+
+
+def _ptch_output_frames(frames_in: int, ptch: int | None) -> int:
+    if ptch is None or ptch == PTCH_NEUTRAL:
+        return frames_in
+    ratio = 2.0 ** (ptch_to_semitones_approximate(ptch) / 12.0)
+    return max(1, int(round(frames_in / ratio)))
+
+
+class _BoundedVoiceCache:
+    """LRU cache for repitched voices bounded by total array byte footprint."""
+
+    def __init__(self, max_bytes: int = _MAX_PTCH_CACHE_BYTES) -> None:
+        self._max_bytes = max_bytes
+        self._bytes = 0
+        self._entries: OrderedDict[tuple[int, int], np.ndarray] = OrderedDict()
+
+    def get(self, key: tuple[int, int]) -> np.ndarray | None:
+        found = self._entries.get(key)
+        if found is not None:
+            self._entries.move_to_end(key)
+        return found
+
+    def put(self, key: tuple[int, int], value: np.ndarray) -> None:
+        size = int(value.nbytes)
+        if size > self._max_bytes:
+            return
+        old = self._entries.pop(key, None)
+        if old is not None:
+            self._bytes -= int(old.nbytes)
+        while self._entries and self._bytes + size > self._max_bytes:
+            _, evicted = self._entries.popitem(last=False)
+            self._bytes -= int(evicted.nbytes)
+        self._entries[key] = value
+        self._bytes += size
+
+
+def _validate_lock_dict(raw_locks: Mapping[str, int]) -> dict[str, int]:
+    if not isinstance(raw_locks, Mapping):
+        raise TypeError("step locks must be a mapping")
+    validated: dict[str, int] = {}
+    for name, val in raw_locks.items():
+        if not isinstance(name, str) or not name:
+            raise ValueError("lock names must be non-empty strings")
+        validated[name] = _check_lock_byte(name, val)
+    return validated
 
 
 def render(
@@ -347,7 +509,11 @@ def render(
     tempo: float,
     *,
     groove: Mapping[tuple[int, int], int] | None = None,
-    locks: Mapping[tuple[int, int], Mapping[str, int]] | None = None,
+    locks: (
+        Mapping[tuple[int, int], Mapping[str, int]]
+        | Sequence[Mapping[str, int] | None]
+        | None
+    ) = None,
     scale: str = "1X",
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
@@ -358,8 +524,10 @@ def render(
     ``(track, step)`` to signed #65 ticks; tick duration is always the 1X value
     even when ``scale`` is 1/2X or 1/4X (UNKNOWN on 1.40C). ``locks`` optionally
     maps ``(track, step)`` to a mapping of registry lock keys to raw 0–127
-    values; preview-only approximations apply for ``ptch``, ``atk``, ``hold``,
-    ``rel``, ``rtrg``, ``rtim`` (and ``vol`` when explicitly locked).
+    values, or provides a sequence aligned 1-to-1 with ``break_.hits`` to
+    preserve per-trig identity when trigs are stacked; preview-only
+    approximations apply for ``ptch``, ``atk``, ``hold``, ``rel``, ``rtrg``,
+    ``rtim`` and explicit ``vol``.
 
     Returns float64 stereo ``(frames, 2)``: two full loops plus the longest
     remaining voice tail after the second loop.
@@ -406,59 +574,81 @@ def render(
             raise ValueError("groove ticks must be -23 to 23")
 
     lock_map: dict[tuple[int, int], dict[str, int]] = {}
+    hit_locks_seq: list[dict[str, int] | None] | None = None
     if locks is not None:
-        if not isinstance(locks, Mapping):
-            raise TypeError("locks must be a mapping of (track, step) → lock dict")
-        for key, raw_locks in locks.items():
-            if not isinstance(key, tuple) or len(key) != 2:
-                raise ValueError("locks keys must be (track, step)")
-            if not isinstance(raw_locks, Mapping):
-                raise TypeError("step locks must be a mapping")
-            validated: dict[str, int] = {}
-            for name, val in raw_locks.items():
-                if not isinstance(name, str) or not name:
-                    raise ValueError("lock names must be non-empty strings")
-                validated[name] = _check_lock_byte(name, val)
-            if validated:
-                lock_map[(int(key[0]), int(key[1]))] = validated
-
-    ptch_cache: dict[tuple[int, int], np.ndarray] = {}
-
-    def _voice_for(track: int, step_locks: Mapping[str, int] | None) -> np.ndarray:
-        voice = voices[track]
-        if not step_locks:
-            return voice
-        ptch = step_locks.get("ptch")
-        if ptch is not None and ptch != PTCH_NEUTRAL:
-            cache_key = (track, ptch)
-            cached = ptch_cache.get(cache_key)
-            if cached is None:
-                cached = apply_ptch_approximate(voice, ptch)
-                ptch_cache[cache_key] = cached
-            voice = cached
-        atk = step_locks.get("atk")
-        hold = step_locks.get("hold")
-        rel = step_locks.get("rel")
-        if atk is not None or hold is not None or rel is not None:
-            voice = apply_ahr_approximate(
-                voice,
-                atk=atk,
-                hold=hold,
-                rel=rel,
-                step_frames=step_frames,
-                sample_rate=sample_rate,
+        if isinstance(locks, Mapping):
+            for key, raw_locks in locks.items():
+                if not isinstance(key, tuple) or len(key) != 2:
+                    raise ValueError("locks keys must be (track, step)")
+                validated = _validate_lock_dict(raw_locks)
+                if validated:
+                    lock_map[(int(key[0]), int(key[1]))] = validated
+        elif isinstance(locks, Sequence) and not isinstance(locks, (str, bytes)):
+            if len(locks) != len(hits):
+                raise ValueError("per-hit locks sequence must match break.hits length")
+            hit_locks_seq = []
+            for raw_locks in locks:
+                if raw_locks is None:
+                    hit_locks_seq.append(None)
+                else:
+                    validated = _validate_lock_dict(raw_locks)
+                    hit_locks_seq.append(validated or None)
+        else:
+            raise TypeError(
+                "locks must be a mapping of (track, step) → lock dict or a sequence aligned with hits"
             )
-        return voice
 
-    # Place each primary hit once per loop, then expand any preview-only retrigs
-    # without letting retrigs cross the next primary hit or loop boundary.
-    primary: dict[int, list[tuple[int, int, float, np.ndarray, tuple[int, ...]]]] = {
-        t: [] for t in voices
-    }
+    ptch_cache = _BoundedVoiceCache()
+
+    def _base_voice(track: int, ptch: int | None) -> np.ndarray:
+        voice = voices[track]
+        if ptch is None or ptch == PTCH_NEUTRAL:
+            return voice
+        cache_key = (track, ptch)
+        cached = ptch_cache.get(cache_key)
+        if cached is None:
+            cached = apply_ptch_approximate(voice, ptch)
+            ptch_cache.put(cache_key, cached)
+        return cached
+
+    def _voice_len(
+        track: int,
+        ptch: int | None,
+        atk: int | None,
+        hold: int | None,
+        rel: int | None,
+    ) -> int:
+        base_frames = _ptch_output_frames(int(voices[track].shape[0]), ptch)
+        return _ahr_effective_frames(
+            base_frames,
+            atk=atk,
+            hold=hold,
+            rel=rel,
+            step_frames=step_frames,
+            sample_rate=sample_rate,
+        )
+
+    # Lightweight event descriptors: (onset, gain, track, ptch, atk, hold, rel).
+    # Audio slicing and AHR shaping happen on demand in the mix pass so long
+    # stored voices never retain per-hit copies across the pattern.
+    Event = tuple[int, float, int, int | None, int | None, int | None, int | None]
+    Primary = tuple[
+        int,
+        int,
+        float,
+        int,
+        int | None,
+        int | None,
+        int | None,
+        int | None,
+        tuple[int, ...],
+    ]
+
+    primary: dict[int, list[Primary]] = {t: [] for t in voices}
     for loop in range(LOOPS):
         loop_origin = loop * loop_frames
         loop_end = loop_origin + loop_frames
-        for hit in hits:
+        for hit_index, hit in enumerate(hits):
             track = int(hit.track)
             if not 0 <= track < TRACK_COUNT:
                 raise ValueError(f"hit track {track} outside 0..{TRACK_COUNT - 1}")
@@ -469,91 +659,169 @@ def render(
                 raise ValueError(f"hit step {step} outside 1..{steps}")
             ticks = int(offsets.get((track, step), 0))
             # Step centres on the start of the step (step 1 → t=0).
-            onset = loop_origin + int(round((step - 1) * step_frames + ticks * tick_frames))
+            onset_exact = loop_origin + (step - 1) * step_frames + ticks * tick_frames
+            onset = int(round(onset_exact))
             if onset < 0:
                 onset = 0
-            step_locks = lock_map.get((track, step))
+                onset_base = 0.0
+            else:
+                onset_base = onset_exact
+            step_locks = (
+                hit_locks_seq[hit_index]
+                if hit_locks_seq is not None
+                else lock_map.get((track, step))
+            )
             if step_locks and "vol" in step_locks:
                 gain = _vol_lock_to_gain_approximate(step_locks["vol"])
             else:
                 gain = velocity_to_gain_approximate(int(hit.velocity))
-            voice = _voice_for(track, step_locks)
+            ptch = step_locks.get("ptch") if step_locks else None
+            if ptch == PTCH_NEUTRAL:
+                ptch = None
+            atk = step_locks.get("atk") if step_locks else None
+            hold = step_locks.get("hold") if step_locks else None
+            rel = step_locks.get("rel") if step_locks else None
             if step_locks and ("rtrg" in step_locks or "rtim" in step_locks):
-                retrig_deltas = retrig_offsets_approximate(
+                repeat_onsets = _retrig_repeat_onsets(
+                    onset_base,
+                    onset,
                     rtrg=step_locks.get("rtrg"),
                     rtim=step_locks.get("rtim"),
                     step_frames=step_frames,
                 )
             else:
-                retrig_deltas = (0,)
+                repeat_onsets = ()
             primary.setdefault(track, []).append(
-                (onset, loop_end, gain, voice, retrig_deltas)
+                (onset, loop_end, gain, track, ptch, atk, hold, rel, repeat_onsets)
             )
 
-    events: dict[int, list[tuple[int, float, np.ndarray]]] = {t: [] for t in voices}
+    events: dict[int, list[Event]] = {t: [] for t in voices}
     for track, track_primary in primary.items():
         track_primary.sort(key=lambda item: item[0])
         track_events = events[track]
-        for index, (onset, loop_end, gain, voice, retrig_deltas) in enumerate(
-            track_primary
-        ):
-            track_events.append((onset, gain, voice))
-            if len(retrig_deltas) > 1:
+        for index, (
+            onset,
+            loop_end,
+            gain,
+            ev_track,
+            ptch,
+            atk,
+            hold,
+            rel,
+            repeat_onsets,
+        ) in enumerate(track_primary):
+            track_events.append((onset, gain, ev_track, ptch, atk, hold, rel))
+            if repeat_onsets:
                 next_onset = (
                     track_primary[index + 1][0]
                     if index + 1 < len(track_primary)
                     else None
                 )
                 stop = loop_end if next_onset is None else min(loop_end, next_onset)
-                for delta in retrig_deltas[1:]:
-                    repeat_onset = onset + delta
+                for repeat_onset in repeat_onsets:
                     if repeat_onset >= stop:
                         break
-                    track_events.append((repeat_onset, gain, voice))
+                    track_events.append(
+                        (repeat_onset, gain, ev_track, ptch, atk, hold, rel)
+                    )
+
+    fade_n = max(1, int(round(FADE_S * sample_rate)))
 
     # Longest end sample across tracks (for tail after two loops).
     last_end = 2 * loop_frames
-    for track, track_events in events.items():
+    for track_events in events.values():
         track_events.sort(key=lambda item: item[0])
-        for index, (onset, _gain, sample) in enumerate(track_events):
+        for index, (onset, _gain, ev_track, ptch, atk, hold, rel) in enumerate(
+            track_events
+        ):
             next_onset = (
                 track_events[index + 1][0]
                 if index + 1 < len(track_events)
                 else None
             )
-            end = onset + int(sample.shape[0])
+            voice_len = _voice_len(ev_track, ptch, atk, hold, rel)
+            end = onset + voice_len
             if next_onset is not None:
-                fade = max(1, int(round(FADE_S * sample_rate)))
-                end = min(end, next_onset + fade)
+                end = min(end, next_onset + fade_n)
             last_end = max(last_end, end)
 
     total = max(2 * loop_frames, last_end)
     mix = np.zeros((total, 2), dtype=np.float64)
-    fade_n = max(1, int(round(FADE_S * sample_rate)))
 
     for track_events in events.values():
-        for index, (onset, gain, sample) in enumerate(track_events):
+        for index, (onset, gain, ev_track, ptch, atk, hold, rel) in enumerate(
+            track_events
+        ):
             if gain == 0.0:
                 continue
-            voice = sample * gain
+            voice_len = _voice_len(ev_track, ptch, atk, hold, rel)
+            if voice_len <= 0 or onset >= total:
+                continue
             next_onset = (
                 track_events[index + 1][0]
                 if index + 1 < len(track_events)
                 else None
             )
-            if next_onset is not None and next_onset < onset + voice.shape[0]:
+            if next_onset is not None and next_onset < onset + voice_len:
                 # Cut at the next trig with a 2 ms fade starting at that trig.
                 cut = next_onset - onset
                 if cut <= 0:
                     continue
-                keep = min(voice.shape[0], cut + fade_n)
-                voice = voice[:keep].copy()
+                keep = min(voice_len, cut + fade_n)
                 fade_len = keep - cut
-                if fade_len > 0:
-                    voice[cut:] *= np.linspace(1.0, 0.0, fade_len, endpoint=True)[
-                        :, None
+            else:
+                cut = voice_len
+                keep = voice_len
+                fade_len = 0
+
+            limit = min(keep, total - onset)
+            if limit <= 0:
+                continue
+
+            base_voice = _base_voice(ev_track, ptch)
+            limit = min(limit, int(base_voice.shape[0]))
+            has_ahr = atk is not None or hold is not None or rel is not None
+            if has_ahr:
+                is_identity, attack_frames, rel_start, release_frames = _ahr_params(
+                    atk=atk,
+                    hold=hold,
+                    rel=rel,
+                    step_frames=step_frames,
+                    sample_rate=sample_rate,
+                )
+                has_ahr = not is_identity
+            else:
+                attack_frames = 0
+                rel_start = None
+                release_frames = None
+
+            fade_curve = (
+                np.linspace(1.0, 0.0, fade_len, endpoint=True)
+                if fade_len > 0
+                else None
+            )
+
+            for pos in range(0, limit, _MIX_CHUNK_FRAMES):
+                stop = min(limit, pos + _MIX_CHUNK_FRAMES)
+                sub = base_voice[pos:stop]
+                if has_ahr:
+                    env = _ahr_envelope_slice(
+                        pos,
+                        stop,
+                        attack_frames=attack_frames,
+                        rel_start=rel_start,
+                        release_frames=release_frames,
+                    )
+                    chunk = sub * env[:, None]
+                    chunk *= gain
+                else:
+                    chunk = sub * gain
+                if fade_curve is not None and stop > cut:
+                    f_start = max(pos, cut)
+                    chunk[f_start - pos : stop - pos] *= fade_curve[
+                        f_start - cut : stop - cut, None
                     ]
-            _add_at(mix, onset, voice)
+                mix[onset + pos : onset + stop] += chunk
 
     return mix
 

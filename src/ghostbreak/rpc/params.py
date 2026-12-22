@@ -61,13 +61,17 @@ def number(
     value = params[name]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise invalid_params(f"{name} must be a number")
-    if not math.isfinite(value):
+    try:
+        numeric = float(value)
+    except OverflowError:
+        raise invalid_params(f"{name} is out of range") from None
+    if not math.isfinite(numeric):
         raise invalid_params(f"{name} must be finite")
-    if low is not None and (value <= low if exclusive_low else value < low):
+    if low is not None and (numeric <= low if exclusive_low else numeric < low):
         raise invalid_params(f"{name} must be {_range(low, high, exclusive_low)}")
-    if high is not None and value > high:
+    if high is not None and numeric > high:
         raise invalid_params(f"{name} must be {_range(low, high, exclusive_low)}")
-    return float(value)
+    return numeric
 
 
 def text(params: Mapping[str, Any], name: str, default: str | None) -> str | None:

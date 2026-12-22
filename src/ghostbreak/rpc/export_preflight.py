@@ -8,6 +8,7 @@ outside ``<card-folder>``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -40,6 +41,24 @@ def _require_test_card(ctx: Context, method: str) -> Path:
     return root
 
 
+def _app_data_root(ctx: Context) -> Path:
+    return resolve_app_data(ctx.app_data).resolve()
+
+
+def _reject_library_overlap(
+    path: Path,
+    app_data: Path,
+    what: str,
+    *,
+    include_ancestors: bool = False,
+) -> None:
+    resolved = path.resolve()
+    if resolved.is_relative_to(app_data):
+        raise invalid_params(f"{what} must be outside the library folder")
+    if include_ancestors and app_data.is_relative_to(resolved):
+        raise invalid_params(f"{what} must not contain the library folder")
+
+
 def _resolve_card(params: Mapping[str, Any], ctx: Context, method: str) -> Path:
     root = _require_test_card(ctx, method)
     raw = p.text(params, "card", None)
@@ -49,8 +68,7 @@ def _resolve_card(params: Mapping[str, Any], ctx: Context, method: str) -> Path:
     card = candidate.resolve()
     if not card.is_relative_to(root):
         raise invalid_params("card must be within the server's test card folder")
-    if card.is_relative_to(resolve_app_data(ctx.app_data)):
-        raise invalid_params("card must be outside the library folder")
+    _reject_library_overlap(card, _app_data_root(ctx), "card")
     if not card.is_dir():
         raise invalid_params("the card folder does not exist")
     return card
@@ -66,7 +84,7 @@ def _parse_allow_locks(params: Mapping[str, Any]) -> frozenset[int]:
 
 
 def _resolve_snapshot_file(
-    params: Mapping[str, Any], name: str, root: Path
+    params: Mapping[str, Any], name: str, root: Path, app_data: Path
 ) -> Path | None:
     raw = p.text(params, name, None)
     if raw is None:
@@ -77,6 +95,7 @@ def _resolve_snapshot_file(
     resolved = candidate.resolve()
     if not resolved.is_relative_to(root):
         raise invalid_params(f"{name} must be within the server's test card folder")
+    _reject_library_overlap(resolved, app_data, name)
     if not resolved.is_file():
         raise invalid_params(f"{name} does not exist")
     return resolved
@@ -99,7 +118,27 @@ def export_project_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any
             "flex_ram_budget_mb",
         },
     )
-    card = _resolve_card(params, ctx, "export.project")
+    # Validate pure scalar and document params before any filesystem work.
+    allow_locks = _parse_allow_locks(params)
+    bpm = p.integer(params, "bpm", None, 30, 300)
+    micro_timing = p.boolean(params, "micro_timing", False)
+    os_version = p.text(params, "os_version", MODWERK_OS_VERSION) or MODWERK_OS_VERSION
+    flex_ram_budget_mb = p.number(
+        params, "flex_ram_budget_mb", DEFAULT_FLEX_RAM_MB, 0, exclusive_low=True
+    )
+    assert flex_ram_budget_mb is not None
+    if not math.isfinite(flex_ram_budget_mb * 1024 * 1024):
+        raise invalid_params("flex_ram_budget_mb is out of range")
+
+    raw_set_name = p.text(params, "set_name", None)
+    raw_project_name = p.text(params, "project_name", None)
+    assert raw_set_name is not None and raw_project_name is not None
+    try:
+        set_segment = _segment(raw_set_name, "set name")
+        _segment(raw_project_name, "project name")
+    except CardWriteError as exc:
+        raise invalid_params(str(exc)) from None
+
     raw_patterns = params["patterns"]
     if not isinstance(raw_patterns, list) or not raw_patterns:
         raise invalid_params("patterns must be a non-empty list of PatternDocument objects")
@@ -107,10 +146,17 @@ def export_project_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any
 
     kit = params.get("kit")
     kit_id = p.text(params, "kit_id", None)
+    if kit_id is not None and kit is not None:
+        raise invalid_params("give either kit or kit_id, not both")
+
+    card = _resolve_card(params, ctx, "export.project")
+    app_data = _app_data_root(ctx)
+    _reject_library_overlap(
+        card / set_segment, app_data, "set folder", include_ancestors=True
+    )
+
     kit_dir = None
     if kit_id is not None:
-        if kit is not None:
-            raise invalid_params("give either kit or kit_id, not both")
         try:
             kit_dir = find_stored_kit(resolve_app_data(ctx.app_data), kit_id).folder
         except StoredKitNotFound as exc:
@@ -122,21 +168,12 @@ def export_project_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any
                 STORE_ERROR, data={"detail": "the kit library could not be read"}
             ) from None
 
-    allow_locks = _parse_allow_locks(params)
-    bpm = p.integer(params, "bpm", None, 30, 300)
-    micro_timing = p.boolean(params, "micro_timing", False)
-    os_version = p.text(params, "os_version", MODWERK_OS_VERSION) or MODWERK_OS_VERSION
-    flex_ram_budget_mb = p.number(
-        params, "flex_ram_budget_mb", DEFAULT_FLEX_RAM_MB, 0, exclusive_low=True
-    )
-    assert flex_ram_budget_mb is not None
-
     try:
         result = export_project(
             docs,
             card,
-            params["set_name"],
-            params["project_name"],
+            raw_set_name,
+            raw_project_name,
             kit=kit,
             kit_dir=kit_dir,
             bpm=bpm,
@@ -174,6 +211,7 @@ def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]
         },
     )
     root = _require_test_card(ctx, "preflight.run")
+    app_data = _app_data_root(ctx)
     has_dir = "set_dir" in params and params["set_dir"] is not None
     has_name = "set_name" in params and params["set_name"] is not None
     if has_dir == has_name:
@@ -189,6 +227,7 @@ def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]
         target = candidate.resolve()
         if not target.is_relative_to(root) or target == root:
             raise invalid_params("set_dir must be a set folder inside the server's test card")
+        _reject_library_overlap(target, app_data, "set_dir", include_ancestors=True)
         if not target.is_dir():
             raise invalid_params("set_dir does not exist")
     else:
@@ -203,7 +242,10 @@ def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]
         if candidate.is_symlink():
             raise invalid_params("set folder must not be a symbolic link")
         target = candidate.resolve()
-        if not target.is_relative_to(root) or not target.is_dir():
+        if not target.is_relative_to(root):
+            raise invalid_params("set folder does not exist inside the test card")
+        _reject_library_overlap(target, app_data, "set folder", include_ancestors=True)
+        if not target.is_dir():
             raise invalid_params("set folder does not exist inside the test card")
 
     patterns = p.integer(params, "patterns", 1, 1, 16)
@@ -225,8 +267,8 @@ def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]
         custom=custom,
         allowed_locks=allow_locks,
     )
-    before = _resolve_snapshot_file(params, "parent_listing_before", root)
-    after = _resolve_snapshot_file(params, "parent_listing_after", root)
+    before = _resolve_snapshot_file(params, "parent_listing_before", root, app_data)
+    after = _resolve_snapshot_file(params, "parent_listing_after", root, app_data)
     report = check_set(
         target,
         parent_listing_before=before,
@@ -246,6 +288,10 @@ def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]
         "files": len(report.hashes),
         "hashes": dict(sorted(report.hashes.items())),
         "slots": {str(slot): path for slot, path in sorted(report.slots.items())},
+        "project_slots": {
+            project: {str(slot): path for slot, path in sorted(slots.items())}
+            for project, slots in sorted(report.project_slots.items())
+        },
         "allowed_locks": sorted(expect.allowed_locks),
         "observed_locks": [
             {

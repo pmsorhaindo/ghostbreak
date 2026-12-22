@@ -56,6 +56,14 @@ Label every listening conclusion that depends on absolute level with this
 caveat. Level matching (below) removes relative loudness as a confounder
 between kits; it does not make the proxy exact.
 
+### Preview-only lock approximations (#107 F4-F)
+
+When `locks` are supplied to `render`, preview-only approximations apply for
+`ptch` (pitch), `atk`/`hold`/`rel` (AHR envelope), `vol` (explicit AMP VOL)
+and `rtrg`/`rtim` (retrig). All seven are **inferred** controls whose
+byte-to-unit scaling is unverified on MKII OS 1.40C (`PREVIEW_ONLY_LOCK_KEYS` /
+`RENDERER_PREVIEW_LOCKS`). Unlocked renders remain bit-identical.
+
 ### Track monophony
 
 One voice per track. A new trig on the same track cuts the previous voice

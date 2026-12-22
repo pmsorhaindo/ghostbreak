@@ -21,6 +21,7 @@ from typing import Any
 
 from ghostbreak.project.bank import (
     AMP_VOL_INDEX,
+    AMP_VOL_UNITY,
     PLOCK_BASE,
     PLOCK_STRIDE,
     TRIG_MASK,
@@ -211,8 +212,9 @@ def apply_locks(
                 raise ValueError(_disallow_message(entry.index))
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError(f"lock {key!r} value must be an integer")
-            if not 0 <= value <= 127:
-                raise ValueError(f"lock {key!r} value must be 0 to 127")
+            max_value = AMP_VOL_UNITY if entry.index == AMP_VOL_INDEX else 127
+            if not 0 <= value <= max_value:
+                raise ValueError(f"lock {key!r} value must be 0 to {max_value}")
             ops.append((item.track, item.step, entry.index, value))
 
         if include_velocity and "vol" not in item.locks and item.velocity is not None:

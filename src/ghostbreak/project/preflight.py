@@ -320,12 +320,15 @@ def _check_locks(
     slots: dict[int, str],
     allowed: frozenset[int] = DEFAULT_ALLOWED_LOCKS,
     observed: set[int] | None = None,
+    *,
+    require_vol: bool = True,
 ) -> None:
     """Validate step p-lock records via the ``lockspec`` registry.
 
     With default ``allowed`` (:data:`DEFAULT_ALLOWED_LOCKS`, indices 15 and 31),
-    every trig requires AMP VOL in 0–64, may carry a Flex sample lock in 1–128,
-    and rejects every other inferred or unknown lock byte.
+    every trig accepts AMP VOL in 0–64 (required when ``require_vol`` is true),
+    may carry a Flex sample lock in 1–128, and rejects every other inferred or
+    unknown lock byte.
     """
 
     if any(track[17:33]):
@@ -341,10 +344,11 @@ def _check_locks(
             if AMP_VOL_INDEX in allowed:
                 vol = record[AMP_VOL_INDEX]
                 if vol == UNLOCKED_BYTE:
-                    raise ValueError(f"{step} missing amp VOL lock on sample trig")
-                if vol > 64:
+                    if require_vol:
+                        raise ValueError(f"{step} missing amp VOL lock on sample trig")
+                elif vol > 64:
                     raise ValueError(f"{step} amp VOL lock {vol} outside 0–64")
-                if observed is not None:
+                elif observed is not None:
                     observed.add(AMP_VOL_INDEX)
             for spec in LOCK_SPECS:
                 idx = spec.index
@@ -435,15 +439,15 @@ def _pattern(
                 report.trigs.append(
                     _Track(index + 1, track + 1, slot, mask, bank=bank_letter)
                 )
-        if expect.generated or expect.allowed_locks != DEFAULT_ALLOWED_LOCKS:
-            _check_locks(
-                pattern[audio : audio + 2_338],
-                mask,
-                where,
-                report.slots,
-                expect.allowed_locks,
-                report.observed_locks,
-            )
+        _check_locks(
+            pattern[audio : audio + 2_338],
+            mask,
+            where,
+            report.slots,
+            expect.allowed_locks,
+            report.observed_locks,
+            require_vol=expect.generated,
+        )
     if active and not {0, 1, 2} <= sounding:
         raise ValueError(f"{label} needs kick, snare and hat trigs")
 

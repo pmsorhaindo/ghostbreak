@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
@@ -108,9 +109,24 @@ def estimate_flex_ram(
 ) -> FlexRamEstimate:
     """Estimate Flex RAM for ``(frames, channels)`` slots at 16-bit and 24-bit."""
 
-    if isinstance(budget_mb, bool) or not isinstance(budget_mb, (int, float)) or budget_mb <= 0:
+    if isinstance(budget_mb, bool) or not isinstance(budget_mb, (int, float)):
         raise ValueError("flex RAM budget must be a positive number of megabytes")
-    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0 <= margin < 1:
+    try:
+        budget_float = float(budget_mb)
+    except OverflowError:
+        raise ValueError("flex RAM budget is out of range") from None
+    if not math.isfinite(budget_float) or budget_float <= 0:
+        raise ValueError("flex RAM budget must be a positive number of megabytes")
+    budget_scaled = budget_float * 1024 * 1024
+    if not math.isfinite(budget_scaled):
+        raise ValueError("flex RAM budget is out of range")
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)):
+        raise ValueError("flex RAM margin must be in [0, 1)")
+    try:
+        margin_float = float(margin)
+    except OverflowError:
+        raise ValueError("flex RAM margin must be in [0, 1)") from None
+    if not math.isfinite(margin_float) or not 0 <= margin_float < 1:
         raise ValueError("flex RAM margin must be in [0, 1)")
     total_16 = 0
     total_24 = 0
@@ -124,8 +140,8 @@ def estimate_flex_ram(
     return FlexRamEstimate(
         bytes_16bit=total_16,
         bytes_24bit=total_24,
-        budget_bytes=int(budget_mb * 1024 * 1024),
-        margin=float(margin),
+        budget_bytes=int(budget_scaled),
+        margin=margin_float,
     )
 
 

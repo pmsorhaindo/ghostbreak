@@ -36,7 +36,15 @@ AMP_VOL_INDEX = 15
 DEFAULT_ALLOWED_LOCKS: frozenset[int] = frozenset({AMP_VOL_INDEX, SAMPLE_LOCK_INDEX})
 
 # Preview-only renderer approximations in ghostbreak.audition.render (#107 F4-F).
-RENDERER_PREVIEW_LOCKS: tuple[str, ...] = ("atk", "hold", "ptch", "rel", "rtim", "rtrg")
+RENDERER_PREVIEW_LOCKS: tuple[str, ...] = (
+    "atk",
+    "hold",
+    "ptch",
+    "rel",
+    "rtim",
+    "rtrg",
+    "vol",
+)
 
 AllowedLockToken = int | str | LockStatus
 AllowedLocks = AllowedLockToken | Iterable[AllowedLockToken]

@@ -13,8 +13,8 @@ the returned summary and warnings.
 
 from __future__ import annotations
 
+import hashlib
 import shutil
-import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,10 +23,12 @@ from typing import Any
 import numpy as np
 
 from ghostbreak.audition.pattern_render import (
+    BIT_DEPTH,
     FULL_TRACK_ROLES,
     encode_render,
     synthetic_kit,
 )
+from ghostbreak.audition.render import SAMPLE_RATE
 from ghostbreak.kits.stored import load_stored_kit
 from ghostbreak.project.bank import (
     AMP_VOL_INDEX,
@@ -40,7 +42,14 @@ from ghostbreak.project.bank import (
 )
 from ghostbreak.project.bankwrite import MODWERK_OS_VERSION
 from ghostbreak.project.card import CardWriteError, WrittenSet, _write_set
-from ghostbreak.project.custom_bank import BANK_SLOTS, MAX_BPM, MIN_BPM, Pattern
+from ghostbreak.project.custom_bank import (
+    BANK_SLOTS,
+    FILL,
+    MAX_BPM,
+    MIN_BPM,
+    NOT_FILL,
+    Pattern,
+)
 from ghostbreak.project.kitbanks import (
     DEFAULT_FLEX_RAM_MB,
     HARDWARE_PENDING_LOCKS,
@@ -56,7 +65,12 @@ from ghostbreak.project.lockregistry import (
 from ghostbreak.project.lockspec import SAMPLE_LOCK_INDEX
 from ghostbreak.project.microtiming import set_micro_offset
 from ghostbreak.project.plocks import apply_locks
-from ghostbreak.project.preflight import Expectations, Report, check_set
+from ghostbreak.project.preflight import (
+    CONDITIONAL_TRIGS_PENDING,
+    Expectations,
+    Report,
+    check_set,
+)
 from ghostbreak.samples import ImportedSample, import_samples
 
 _DITHER_SEED = 0
@@ -124,6 +138,10 @@ class ExportedProject:
         }
 
 
+def _all_steps(pattern: Pattern) -> list[tuple[int, Any]]:
+    return [(track.index, step) for track in pattern.tracks for step in track.steps]
+
+
 def _active_steps(pattern: Pattern) -> list[tuple[int, Any]]:
     return [
         (track.index, step)
@@ -141,7 +159,7 @@ def _validate_patterns(
     allowed: frozenset[int],
     voiced_tracks: set[int],
     max_slot: int,
-) -> tuple[int, int, bool]:
+) -> tuple[int, int, bool, bool, tuple[int, ...]]:
     if not 1 <= len(docs) <= BANK_SLOTS:
         raise ValueError(f"a project needs 1 to {BANK_SLOTS} patterns, got {len(docs)}")
     if not isinstance(micro_timing, bool):
@@ -160,11 +178,42 @@ def _validate_patterns(
         raise ValueError(f"bpm must be {MIN_BPM} to {MAX_BPM}")
 
     has_micro_offsets = False
+    has_fill_conditions = False
+    omitted_tracks: set[int] = set()
     # Validate all locks and micro-timing on a scratch bank before touching disk.
     scratch = new_bank(tempo, sealed=False)
     for index, doc in enumerate(docs):
+        all_steps = _all_steps(doc)
+        seen_all: set[tuple[int, int]] = set()
+        for track, step in all_steps:
+            if step.trig_count != 1:
+                raise ValueError(
+                    f"pattern {index + 1} track {track + 1} step {step.step} "
+                    f"has trig_count={step.trig_count}; trig counts are not written"
+                )
+            if step.slice is not None:
+                raise ValueError(
+                    f"pattern {index + 1} track {track + 1} step {step.step} "
+                    f"has slice={step.slice}; slices are not written"
+                )
+            if step.trig_condition not in (None, FILL, NOT_FILL):
+                raise ValueError(
+                    f"pattern {index + 1} track {track + 1} step {step.step} "
+                    f"has trig_condition {step.trig_condition!r} with no safe equivalent; "
+                    f"{CONDITIONAL_TRIGS_PENDING}"
+                )
+            if step.trig_condition in (FILL, NOT_FILL):
+                has_fill_conditions = True
+            pos = (track, step.step)
+            if pos in seen_all:
+                raise ValueError(
+                    f"pattern {index + 1} track {track + 1} step {step.step} has stacked trigs"
+                )
+            seen_all.add(pos)
+
         active = _active_steps(doc)
         sounding = {track for track, _ in active if track in voiced_tracks}
+        omitted_tracks.update(track for track, _ in active if track not in voiced_tracks)
         if not {0, 1, 2} <= sounding:
             raise ValueError(
                 f"pattern {index + 1} needs kick, snare and hat trigs on voiced tracks"
@@ -174,10 +223,6 @@ def _validate_patterns(
             if track not in voiced_tracks:
                 continue
             pos = (track, step.step)
-            if pos in seen_positions:
-                raise ValueError(
-                    f"pattern {index + 1} track {track + 1} step {step.step} has stacked trigs"
-                )
             seen_positions.add(pos)
             set_sample_trig(scratch, index, track, step.step)
             if step.sample_lock is not None and step.sample_lock > max_slot:
@@ -199,21 +244,48 @@ def _validate_patterns(
             if offsets:
                 has_micro_offsets = True
         apply_locks(scratch, index, doc, allow=allowed, tracks=voiced_tracks)
-    return tempo, steps, has_micro_offsets
+    return (
+        tempo,
+        steps,
+        has_micro_offsets,
+        has_fill_conditions,
+        tuple(sorted(omitted_tracks)),
+    )
 
 
-def _materialize_synthetic_kit(
-    kit: Mapping[str, Any] | None, scratch_dir: Path
-) -> dict[int, Path]:
-    voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
-    files: dict[int, Path] = {}
-    for track, samples in sorted(voices.items()):
-        stereo = np.column_stack((samples, samples)) if samples.ndim == 1 else samples
+def _write_synthetic_voices(
+    voices: Mapping[int, np.ndarray],
+    used_tracks: Sequence[int],
+    audio_dir: Path,
+) -> tuple[ImportedSample, ...]:
+    """Encode synthetic voices straight into the set's ``AUDIO`` folder."""
+
+    samples: list[ImportedSample] = []
+    for track in used_tracks:
+        raw = voices[track]
+        stereo = np.column_stack((raw, raw)) if raw.ndim == 1 else raw
         wav_bytes = encode_render(stereo)
-        path = scratch_dir / f"t{track + 1}_voice.wav"
-        path.write_bytes(wav_bytes)
-        files[track] = path
-    return files
+        filename = f"t{track + 1}_voice.wav"
+        destination = audio_dir / filename
+        destination.write_bytes(wav_bytes)
+        samples.append(
+            ImportedSample(
+                source_name=filename,
+                source_sha256=hashlib.sha256(wav_bytes).hexdigest(),
+                project_path=f"../AUDIO/{filename}",
+                pool_path=destination,
+                sample_rate=SAMPLE_RATE,
+                bit_depth=BIT_DEPTH,
+                channels=2,
+                frames=int(stereo.shape[0]),
+                container="wav",
+                byte_copied=True,
+                dither_applied=False,
+                gain=1.0,
+                dc_baseline_removed=(0.0, 0.0),
+            )
+        )
+    return tuple(samples)
 
 
 def export_project(
@@ -239,7 +311,8 @@ def export_project(
     ``allow_locks`` controls which p-lock indices may be written through
     :func:`~ghostbreak.project.plocks.apply_locks` and checked by
     :func:`~ghostbreak.project.preflight.check_set`. Leaving it ``None`` keeps
-    the default policy (AMP VOL at 15 and Flex sample locks at 31).
+    the default policy (AMP VOL at 15 and Flex sample locks at 31); supplying
+    an explicit allowlist replaces that default.
     """
 
     if kit is not None and kit_dir is not None:
@@ -247,16 +320,17 @@ def export_project(
     docs = tuple(patterns)
     allowed = resolve_allowed_locks(allow_locks)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        if kit_dir is not None:
-            stored = load_stored_kit(kit_dir)
-            card_resolved = Path(card_folder).resolve()
-            if card_resolved.is_relative_to(stored.folder.parent):
-                raise CardWriteError("the card folder must be outside the kit library")
-            track_files = stored.track_files()
-        else:
-            track_files = _materialize_synthetic_kit(kit, Path(tmp))
+    synthetic_voices: dict[int, np.ndarray] | None = None
+    ordered_sources: list[Path] = []
+    used_tracks: list[int] = []
+    track_slots: dict[int, int] = {}
 
+    if kit_dir is not None:
+        stored = load_stored_kit(kit_dir)
+        card_resolved = Path(card_folder).resolve()
+        if card_resolved.is_relative_to(stored.folder.parent):
+            raise CardWriteError("the card folder must be outside the kit library")
+        track_files = stored.track_files()
         used_tracks = sorted(
             {
                 track
@@ -265,78 +339,106 @@ def export_project(
                 if track in track_files
             }
         )
-        ordered_sources: list[Path] = []
-        track_slots: dict[int, int] = {}
         for track in used_tracks:
             path = track_files[track]
             if path not in ordered_sources:
                 ordered_sources.append(path)
             track_slots[track] = ordered_sources.index(path) + 1
-
-        tempo, steps, has_micro_offsets = _validate_patterns(
-            docs,
-            bpm=bpm,
-            micro_timing=micro_timing,
-            allowed=allowed,
-            voiced_tracks=set(track_slots),
-            max_slot=len(ordered_sources),
+        max_slot = len(ordered_sources)
+    else:
+        synthetic_voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
+        used_tracks = sorted(
+            {
+                track
+                for doc in docs
+                for track, _ in _active_steps(doc)
+                if track in synthetic_voices
+            }
         )
+        track_slots = {track: slot for slot, track in enumerate(used_tracks, start=1)}
+        max_slot = len(used_tracks)
+
+    (
+        tempo,
+        steps,
+        has_micro_offsets,
+        has_fill_conditions,
+        omitted_tracks,
+    ) = _validate_patterns(
+        docs,
+        bpm=bpm,
+        micro_timing=micro_timing,
+        allowed=allowed,
+        voiced_tracks=set(track_slots),
+        max_slot=max_slot,
+    )
+    if synthetic_voices is not None:
+        frame_channels = [(int(synthetic_voices[t].shape[0]), 2) for t in used_tracks]
+        check_pre_import_budgets(
+            len(used_tracks), frame_channels, budget_mb=flex_ram_budget_mb
+        )
+    else:
         check_pre_import_budgets(
             len(ordered_sources),
             [_estimate_imported_size(path) for path in ordered_sources],
             budget_mb=flex_ram_budget_mb,
         )
 
-        locks_written = 0
-        written_indices: set[int] = set()
-        preview_only_indices: set[int] = set()
+    locks_written = 0
+    written_indices: set[int] = set()
+    preview_only_indices: set[int] = set()
 
-        def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
-            nonlocal locks_written
-            imported = import_samples(
-                ordered_sources, audio_dir, container="wav", dither_seed=_DITHER_SEED
+    def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
+        nonlocal locks_written
+        if synthetic_voices is not None:
+            imported_samples = _write_synthetic_voices(
+                synthetic_voices, used_tracks, audio_dir
             )
-            bank = new_bank(tempo, sealed=False)
-            for index, doc in enumerate(docs):
-                if steps == LENGTH_64:
-                    set_four_bar_scale(bank, index)
-                else:
-                    set_pattern_scale(bank, index, length=steps)
-                active = [
-                    (track, step)
-                    for track, step in _active_steps(doc)
-                    if track in track_slots
-                ]
-                written_keys = {(track, step.step) for track, step in active}
-                offsets = (
-                    {k: v for k, v in doc.offsets().items() if k in written_keys}
-                    if micro_timing
-                    else {}
-                )
-                for track, step in active:
-                    set_sample_trig(bank, index, track, step.step)
-                    if ticks := offsets.get((track, step.step)):
-                        set_micro_offset(bank, index, track, step.step, ticks)
-                summary = apply_locks(
-                    bank, index, doc, allow=allowed, tracks=track_slots
-                )
-                locks_written += summary.written
-                written_indices.update(summary.indices)
-                preview_only_indices.update(summary.preview_only_indices)
-            for track, slot in track_slots.items():
-                assign_flex(bank, track, slot)
-            seal_bank(bank)
-            return imported.samples, bytes(bank)
+        else:
+            imported_samples = import_samples(
+                ordered_sources, audio_dir, container="wav", dither_seed=_DITHER_SEED
+            ).samples
+        bank = new_bank(tempo, sealed=False)
+        for index, doc in enumerate(docs):
+            if steps == LENGTH_64:
+                set_four_bar_scale(bank, index)
+            else:
+                set_pattern_scale(bank, index, length=steps)
+            active = [
+                (track, step)
+                for track, step in _active_steps(doc)
+                if track in track_slots
+            ]
+            written_keys = {(track, step.step) for track, step in active}
+            offsets = (
+                {k: v for k, v in doc.offsets().items() if k in written_keys}
+                if micro_timing
+                else {}
+            )
+            for track, step in active:
+                set_sample_trig(bank, index, track, step.step)
+                if ticks := offsets.get((track, step.step)):
+                    set_micro_offset(bank, index, track, step.step, ticks)
+            summary = apply_locks(
+                bank, index, doc, allow=allowed, tracks=track_slots
+            )
+            locks_written += summary.written
+            written_indices.update(summary.indices)
+            preview_only_indices.update(summary.preview_only_indices)
+        for track, slot in track_slots.items():
+            assign_flex(bank, track, slot)
+        seal_bank(bank)
+        return imported_samples, bytes(bank)
 
-        written = _write_set(
-            card_folder,
-            set_name,
-            project_name,
-            tempo,
-            os_version,
-            prepare,
-            sources=tuple(ordered_sources),
-        )
+    written = _write_set(
+        card_folder,
+        set_name,
+        project_name,
+        tempo,
+        os_version,
+        prepare,
+        sources=tuple(ordered_sources),
+    )
 
     try:
         report = check_set(
@@ -368,6 +470,16 @@ def export_project(
         warnings_list.append(HARDWARE_PENDING_LOCKS)
     if has_micro_offsets:
         warnings_list.append("micro-timing bytes are unverified on hardware (#19)")
+    if has_fill_conditions:
+        warnings_list.append(
+            f"{CONDITIONAL_TRIGS_PENDING}. Patterns are written as they play outside "
+            "FILL mode: !FILL trigs become plain trigs and FILL trigs are left out"
+        )
+    if omitted_tracks:
+        names = ", ".join(f"T{track + 1}" for track in omitted_tracks)
+        warnings_list.append(
+            f"kit has no sample for track(s) {names}; their trigs were left out"
+        )
 
     return ExportedProject(
         written=written,

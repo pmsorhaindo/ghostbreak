@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tracemalloc
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ import numpy as np
 import pytest
 
 from audio_factory import sha256, write_pcm_wav
-from ghostbreak.audition.pattern_render import render_pattern
+from ghostbreak.audition.pattern_render import render_pattern, render_pattern_audio
 from ghostbreak.audition.ratings import is_path_like
 from ghostbreak.audition.render import (
     LOCK_APPROXIMATION_NOTE,
@@ -34,6 +35,7 @@ from ghostbreak.audition.render import (
 )
 from ghostbreak.generator import generate_bank
 from ghostbreak.generator.variants import plan_variants
+from ghostbreak.kits.stored import load_stored_kit
 from ghostbreak.model.pattern_doc import Groove, PatternDocument, Provenance, Step, Track
 from ghostbreak.project import write_break
 from ghostbreak.project.bank import (
@@ -44,14 +46,20 @@ from ghostbreak.project.bank import (
     seal_bank,
     set_amp_volume_plock,
     set_four_bar_scale,
+    set_pattern_scale,
     set_sample_trig,
     velocity_to_amp_vol,
 )
 from ghostbreak.project.bankwrite import write_bank
 from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.card import _break_bank
+from ghostbreak.project.custom_bank import (
+    BankEntry,
+    plan_custom_bank,
+    write_custom_bank,
+)
 from ghostbreak.project.export import export_project
-from ghostbreak.project.kitbanks import write_kit_banks
+from ghostbreak.project.kitbanks import plan_kit_banks, write_kit_banks
 from ghostbreak.project.lockbank import write_lock_bank
 from ghostbreak.project.lockregistry import (
     DEFAULT_ALLOWED_LOCKS,
@@ -60,6 +68,7 @@ from ghostbreak.project.lockregistry import (
     resolve_allowed_locks,
 )
 from ghostbreak.project.lockspec import INFERRED, KNOWN, SAMPLE_LOCK_INDEX, UNKNOWN
+from ghostbreak.project.microtiming import set_micro_offset
 from ghostbreak.project.plocks import LockWrite, apply_locks, get_plock
 from ghostbreak.project.preflight import (
     Expectations,
@@ -175,6 +184,60 @@ def _doc_with_locks(
 
 def _tree(root: Path) -> dict[Path, str]:
     return {p.relative_to(root): sha256(p) for p in root.rglob("*") if p.is_file()}
+
+
+def _legacy_assemble_bank(
+    bpm: int,
+    patterns: list[tuple[Hit, ...]],
+    track_slots: dict[int, int],
+    *,
+    micro: list[dict[tuple[int, int], int]] | None = None,
+    sample_locks: list[list[tuple[int, int, int]]] | None = None,
+) -> bytes:
+    """Independent pre-F4 bank assembly using only low-level bank/samplelock primitives."""
+
+    bank = new_bank(bpm, sealed=False)
+    for pattern_idx, hits in enumerate(patterns):
+        set_four_bar_scale(bank, pattern_idx)
+        offsets = micro[pattern_idx] if micro is not None else {}
+        for hit in hits:
+            if hit.track not in track_slots:
+                continue
+            set_sample_trig(bank, pattern_idx, hit.track, hit.step)
+            if ticks := offsets.get((hit.track, hit.step)):
+                set_micro_offset(bank, pattern_idx, hit.track, hit.step, ticks)
+            set_amp_volume_plock(
+                bank, pattern_idx, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
+            )
+        if sample_locks is not None:
+            for track, step, slot in sample_locks[pattern_idx]:
+                set_sample_lock(bank, pattern_idx, track, step, slot)
+    for track, slot in track_slots.items():
+        assign_flex(bank, track, slot)
+    seal_bank(bank)
+    return bytes(bank)
+
+
+def _stored_kit(app_data: Path, kit_id: str, seed_offset: int = 0) -> Any:
+    folder = app_data / "kits" / kit_id
+    (folder / "samples").mkdir(parents=True, exist_ok=True)
+    roles = ("kick", "snare", "hat", "perc")
+    for idx, role in enumerate(roles):
+        write_pcm_wav(
+            folder / "samples" / f"{role}.wav",
+            np.arange(480 + seed_offset * 30 + idx * 7, dtype=np.int16),
+            44100,
+        )
+    (folder / "kit.json").write_text(
+        json.dumps(
+            {
+                "name": kit_id.upper(),
+                "samples": {r: {"path": f"samples/{r}.wav"} for r in roles},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return load_stored_kit(folder)
 
 
 # ---------------------------------------------------------------------------
@@ -299,52 +362,188 @@ class TestUnifiedLockWriter:
         assert result.preview_only_indices == frozenset()
         assert get_sample_lock(bank, 0, 0, 1) == 3
 
+    def test_apply_locks_rejects_explicit_vol_above_64_atomically(self, tmp_path: Path) -> None:
+        bank = new_bank(165, sealed=False)
+        set_sample_trig(bank, 0, 0, 1)
+        set_sample_trig(bank, 0, 0, 5)
+        before = bank.copy()
+
+        for bad_vol in (65, 96, 127):
+            with pytest.raises(ValueError, match="lock 'vol' value must be 0 to 64"):
+                apply_locks(
+                    bank,
+                    0,
+                    [
+                        LockWrite(0, 1, locks={"vol": 40}),
+                        LockWrite(0, 5, locks={"vol": bad_vol}),
+                    ],
+                )
+            assert bank == before  # Atomic: earlier valid lock not written either.
+
+        # Boundary values 0 and 64 are accepted and pass preflight.
+        result = apply_locks(
+            bank,
+            0,
+            [
+                LockWrite(0, 1, locks={"vol": 0}),
+                LockWrite(0, 5, locks={"vol": 64}),
+            ],
+        )
+        assert result.written == 2
+        assert get_plock(bank, 0, 0, 1, AMP_VOL_INDEX) == 0
+        assert get_plock(bank, 0, 0, 5, AMP_VOL_INDEX) == 64
+
+        card = tmp_path / "card"
+        card.mkdir()
+        bad_doc = _doc_with_locks({(0, 1): {"vol": 65}})
+        with pytest.raises(ValueError, match="lock 'vol' value must be 0 to 64"):
+            export_project([bad_doc], card, "BADVOL", "PROJ")
+        assert not (card / "BADVOL").exists()
+
     def test_bank_output_byte_identical_across_existing_writers(self, tmp_path: Path) -> None:
-        """Pin byte-for-byte parity between unified writer and manual VOL/sample-lock layout."""
+        """Pin byte-for-byte parity between unified writer and independent legacy assembly."""
 
-        # 1. Milestone break bank matches manual direct assembly byte-for-byte.
+        # 1. Milestone break bank (write_break and _break_bank) vs independent legacy assembly.
         hits = four_bar_break()
-        got = _break_bank(165, [hits], {0: 1, 1: 2, 2: 3})
-        manual = new_bank(165, sealed=False)
-        set_four_bar_scale(manual, 0)
-        for hit in hits:
-            set_sample_trig(manual, 0, hit.track, hit.step)
-            set_amp_volume_plock(
-                manual, 0, hit.track, hit.step, velocity_to_amp_vol(hit.velocity)
-            )
-        for track, slot in ((0, 1), (1, 2), (2, 3)):
-            assign_flex(manual, track, slot)
-        seal_bank(manual)
-        assert got == bytes(manual)
+        legacy_milestone = _legacy_assemble_bank(165, [hits], {0: 1, 1: 2, 2: 3})
+        assert _break_bank(165, [hits], {0: 1, 1: 2, 2: 3}) == legacy_milestone
 
-        # 2. Full lockbank matches manual _break_bank + set_sample_lock byte-for-byte.
         pool, rows = _pool_rows(tmp_path)
         card = tmp_path / "card"
         card.mkdir()
-        with pytest.warns(UserWarning, match="hardware pending"):
-            locked = write_lock_bank(card, "LOCKSET", "BANK", rows, pool, seed=103)
-        breaks = generate_bank(103)
-        plan = plan_variants(breaks, rows, seed=103)
-        manual_lock = bytearray(
-            _break_bank(165, (p.hits for p in breaks), dict(enumerate(plan.defaults)))
-        )
-        for p_idx, pat in enumerate(plan.patterns):
-            for hit, slot in pat:
-                if slot != plan.defaults[hit.track]:
-                    set_sample_lock(manual_lock, p_idx, hit.track, hit.step, slot)
-        seal_bank(manual_lock)
-        assert (locked.project_dir / "bank01.work").read_bytes() == bytes(manual_lock)
-
-        # 3. write_bank, write_break, and write_kit_banks stay deterministic and valid.
-        bank_a = write_bank(card, "SETA", "BANK", rows, pool, seed=39, count=4)
-        bank_b = write_kit_banks(card, "SETB", "BANK", rows, pool, seed=39, count=4, kits=1)
-        assert _tree(bank_a.set_dir) == _tree(bank_b.set_dir)
 
         s0 = pool / "kick/0/hit.wav"
         s1 = pool / "snare/0/hit.wav"
         s2 = pool / "hat/0/hit.wav"
         m1 = write_break(card, "M1", "BREAK", s0, s1, s2)
-        assert (m1.project_dir / "bank01.work").read_bytes() == bytes(manual)
+        assert (m1.project_dir / "bank01.work").read_bytes() == legacy_milestone
+
+        # 2. Multi-pattern write_bank vs independent legacy assembly.
+        bank_a = write_bank(card, "SETA", "BANK", rows, pool, seed=39, count=4)
+        breaks_a = generate_bank(39, count=4)
+        legacy_bank_a = _legacy_assemble_bank(
+            165, [p.hits for p in breaks_a], {0: 1, 1: 2, 2: 3, 3: 4}
+        )
+        assert (bank_a.project_dir / "bank01.work").read_bytes() == legacy_bank_a
+
+        # 3. Full lockbank vs independent legacy assembly (without calling _break_bank).
+        with pytest.warns(UserWarning, match="hardware pending"):
+            locked = write_lock_bank(card, "LOCKSET", "BANK", rows, pool, seed=103)
+        breaks_lock = generate_bank(103)
+        plan_lock = plan_variants(breaks_lock, rows, seed=103)
+        lock_entries = [
+            [
+                (hit.track, hit.step, slot)
+                for hit, slot in pat
+                if slot != plan_lock.defaults[hit.track]
+            ]
+            for pat in plan_lock.patterns
+        ]
+        legacy_lock = _legacy_assemble_bank(
+            165,
+            [p.hits for p in breaks_lock],
+            dict(enumerate(plan_lock.defaults)),
+            sample_locks=lock_entries,
+        )
+        assert (locked.project_dir / "bank01.work").read_bytes() == legacy_lock
+
+        # 4. Multi-kit variant banks (kits=2, variants=True) vs independent legacy assembly.
+        with pytest.warns(UserWarning, match="hardware pending"):
+            multi_kit = write_kit_banks(
+                card, "MULTIKIT", "BANK", rows, pool, seed=39, count=4, kits=2, variants=True
+            )
+        kit_breaks = generate_bank(39, count=4)
+        kit_plans = plan_kit_banks(kit_breaks, rows, seed=39, kits=2, variants=True)
+        for bank_idx, kit_plan in enumerate(kit_plans):
+            slot_of = {
+                path: kit_plan.slot_start + offset
+                for offset, path in enumerate(kit_plan.sources)
+            }
+            defaults = {
+                track: slot_of[path] for track, path in enumerate(kit_plan.defaults)
+            }
+            bank_sample_locks: list[list[tuple[int, int, int]]] = []
+            for brk in kit_breaks:
+                hats = 0
+                percs = 0
+                pat_locks: list[tuple[int, int, int]] = []
+                for hit in brk.hits:
+                    if hit.track >= len(kit_plan.defaults):
+                        continue
+                    if hit.track == 2:
+                        hats += 1
+                    if hit.track == 3:
+                        percs += 1
+                    chosen = kit_plan.defaults[hit.track]
+                    if hit.track == 1 and hit.velocity <= 54 and "ghost_snare" in kit_plan.variant_sources:
+                        chosen = kit_plan.variant_sources["ghost_snare"]
+                    elif hit.track == 2 and hats % 2 == 0 and "alt_hat" in kit_plan.variant_sources:
+                        chosen = kit_plan.variant_sources["alt_hat"]
+                    elif hit.track == 3 and percs % 2 == 0 and "second_perc" in kit_plan.variant_sources:
+                        chosen = kit_plan.variant_sources["second_perc"]
+                    locked_slot = slot_of[chosen]
+                    if locked_slot != defaults[hit.track]:
+                        pat_locks.append((hit.track, hit.step, locked_slot))
+                bank_sample_locks.append(pat_locks)
+            legacy_kit_bank = _legacy_assemble_bank(
+                165,
+                [p.hits for p in kit_breaks],
+                defaults,
+                sample_locks=bank_sample_locks,
+            )
+            actual = (multi_kit.project_dir / f"bank{bank_idx + 1:02d}.work").read_bytes()
+            assert actual == legacy_kit_bank
+
+        # 5. Multi-kit custom bank (write_custom_bank with sample locks + micro-timing)
+        #    vs independent legacy assembly.
+        app_data = tmp_path / "appdata"
+        kit_one = _stored_kit(app_data, "kit-one", seed_offset=0)
+        kit_two = _stored_kit(app_data, "kit-two", seed_offset=1)
+        doc1 = PatternDocument.from_break(
+            breaks_a[0],
+            offsets={(0, breaks_a[0].hits[0].step): 3},
+        )
+        doc2 = PatternDocument.from_break(breaks_a[1])
+        custom_plan = plan_custom_bank(
+            [BankEntry(doc1, kit_one), BankEntry(doc2, kit_two)],
+            bpm=165,
+            micro_timing=True,
+        )
+        assert custom_plan.ready
+        custom_res = write_custom_bank(custom_plan, card, "CUSTOMPARITY", "BANK")
+        slot_of_custom = {
+            src.path: slot for slot, src in enumerate(custom_plan.sources, start=1)
+        }
+        custom_hits = [
+            tuple(
+                Hit(t.index, s.step, s.velocity)
+                for t in entry.pattern.tracks
+                for s in t.steps
+            )
+            for entry in custom_plan.entries
+        ]
+        used_custom_tracks = {h.track for pat_hits in custom_hits for h in pat_hits}
+        custom_defaults = {
+            track: slot_of_custom[path]
+            for track, path in kit_one.track_files().items()
+            if path in slot_of_custom and track in used_custom_tracks
+        }
+        custom_slocks = [
+            [
+                (h.track, h.step, slot_of_custom[entry.kit.track_files()[h.track]])
+                for h in pat_hits
+                if slot_of_custom[entry.kit.track_files()[h.track]] != custom_defaults[h.track]
+            ]
+            for entry, pat_hits in zip(custom_plan.entries, custom_hits, strict=True)
+        ]
+        legacy_custom = _legacy_assemble_bank(
+            165,
+            custom_hits,
+            custom_defaults,
+            micro=[doc1.offsets(), doc2.offsets()],
+            sample_locks=custom_slocks,
+        )
+        assert (custom_res.written.project_dir / "bank01.work").read_bytes() == legacy_custom
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +639,88 @@ class TestRegistryDrivenPreflight:
         assert preflight_main([*base_args, "--allow-locks", "vol,sample_lock,ptch,rel"]) == 0
         assert "PASS 2" in capsys.readouterr().out
 
+    def test_default_preflight_rejects_disallowed_locks_on_milestone_bank(
+        self, tmp_path: Path
+    ) -> None:
+        pool, _ = _pool_rows(tmp_path, choices=1)
+        card = tmp_path / "card"
+        card.mkdir()
+        snapshot(card, card / "before.json")
+        written = write_break(
+            card,
+            "M1",
+            "BREAK",
+            pool / "kick/0/hit.wav",
+            pool / "snare/0/hit.wav",
+            pool / "hat/0/hit.wav",
+        )
+        snapshot(card, card / "after.json")
+
+        # Inject inferred PTCH (index 0) and unknown FX1_A (index 18) on step 1, reseal.
+        bank_path = written.project_dir / "bank01.work"
+        data = bytearray(bank_path.read_bytes())
+        data[22 + 8 + PLOCK_BASE + 0] = 72
+        data[22 + 8 + PLOCK_BASE + 18] = 40
+        seal_bank(data)
+        bank_path.write_bytes(data)
+
+        # Both default Expectations() and explicit [15, 31] must reject.
+        for expect in (
+            Expectations(),
+            Expectations(allowed_locks=[15, 31]),
+        ):
+            report = check_set(
+                written.set_dir,
+                parent_listing_before=card / "before.json",
+                parent_listing_after=card / "after.json",
+                expect=expect,
+            )
+            assert not report.passed
+            assert any("unexpected additional p-lock" in err and "ptch" in err for err in report.project)
+
+        # Legacy non-generated bank without VOL locks still passes when no disallowed lock exists,
+        # but fails if an unauthorized lock byte is present.
+        bank = new_bank(124, sealed=False)
+        set_pattern_scale(bank, 0, length=32)
+        for track in range(3):
+            assign_flex(bank, track, track + 1)
+            set_sample_trig(bank, 0, track, 32)
+        seal_bank(bank)
+        card2 = tmp_path / "card2"
+        card2.mkdir()
+        snapshot(card2, card2 / "before.json")
+        written2 = write_break(
+            card2,
+            "M2",
+            "BREAK",
+            pool / "kick/0/hit.wav",
+            pool / "snare/0/hit.wav",
+            pool / "hat/0/hit.wav",
+            bpm=124,
+        )
+        (written2.project_dir / "bank01.work").write_bytes(bank)
+        snapshot(card2, card2 / "after.json")
+        ok = check_set(
+            written2.set_dir,
+            parent_listing_before=card2 / "before.json",
+            parent_listing_after=card2 / "after.json",
+            expect=Expectations(steps=32, bpm=124),
+        )
+        assert ok.passed, ok.project
+
+        # Adding an unauthorized PTCH lock on step 32 must be rejected even without VOL.
+        bank[22 + 8 + PLOCK_BASE + 31 * 32 + 0] = 72
+        seal_bank(bank)
+        (written2.project_dir / "bank01.work").write_bytes(bank)
+        rejected = check_set(
+            written2.set_dir,
+            parent_listing_before=card2 / "before.json",
+            parent_listing_after=card2 / "after.json",
+            expect=Expectations(steps=32, bpm=124),
+        )
+        assert not rejected.passed
+        assert any("ptch" in err for err in rejected.project)
+
 
 # ---------------------------------------------------------------------------
 # F4-F: Preview-only renderer approximations (PTCH, AHR, retrig)
@@ -517,6 +798,124 @@ class TestRendererLockApproximations:
         assert len(first_loop_before_step3) >= 3
         assert step3_onset in onsets
 
+    def test_retrig_cumulative_rounding_excludes_exact_boundary(self) -> None:
+        # At 120 BPM, step_frames = 5512.5. Rounding interval first gave 2*5512 = 11024
+        # instead of 11025, leaking an unintended hit 1 frame before step 3.
+        step_frames = step_duration_s(120.0) * SAMPLE_RATE
+        assert step_frames == pytest.approx(5512.5)
+        assert retrig_offsets_approximate(rtrg=2, rtim=79, step_frames=step_frames) == (
+            0,
+            5512,
+            11025,
+        )
+
+        # Primary hits on steps 1 and 3: retrig #2 lands on 11025 == step 3 onset and is excluded.
+        brk = _Break(hits=(Hit(0, 1, 127), Hit(0, 3, 127)), steps=4)
+        audio = render(
+            brk,
+            {0: _click(1.0)},
+            120.0,
+            locks={(0, 1): {"rtrg": 2, "rtim": 79}},
+        )
+        loop0 = [o for o in _onset_samples(audio) if o < int(round(4 * step_frames))]
+        assert loop0 == [0, 5512, 11025]
+        assert 11024 not in loop0
+
+        # Odd-step parity: primary hits on steps 2 (5512) and 4 (16538) must exclude 16537/16538.
+        brk_even = _Break(hits=(Hit(0, 2, 127), Hit(0, 4, 127)), steps=4)
+        audio_even = render(
+            brk_even,
+            {0: _click(1.0)},
+            120.0,
+            locks={(0, 2): {"rtrg": 2, "rtim": 79}},
+        )
+        loop0_even = [o for o in _onset_samples(audio_even) if o < int(round(4 * step_frames))]
+        assert loop0_even == [5512, 11025, 16538]
+        assert 16537 not in loop0_even
+
+    def test_stacked_trigs_preserve_per_trig_lock_identity(self) -> None:
+        # Earlier vol=0 trig on (0, 1) must not silence a subsequent unlocked trig at (0, 1).
+        doc = PatternDocument(
+            style="test",
+            bpm_hint=120,
+            length=4,
+            tracks=(
+                Track(
+                    0,
+                    (
+                        Step(step=1, velocity=127, seq=0, locks={"vol": 0}),
+                        Step(step=1, velocity=127, seq=1),
+                    ),
+                    "kick",
+                ),
+            ),
+            groove=Groove("none"),
+            provenance=Provenance(generator="test"),
+        )
+        audio = render_pattern_audio(doc, {0: _click(1.0)}, tempo=120.0)
+        assert float(audio[0, 0]) == pytest.approx(1.0)
+
+        # Reverse order: unlocked first, then vol=0 second -> later trig cuts and silences step 1.
+        doc_silenced = PatternDocument(
+            style="test",
+            bpm_hint=120,
+            length=4,
+            tracks=(
+                Track(
+                    0,
+                    (
+                        Step(step=1, velocity=127, seq=0),
+                        Step(step=1, velocity=127, seq=1, locks={"vol": 0}),
+                    ),
+                    "kick",
+                ),
+            ),
+            groove=Groove("none"),
+            provenance=Provenance(generator="test"),
+        )
+        silenced = render_pattern_audio(doc_silenced, {0: _click(1.0)}, tempo=120.0)
+        assert float(np.max(np.abs(silenced))) == 0.0
+
+    def test_ahr_processing_bounds_memory_for_long_stored_voice(self) -> None:
+        # Chunked AHR mixing must match direct apply_ahr_approximate sample-for-sample
+        # across chunk boundaries (> 65_536 frames).
+        long_voice = np.column_stack(
+            (_sine(220.0, SAMPLE_RATE * 2, amp=0.5), _sine(330.0, SAMPLE_RATE * 2, amp=0.5))
+        )
+        step_frames = step_duration_s(120.0) * SAMPLE_RATE
+        brk_single = _Break(hits=(Hit(0, 1, 127),), steps=16)
+        rendered = render(
+            brk_single,
+            {0: long_voice},
+            120.0,
+            locks={(0, 1): {"atk": 40, "hold": 10, "rel": 50}},
+        )
+        expected_tail = apply_ahr_approximate(
+            long_voice, atk=40, hold=10, rel=50, step_frames=step_frames
+        )
+        loop_frames = int(round(16 * step_frames))
+        np.testing.assert_allclose(
+            rendered[loop_frames : loop_frames + expected_tail.shape[0]],
+            expected_tail,
+            atol=1e-12,
+        )
+
+        # Worst-case 60-second voice with 64 distinct attack-locked hits across 2 loops
+        # must stay bounded well under 256 MB (previously ~5.4 GB).
+        sixty_sec = np.ones((60 * SAMPLE_RATE, 2), dtype=np.float64) * 0.25
+        hits_64 = tuple(Hit(0, s, 100) for s in range(1, 65))
+        locks_64 = {(0, s): {"atk": s} for s in range(1, 65)}
+        tracemalloc.start()
+        try:
+            tracemalloc.reset_peak()
+            out = render(_Break(hits=hits_64, steps=64), {0: sixty_sec}, 165.0, locks=locks_64)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert out.shape[0] > 60 * SAMPLE_RATE
+        # Output mix itself is ~60 MB; peak traced allocation must stay well below 256 MB.
+        assert peak < 256 * 1024 * 1024
+
     def test_unlocked_render_is_bit_identical_and_locked_is_flagged_preview_only(
         self, tmp_path: Path
     ) -> None:
@@ -542,7 +941,15 @@ class TestRendererLockApproximations:
         assert payload["preview_only_locks"] == ["atk", "hold", "ptch", "rel", "rtim", "rtrg"]
         assert payload["ignored_locks"] == ["fx1_a"]
         assert payload["preview_only_note"] == LOCK_APPROXIMATION_NOTE
+        assert "vol" in RENDERER_PREVIEW_LOCKS
         assert set(PREVIEW_ONLY_LOCK_KEYS) == set(RENDERER_PREVIEW_LOCKS)
+
+        # Explicit VOL lock is also reported as a preview-only modeled lock.
+        vol_doc = _doc_with_locks({(0, 1): {"vol": 40}}, length=16, bpm=140)
+        vol_res = render_pattern(vol_doc, cache_dir=tmp_path)
+        assert vol_res.preview_only is True
+        assert vol_res.preview_only_locks == ("vol",)
+        assert vol_res.ignored_locks == ()
 
 
 # ---------------------------------------------------------------------------
@@ -734,3 +1141,257 @@ class TestFrontier4Rpc:
             text = json.dumps([record.getMessage(), getattr(record, "rpc", {})])
             assert str(tmp_path) not in text
             assert not is_path_like(record.getMessage())
+
+    def test_export_rejects_unsupported_pattern_semantics_and_warns_on_loss(
+        self, tmp_path: Path
+    ) -> None:
+        card = tmp_path / "card"
+        card.mkdir()
+        base = _doc_with_locks(length=16, bpm=165)
+
+        def _with_first_step(**changes: Any) -> PatternDocument:
+            first_track = base.tracks[0]
+            s0 = first_track.steps[0]
+            updated = Step(
+                step=changes.get("step", s0.step),
+                velocity=changes.get("velocity", s0.velocity),
+                seq=s0.seq,
+                micro_ticks=changes.get("micro_ticks", s0.micro_ticks),
+                trig_count=changes.get("trig_count", s0.trig_count),
+                sample_lock=changes.get("sample_lock", s0.sample_lock),
+                slice=changes.get("slice", s0.slice),
+                locks=changes.get("locks", s0.locks),
+                trig_condition=changes.get("trig_condition", s0.trig_condition),
+            )
+            new_tracks = (
+                Track(first_track.index, (updated, *first_track.steps[1:]), first_track.name),
+                *base.tracks[1:],
+            )
+            return PatternDocument(
+                style=base.style,
+                bpm_hint=base.bpm_hint,
+                tracks=new_tracks,
+                length=base.length,
+                groove=base.groove,
+                provenance=base.provenance,
+            )
+
+        # Rejects trig_count > 1, slice, probability/history conditions, and combinations.
+        for label, bad_doc, match in (
+            ("COMBINED", _with_first_step(trig_count=3, slice=4, trig_condition="25%"), "trig_count"),
+            ("SLICE", _with_first_step(slice=4), "slice"),
+            ("PROB", _with_first_step(trig_condition="25%"), "25%"),
+            ("HIST", _with_first_step(trig_condition="1:2"), "1:2"),
+        ):
+            with pytest.raises(ValueError, match=match):
+                export_project([bad_doc], card, label, "PROJ")
+            assert not (card / label).exists()
+
+        # FILL / !FILL flattening and omitted unvoiced tracks produce explicit warnings.
+        fill_step = Step(step=16, velocity=100, seq=len(base.tracks[0].steps) + len(base.tracks[1].steps) + len(base.tracks[2].steps), trig_condition="FILL")
+        unvoiced_step = Step(step=1, velocity=100, seq=fill_step.seq + 1)
+        t0 = Track(0, (*base.tracks[0].steps, fill_step), "kick")
+        t4 = Track(4, (unvoiced_step,), "aux")
+        warn_doc = PatternDocument(
+            style=base.style,
+            bpm_hint=base.bpm_hint,
+            tracks=(t0, base.tracks[1], base.tracks[2], t4),
+            length=base.length,
+            groove=base.groove,
+            provenance=base.provenance,
+        )
+        exported = export_project(
+            [warn_doc],
+            card,
+            "WARNSET",
+            "PROJ",
+            kit={"tracks": {"0": "kick", "1": "snare", "2": "closed_hat"}},
+        )
+        assert any("FILL" in w and "left out" in w for w in exported.warnings)
+        assert any("T5" in w and "left out" in w for w in exported.warnings)
+
+    def test_synthetic_export_writes_nothing_outside_card_boundary(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        card = tmp_path / "card"
+        card.mkdir()
+        sys_tmp = tmp_path / "systmp"
+        sys_tmp.mkdir()
+        monkeypatch.setenv("TMPDIR", str(sys_tmp))
+
+        # Failing validation must touch neither sys_tmp nor card.
+        bad_doc = _doc_with_locks({(0, 1): {"ptch": 72}}, length=16, bpm=165)
+        with pytest.raises(ValueError, match="preview-only"):
+            export_project([bad_doc], card, "FAILSET", "PROJ")
+        assert list(sys_tmp.iterdir()) == []
+        assert list(card.iterdir()) == []
+
+        # Valid synthetic export writes only inside card/OKSET and nothing in sys_tmp.
+        good_doc = _doc_with_locks(length=16, bpm=165)
+        exported = export_project([good_doc], card, "OKSET", "PROJ")
+        assert list(sys_tmp.iterdir()) == []
+        assert list(card.iterdir()) == [card / "OKSET"]
+        assert exported.written.set_dir == card / "OKSET"
+
+    def test_preflight_and_export_protect_nested_appdata_library(
+        self, tmp_path: Path
+    ) -> None:
+        card = tmp_path / "card"
+        card.mkdir()
+        nested_app = card / "appdata"
+        (nested_app / "kits" / "k1").mkdir(parents=True)
+        (nested_app / "kits" / "k1" / "secret.json").write_text("{}", encoding="utf-8")
+        (nested_app / "snap.json").write_text("{}", encoding="utf-8")
+
+        server = RpcServer(
+            cache_dir=tmp_path / "cache",
+            app_data=nested_app,
+            test_card=card,
+        )
+        doc = _doc_with_locks(length=16, bpm=165)
+        ok_export = _call(
+            server,
+            _request(
+                "export.project",
+                {"patterns": [doc.to_dict()], "set_name": "VALIDSET", "project_name": "P"},
+            ),
+        )["result"]
+        assert ok_export["exported"] is True
+
+        # Direct set_dir to app_data or its subtree, set_name matching app_data,
+        # and snapshot files inside app_data are all rejected.
+        for bad_params in (
+            {"set_dir": str(nested_app)},
+            {"set_dir": str(nested_app / "kits")},
+            {"set_name": "appdata"},
+            {
+                "set_name": "VALIDSET",
+                "parent_listing_before": str(nested_app / "snap.json"),
+            },
+            {
+                "set_name": "VALIDSET",
+                "parent_listing_after": str(nested_app / "snap.json"),
+            },
+        ):
+            resp = _call(server, _request("preflight.run", bad_params))
+            assert _error(resp) == INVALID_PARAMS
+
+        # A folder containing nested app_data is also rejected so inventory never walks into it.
+        wrapper = card / "wrap"
+        deep_app = wrapper / "lib"
+        deep_app.mkdir(parents=True)
+        server_deep = RpcServer(
+            cache_dir=tmp_path / "cache",
+            app_data=deep_app,
+            test_card=card,
+        )
+        assert (
+            _error(_call(server_deep, _request("preflight.run", {"set_dir": str(wrapper)})))
+            == INVALID_PARAMS
+        )
+        assert (
+            _error(_call(server_deep, _request("preflight.run", {"set_name": "wrap"})))
+            == INVALID_PARAMS
+        )
+
+        # export.project targeting a not-yet-existing app_data folder is also refused.
+        future_app = card / "future_lib"
+        server_future = RpcServer(
+            cache_dir=tmp_path / "cache",
+            app_data=future_app,
+            test_card=card,
+        )
+        assert (
+            _error(
+                _call(
+                    server_future,
+                    _request(
+                        "export.project",
+                        {
+                            "patterns": [doc.to_dict()],
+                            "set_name": "future_lib",
+                            "project_name": "P",
+                        },
+                    ),
+                )
+            )
+            == INVALID_PARAMS
+        )
+
+        # Sibling VALIDSET still works through both set_dir and set_name.
+        for ok_params in (
+            {"set_dir": ok_export["set_dir"], "patterns": 1, "steps": 16, "bpm": 165, "custom": True},
+            {"set_name": "VALIDSET", "patterns": 1, "steps": 16, "bpm": 165, "custom": True},
+        ):
+            pf = _call(server, _request("preflight.run", ok_params))["result"]
+            assert pf["listing_passed"] is True
+            assert pf["project_passed"] is True
+
+    def test_preflight_run_preserves_multi_project_slots(self, tmp_path: Path) -> None:
+        card = tmp_path / "card"
+        card.mkdir()
+        server = RpcServer(cache_dir=tmp_path / "cache", test_card=card)
+        doc = _doc_with_locks(length=16, bpm=165)
+
+        exp_a = export_project([doc], card, "MULTI", "PROJ_A")
+        other_card = tmp_path / "other"
+        other_card.mkdir()
+        exp_b = export_project(
+            [doc],
+            other_card,
+            "TMP",
+            "PROJ_B",
+            kit={"family": "dark-lofi", "seed": 2},
+        )
+        # Copy PROJ_B beside PROJ_A inside MULTI and rename its WAVs under AUDIO/kitb/.
+        kitb_audio = exp_a.written.audio_dir / "kitb"
+        kitb_audio.mkdir()
+        text_b = (exp_b.written.project_dir / "project.work").read_bytes()
+        for sample in exp_b.written.samples:
+            dest = kitb_audio / sample.pool_path.name
+            dest.write_bytes(sample.pool_path.read_bytes())
+            text_b = text_b.replace(
+                f"../AUDIO/{sample.pool_path.name}".encode("ascii"),
+                f"../AUDIO/kitb/{sample.pool_path.name}".encode("ascii"),
+            )
+        proj_b_dir = exp_a.written.set_dir / "PROJ_B"
+        proj_b_dir.mkdir()
+        for src_file in exp_b.written.project_dir.iterdir():
+            (proj_b_dir / src_file.name).write_bytes(src_file.read_bytes())
+        (proj_b_dir / "project.work").write_bytes(text_b)
+
+        pf = _call(
+            server,
+            _request(
+                "preflight.run",
+                {"set_name": "MULTI", "patterns": 1, "steps": 16, "bpm": 165, "custom": True},
+            ),
+        )["result"]
+        assert pf["listing_passed"] is True
+        assert pf["project_passed"] is True
+        assert set(pf["project_slots"]) == {"PROJ_A", "PROJ_B"}
+        assert pf["project_slots"]["PROJ_A"]["1"] == "../AUDIO/t1_voice.wav"
+        assert pf["project_slots"]["PROJ_B"]["1"] == "../AUDIO/kitb/t1_voice.wav"
+
+    @pytest.mark.parametrize("raw_budget", [10**500, 1e308])
+    def test_oversized_numeric_budget_returns_invalid_params_before_fs_work(
+        self, tmp_path: Path, raw_budget: Any
+    ) -> None:
+        # No test_card configured at all — proving numeric validation fails with -32602
+        # before touching card/filesystem checks, and never raises -32603.
+        server = RpcServer(cache_dir=tmp_path / "cache")
+        doc = _doc_with_locks(length=16, bpm=165)
+        resp = _call(
+            server,
+            _request(
+                "export.project",
+                {
+                    "patterns": [doc.to_dict()],
+                    "set_name": "BIG",
+                    "project_name": "PROJ",
+                    "flex_ram_budget_mb": raw_budget,
+                },
+            ),
+        )
+        assert _error(resp) == INVALID_PARAMS
+        assert "out of range" in resp["error"]["data"]["detail"]

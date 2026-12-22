@@ -190,14 +190,14 @@ def synthetic_kit(
     return kit
 
 
-def _active_step_locks(
+def _active_step_lock_keys(
     document: PatternDocument,
     *,
     scale: str,
     fill_active: bool,
     fill_last_bar: bool,
-) -> tuple[dict[tuple[int, int], Mapping[str, int]], tuple[str, ...], tuple[str, ...]]:
-    """Collect active step locks and split them into preview-only vs ignored keys."""
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Collect active step lock keys split into preview-only vs ignored keys."""
 
     fill_from = document.length + 1
     if fill_active:
@@ -206,22 +206,18 @@ def _active_step_locks(
         bar = STEPS_PER_BAR[scale]
         fill_from = (document.length - 1) // bar * bar + 1
 
-    step_locks: dict[tuple[int, int], Mapping[str, int]] = {}
     modeled: set[str] = set()
     ignored: set[str] = set()
-    supported = PREVIEW_ONLY_LOCK_KEYS | {"vol"}
     for track in document.tracks:
         for step in track.steps:
             if not step.plays(fill=step.step >= fill_from):
                 continue
-            if step.locks:
-                step_locks[(track.index, step.step)] = step.locks
-                for key in step.locks:
-                    if key in supported:
-                        modeled.add(key)
-                    else:
-                        ignored.add(key)
-    return step_locks, tuple(sorted(modeled)), tuple(sorted(ignored))
+            for key in step.locks:
+                if key in PREVIEW_ONLY_LOCK_KEYS:
+                    modeled.add(key)
+                else:
+                    ignored.add(key)
+    return tuple(sorted(modeled)), tuple(sorted(ignored))
 
 
 def render_pattern_audio(
@@ -250,21 +246,19 @@ def render_pattern_audio(
         bar = STEPS_PER_BAR[scale]
         fill_from = (document.length - 1) // bar * bar + 1
     ordered = sorted(
-        (step.seq, Hit(track.index, step.step, step.velocity))
+        (step.seq, Hit(track.index, step.step, step.velocity), step.locks)
         for track in document.tracks
         for step in track.steps
         if step.plays(fill=step.step >= fill_from)
     )
-    step_locks, _, _ = _active_step_locks(
-        document, scale=scale, fill_active=fill_active, fill_last_bar=fill_last_bar
-    )
-    break_ = _DocumentBreak(document.length, tuple(hit for _, hit in ordered))
+    break_ = _DocumentBreak(document.length, tuple(hit for _, hit, _ in ordered))
+    hit_locks = tuple(locks or None for _, _, locks in ordered)
     return render(
         break_,
         kit,
         float(document.bpm_hint if tempo is None else _tempo(tempo)),
         groove=document.offsets(),
-        locks=step_locks or None,
+        locks=hit_locks if any(hit_locks) else None,
         scale=scale,
     )
 
@@ -326,7 +320,7 @@ def render_pattern(
         fill_active=fill_active,
         fill_last_bar=fill_last_bar,
     )
-    _, preview_only_locks, ignored_locks = _active_step_locks(
+    preview_only_locks, ignored_locks = _active_step_lock_keys(
         document, scale=scale, fill_active=fill_active, fill_last_bar=fill_last_bar
     )
     data = encode_render(audio)
