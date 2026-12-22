@@ -21,7 +21,6 @@ Timing facts used here:
 from __future__ import annotations
 
 import math
-from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -55,10 +54,9 @@ REL_INFINITE = 127
 RTRG_OFF = 0
 RTIM_DEFAULT = 79
 MAX_RETRIG_REPEATS = 16
-# Bounded mix chunk (~1 MiB stereo float64) and repitch cache budget so long
-# stored voices with many lock-varied hits cannot exhaust memory.
+# Bounded mix chunk (~1 MiB stereo float64) so long stored voices with many
+# lock-varied hits cannot exhaust memory.
 _MIX_CHUNK_FRAMES = 65_536
-_MAX_PTCH_CACHE_BYTES = 64 * 1024 * 1024
 # ln(1000): -60 dB exponential decay factor at normalized t = 1.
 _EXP_DECAY_60DB = math.log(1000.0)
 
@@ -510,48 +508,40 @@ def _ptch_input_frames_for_output(frames_in: int, ptch: int, need_out: int) -> i
     return min(frames_in, max(last_in + 1, min_for_len))
 
 
-class _BoundedVoiceCache:
-    """LRU cache for repitched voices bounded by total array byte footprint.
+def _render_event_chunk(
+    base_voice: np.ndarray,
+    pos: int,
+    stop: int,
+    *,
+    gain: float,
+    has_ahr: bool,
+    attack_frames: int,
+    rel_start: int | None,
+    release_frames: int | None,
+    cut: int,
+    fade_curve: np.ndarray | None,
+) -> np.ndarray:
+    """Render ``base_voice[pos:stop]`` with AHR envelope, gain and cut fade."""
 
-    Voices larger than ``max_bytes`` are never accumulated; at most one
-    active oversized voice is retained so consecutive or repeated events
-    using the same oversized ``(track, ptch)`` do not recompute it.
-    """
-
-    def __init__(self, max_bytes: int = _MAX_PTCH_CACHE_BYTES) -> None:
-        self._max_bytes = max_bytes
-        self._bytes = 0
-        self._entries: OrderedDict[tuple[int, int], np.ndarray] = OrderedDict()
-        self._oversized: tuple[tuple[int, int], np.ndarray] | None = None
-
-    def get(self, key: tuple[int, int]) -> np.ndarray | None:
-        if self._oversized is not None and self._oversized[0] == key:
-            return self._oversized[1]
-        found = self._entries.get(key)
-        if found is not None:
-            self._entries.move_to_end(key)
-        return found
-
-    def put(self, key: tuple[int, int], value: np.ndarray) -> None:
-        size = int(value.nbytes)
-        if size > self._max_bytes:
-            self._oversized = (key, value)
-            return
-        if self._oversized is not None and self._oversized[0] == key:
-            self._oversized = None
-        old = self._entries.pop(key, None)
-        if old is not None:
-            self._bytes -= int(old.nbytes)
-        while self._entries and self._bytes + size > self._max_bytes:
-            _, evicted = self._entries.popitem(last=False)
-            self._bytes -= int(evicted.nbytes)
-        self._entries[key] = value
-        self._bytes += size
-
-    def clear(self) -> None:
-        self._entries.clear()
-        self._bytes = 0
-        self._oversized = None
+    sub = base_voice[pos:stop]
+    if has_ahr:
+        env = _ahr_envelope_slice(
+            pos,
+            stop,
+            attack_frames=attack_frames,
+            rel_start=rel_start,
+            release_frames=release_frames,
+        )
+        chunk = sub * env[:, None]
+        chunk *= gain
+    else:
+        chunk = sub * gain
+    if fade_curve is not None and stop > cut:
+        f_start = max(pos, cut)
+        chunk[f_start - pos : stop - pos] *= fade_curve[
+            f_start - cut : stop - cut, None
+        ]
+    return chunk
 
 
 def _validate_lock_dict(raw_locks: Mapping[str, int]) -> dict[str, int]:
@@ -660,27 +650,20 @@ def render(
                 "locks must be a mapping of (track, step) → lock dict or a sequence aligned with hits"
             )
 
-    ptch_cache = _BoundedVoiceCache()
-
     def _base_voice(
         track: int, ptch: int | None, need_out: int | None = None
     ) -> np.ndarray:
         voice = voices[track]
         if ptch is None or ptch == PTCH_NEUTRAL:
             return voice
-        cache_key = (track, ptch)
-        cached = ptch_cache.get(cache_key)
-        if cached is None:
-            src = voice
-            if need_out is not None:
-                need_in = _ptch_input_frames_for_output(
-                    int(voice.shape[0]), ptch, need_out
-                )
-                if need_in < int(voice.shape[0]):
-                    src = voice[:need_in]
-            cached = apply_ptch_approximate(src, ptch)
-            ptch_cache.put(cache_key, cached)
-        return cached
+        src = voice
+        if need_out is not None:
+            need_in = _ptch_input_frames_for_output(
+                int(voice.shape[0]), ptch, need_out
+            )
+            if need_in < int(voice.shape[0]):
+                src = voice[:need_in]
+        return apply_ptch_approximate(src, ptch)
 
     def _voice_len(
         track: int,
@@ -851,33 +834,38 @@ def render(
     total = max(2 * loop_frames, last_end)
     mix = np.zeros((total, 2), dtype=np.float64)
 
-    for track_events in events.values():
+    for track, track_events in events.items():
         if not track_events:
             continue
-        # Plan audible intervals per event so cut-off repitched voices only
-        # resample the needed prefix on this track, and reuse cached voices
-        # (including a single active oversized voice) across events.
+        # Plan audible intervals per event in chronological order so cut-off
+        # repitched voices only resample the needed prefix on this track, then
+        # group events by pitch so each distinct non-neutral pitch is repitched
+        # at most once regardless of event ordering while holding at most one
+        # repitched voice in memory at a time. Boundary overlaps (<= fade_n
+        # frames at cut transitions) are accumulated in chronological order
+        # afterward so floating-point summation remains bit-identical.
         planned: list[
             tuple[
                 int,
                 float,
+                int | None,
+                int | None,
+                int | None,
                 int,
-                int | None,
-                int | None,
-                int | None,
-                int | None,
                 int,
                 int,
                 int,
             ]
         ] = []
-        max_limit_by_ptch: dict[tuple[int, int], int] = {}
-        for index, (onset, gain, ev_track, ptch, atk, hold, rel) in enumerate(
+        groups: dict[int | None, list[int]] = {}
+        max_limit_by_ptch: dict[int, int] = {}
+        prev_max_end = 0
+        for index, (onset, gain, _ev_track, ptch, atk, hold, rel) in enumerate(
             track_events
         ):
             if gain == 0.0:
                 continue
-            voice_len = _voice_len(ev_track, ptch, atk, hold, rel)
+            voice_len = _voice_len(track, ptch, atk, hold, rel)
             if voice_len <= 0 or onset >= total:
                 continue
             next_onset = (
@@ -900,66 +888,160 @@ def render(
             limit = min(keep, total - onset)
             if limit <= 0:
                 continue
+            lead_overlap = min(limit, max(0, prev_max_end - onset))
+            prev_max_end = max(prev_max_end, onset + limit)
+            event_idx = len(planned)
             planned.append(
-                (onset, gain, ev_track, ptch, atk, hold, rel, cut, fade_len, limit)
+                (onset, gain, atk, hold, rel, cut, fade_len, limit, lead_overlap)
             )
-            if ptch is not None and ptch != PTCH_NEUTRAL:
-                key = (ev_track, ptch)
-                if limit > max_limit_by_ptch.get(key, 0):
-                    max_limit_by_ptch[key] = limit
+            groups.setdefault(ptch, []).append(event_idx)
+            if ptch is not None and limit > max_limit_by_ptch.get(ptch, 0):
+                max_limit_by_ptch[ptch] = limit
 
-        for onset, gain, ev_track, ptch, atk, hold, rel, cut, fade_len, limit in planned:
-            need_out = (
-                max_limit_by_ptch.get((ev_track, ptch))
-                if ptch is not None and ptch != PTCH_NEUTRAL
-                else None
-            )
-            base_voice = _base_voice(ev_track, ptch, need_out=need_out)
-            limit = min(limit, int(base_voice.shape[0]))
-            has_ahr = atk is not None or hold is not None or rel is not None
-            if has_ahr:
-                is_identity, attack_frames, rel_start, release_frames = _ahr_params(
-                    atk=atk,
-                    hold=hold,
-                    rel=rel,
-                    step_frames=step_frames,
-                    sample_rate=sample_rate,
-                )
-                has_ahr = not is_identity
-            else:
-                attack_frames = 0
-                rel_start = None
-                release_frames = None
+        if not planned:
+            continue
 
-            fade_curve = (
-                np.linspace(1.0, 0.0, fade_len, endpoint=True)
-                if fade_len > 0
-                else None
-            )
+        defer_overlaps = len(groups) > 1
+        deferred: list[list[tuple[int, np.ndarray]]] | None = (
+            [[] for _ in range(len(planned))] if defer_overlaps else None
+        )
 
-            for pos in range(0, limit, _MIX_CHUNK_FRAMES):
-                stop = min(limit, pos + _MIX_CHUNK_FRAMES)
-                sub = base_voice[pos:stop]
+        for ptch, group_indices in groups.items():
+            need_out = max_limit_by_ptch.get(ptch) if ptch is not None else None
+            base_voice = _base_voice(track, ptch, need_out=need_out)
+            base_frames = int(base_voice.shape[0])
+            for event_idx in group_indices:
+                (
+                    onset,
+                    gain,
+                    atk,
+                    hold,
+                    rel,
+                    cut,
+                    fade_len,
+                    limit,
+                    lead_overlap,
+                ) = planned[event_idx]
+                eff_limit = min(limit, base_frames)
+                if eff_limit <= 0:
+                    continue
+                has_ahr = atk is not None or hold is not None or rel is not None
                 if has_ahr:
-                    env = _ahr_envelope_slice(
-                        pos,
-                        stop,
-                        attack_frames=attack_frames,
-                        rel_start=rel_start,
-                        release_frames=release_frames,
+                    is_identity, attack_frames, rel_start, release_frames = _ahr_params(
+                        atk=atk,
+                        hold=hold,
+                        rel=rel,
+                        step_frames=step_frames,
+                        sample_rate=sample_rate,
                     )
-                    chunk = sub * env[:, None]
-                    chunk *= gain
+                    has_ahr = not is_identity
                 else:
-                    chunk = sub * gain
-                if fade_curve is not None and stop > cut:
-                    f_start = max(pos, cut)
-                    chunk[f_start - pos : stop - pos] *= fade_curve[
-                        f_start - cut : stop - cut, None
-                    ]
-                mix[onset + pos : onset + stop] += chunk
+                    attack_frames = 0
+                    rel_start = None
+                    release_frames = None
 
-        ptch_cache.clear()
+                fade_curve = (
+                    np.linspace(1.0, 0.0, fade_len, endpoint=True)
+                    if fade_len > 0
+                    else None
+                )
+
+                if deferred is None:
+                    for pos in range(0, eff_limit, _MIX_CHUNK_FRAMES):
+                        stop = min(eff_limit, pos + _MIX_CHUNK_FRAMES)
+                        mix[onset + pos : onset + stop] += _render_event_chunk(
+                            base_voice,
+                            pos,
+                            stop,
+                            gain=gain,
+                            has_ahr=has_ahr,
+                            attack_frames=attack_frames,
+                            rel_start=rel_start,
+                            release_frames=release_frames,
+                            cut=cut,
+                            fade_curve=fade_curve,
+                        )
+                    continue
+
+                head_end = min(eff_limit, lead_overlap)
+                tail_start = min(eff_limit, cut)
+                event_deferred = deferred[event_idx]
+                if head_end >= tail_start:
+                    event_deferred.append(
+                        (
+                            onset,
+                            _render_event_chunk(
+                                base_voice,
+                                0,
+                                eff_limit,
+                                gain=gain,
+                                has_ahr=has_ahr,
+                                attack_frames=attack_frames,
+                                rel_start=rel_start,
+                                release_frames=release_frames,
+                                cut=cut,
+                                fade_curve=fade_curve,
+                            ),
+                        )
+                    )
+                else:
+                    if head_end > 0:
+                        event_deferred.append(
+                            (
+                                onset,
+                                _render_event_chunk(
+                                    base_voice,
+                                    0,
+                                    head_end,
+                                    gain=gain,
+                                    has_ahr=has_ahr,
+                                    attack_frames=attack_frames,
+                                    rel_start=rel_start,
+                                    release_frames=release_frames,
+                                    cut=cut,
+                                    fade_curve=fade_curve,
+                                ),
+                            )
+                        )
+                    for pos in range(head_end, tail_start, _MIX_CHUNK_FRAMES):
+                        stop = min(tail_start, pos + _MIX_CHUNK_FRAMES)
+                        mix[onset + pos : onset + stop] += _render_event_chunk(
+                            base_voice,
+                            pos,
+                            stop,
+                            gain=gain,
+                            has_ahr=has_ahr,
+                            attack_frames=attack_frames,
+                            rel_start=rel_start,
+                            release_frames=release_frames,
+                            cut=cut,
+                            fade_curve=fade_curve,
+                        )
+                    if tail_start < eff_limit:
+                        event_deferred.append(
+                            (
+                                onset + tail_start,
+                                _render_event_chunk(
+                                    base_voice,
+                                    tail_start,
+                                    eff_limit,
+                                    gain=gain,
+                                    has_ahr=has_ahr,
+                                    attack_frames=attack_frames,
+                                    rel_start=rel_start,
+                                    release_frames=release_frames,
+                                    cut=cut,
+                                    fade_curve=fade_curve,
+                                ),
+                            )
+                        )
+
+            del base_voice
+
+        if deferred is not None:
+            for slices in deferred:
+                for slice_onset, chunk in slices:
+                    mix[slice_onset : slice_onset + chunk.shape[0]] += chunk
 
     return mix
 

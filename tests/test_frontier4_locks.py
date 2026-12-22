@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import io
 import json
 import logging
 import os
@@ -929,6 +930,179 @@ class TestRendererLockApproximations:
         )
         assert np.array_equal(rendered_prefix, rendered_full)
 
+    def test_alternating_oversized_pitches_bound_repitch_calls_and_match_chronological(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        render_mod = importlib.import_module("ghostbreak.audition.render")
+
+        # 47.5s voice at 120 BPM with 64 steps alternating PTCH 0 / PTCH 1:
+        # previously ptch=0 (~63.93 MiB) + ptch=1 (~89 KiB) exceeded the 64 MiB
+        # LRU budget and evicted each other on every alternating step (64 full
+        # repitches across 2 loops). Grouping by pitch must repitch each distinct
+        # pitch at most once regardless of event ordering.
+        voice_47_5s = np.zeros((int(47.5 * SAMPLE_RATE), 2), dtype=np.float64)
+        hits_64 = tuple(Hit(0, s, 110) for s in range(1, 65))
+        locks_alt = {(0, s): {"ptch": s % 2} for s in range(1, 65)}
+
+        calls_by_ptch: dict[int, int] = {}
+
+        def _counting_ptch(voice: np.ndarray, ptch: int) -> np.ndarray:
+            calls_by_ptch[ptch] = calls_by_ptch.get(ptch, 0) + 1
+            out_frames = render_mod._ptch_output_frames(int(voice.shape[0]), ptch)
+            return np.zeros((out_frames, 2), dtype=np.float64)
+
+        monkeypatch.setattr(render_mod, "apply_ptch_approximate", _counting_ptch)
+        out = render(
+            _Break(hits=hits_64, steps=64), {0: voice_47_5s}, 120.0, locks=locks_alt
+        )
+        assert calls_by_ptch == {0: 1, 1: 1}
+        assert out.shape[0] > voice_47_5s.shape[0]
+
+        # Also verify two genuinely oversized (> 64 MiB each) alternating pitches
+        # only repitch once per distinct pitch.
+        calls_by_ptch.clear()
+        voice_60s = np.zeros((60 * SAMPLE_RATE, 2), dtype=np.float64)
+        locks_alt_retrigs = {
+            (0, s): {"ptch": s % 2, "rtrg": 3, "rtim": 0} for s in range(1, 65)
+        }
+        render(
+            _Break(hits=hits_64, steps=64),
+            {0: voice_60s},
+            120.0,
+            locks=locks_alt_retrigs,
+        )
+        assert calls_by_ptch == {0: 1, 1: 1}
+
+        # Verify bit-identical float64 output against an independent chronological
+        # reference when multiple tracks overlap and alternating pitches overlap
+        # inside 2 ms cut fade tails, including both normal tempo and ultra-tight
+        # retrigs with 3+ simultaneous overlaps (exercising head_end >= tail_start).
+        monkeypatch.undo()
+        t_frames = SAMPLE_RATE // 2
+        v0 = np.column_stack(
+            (_sine(210.0, t_frames, amp=0.4), _sine(315.0, t_frames, amp=0.35))
+        )
+        v1 = np.column_stack(
+            (_sine(430.0, t_frames, amp=0.3), _sine(520.0, t_frames, amp=0.25))
+        )
+        brk_overlap = _Break(
+            hits=(
+                Hit(0, 1, 120),
+                Hit(0, 2, 115),
+                Hit(0, 3, 110),
+                Hit(0, 4, 105),
+                Hit(1, 1, 120),
+                Hit(1, 2, 112),
+                Hit(1, 3, 118),
+                Hit(1, 4, 108),
+            ),
+            steps=4,
+        )
+        locks_overlap = {
+            (0, 1): {"ptch": 52, "atk": 12, "rel": 40},
+            (0, 2): {"ptch": 76, "rel": 30},
+            (0, 3): {"ptch": 52, "rtrg": 2, "rtim": 0},
+            (0, 4): {"ptch": 76},
+            (1, 1): {"ptch": 48},
+            (1, 2): {"ptch": 80, "rtrg": 3, "rtim": 0},
+            (1, 3): {"ptch": 48, "atk": 8, "hold": 4, "rel": 24},
+            (1, 4): {"ptch": 64},
+        }
+        fade_n = max(1, int(round(render_mod.FADE_S * SAMPLE_RATE)))
+        repitched_ref: dict[tuple[int, int | None], np.ndarray] = {}
+        for trk, voice in ((0, v0), (1, v1)):
+            repitched_ref[(trk, None)] = voice
+            for p in (48, 52, 76, 80):
+                repitched_ref[(trk, p)] = apply_ptch_approximate(voice, p)
+
+        for test_tempo in (120.0, 960.0):
+            grouped_out = render(
+                brk_overlap, {0: v0, 1: v1}, test_tempo, locks=locks_overlap
+            )
+
+            # Build independent chronological reference mix using exact event order.
+            step_frames = step_duration_s(test_tempo) * SAMPLE_RATE
+            loop_frames = int(round(4 * step_frames))
+            ref_mix = np.zeros_like(grouped_out)
+            for trk in (0, 1):
+                trk_events: list[
+                    tuple[int, float, int | None, int | None, int | None, int | None]
+                ] = []
+                for loop in range(render_mod.LOOPS):
+                    loop_origin = loop * loop_frames
+                    loop_end = loop_origin + loop_frames
+                    loop_end_ticks = (loop + 1) * 4 * 24
+                    primaries: list[tuple[int, int, int, int, float, dict[str, int]]] = []
+                    for h in brk_overlap.hits:
+                        if h.track != trk:
+                            continue
+                        onset = loop_origin + int(round((h.step - 1) * step_frames))
+                        p_ticks = (loop * 4 + (h.step - 1)) * 24
+                        gain = render_mod.velocity_to_gain_approximate(h.velocity)
+                        primaries.append(
+                            (
+                                onset,
+                                p_ticks,
+                                loop_end,
+                                loop_end_ticks,
+                                gain,
+                                locks_overlap.get((trk, h.step), {}),
+                            )
+                        )
+                    primaries.sort(key=lambda item: item[0])
+                    for idx, (onset, p_ticks, l_end, l_end_ticks, gain, sl) in enumerate(
+                        primaries
+                    ):
+                        ptch = sl.get("ptch")
+                        if ptch == 64:
+                            ptch = None
+                        atk, hold, rel = sl.get("atk"), sl.get("hold"), sl.get("rel")
+                        trk_events.append((onset, gain, ptch, atk, hold, rel))
+                        if "rtrg" in sl or "rtim" in sl:
+                            cands = render_mod._retrig_repeat_candidates(
+                                loop_origin=loop_origin,
+                                rel_step_base=int(round((onset - loop_origin) / step_frames)),
+                                rel_ticks_base=0,
+                                primary_ticks=p_ticks,
+                                onset=onset,
+                                rtrg=sl.get("rtrg"),
+                                rtim=sl.get("rtim"),
+                                step_frames=step_frames,
+                                tick_frames=render_mod.tick_duration_s(test_tempo) * SAMPLE_RATE,
+                                ticks_per_step=24,
+                            )
+                            if idx + 1 < len(primaries):
+                                stop_onset = min(l_end, primaries[idx + 1][0])
+                                stop_ticks = min(l_end_ticks, primaries[idx + 1][1])
+                            else:
+                                stop_onset = l_end
+                                stop_ticks = l_end_ticks
+                            for r_ticks, r_onset in cands:
+                                if r_ticks >= stop_ticks or r_onset >= stop_onset:
+                                    break
+                                trk_events.append((r_onset, gain, ptch, atk, hold, rel))
+                trk_events.sort(key=lambda item: item[0])
+                for idx, (onset, gain, ptch, atk, hold, rel) in enumerate(trk_events):
+                    base = repitched_ref[(trk, ptch)]
+                    shaped = apply_ahr_approximate(
+                        base, atk=atk, hold=hold, rel=rel, step_frames=step_frames
+                    )
+                    voice = shaped * gain
+                    next_onset = trk_events[idx + 1][0] if idx + 1 < len(trk_events) else None
+                    if next_onset is not None and next_onset < onset + voice.shape[0]:
+                        cut = next_onset - onset
+                        if cut <= 0:
+                            continue
+                        keep = min(voice.shape[0], cut + fade_n)
+                        voice = voice[:keep].copy()
+                        voice[cut:keep] *= np.linspace(1.0, 0.0, keep - cut, endpoint=True)[
+                            :, None
+                        ]
+                    end = min(ref_mix.shape[0], onset + voice.shape[0])
+                    ref_mix[onset:end] += voice[: end - onset]
+
+            assert np.array_equal(grouped_out, ref_mix)
+
     def test_stacked_trigs_preserve_per_trig_lock_identity(self) -> None:
         # Earlier vol=0 trig on (0, 1) must not silence a subsequent unlocked trig at (0, 1).
         doc = PatternDocument(
@@ -1330,13 +1504,25 @@ class TestFrontier4Rpc:
             monkeypatch.setattr(tempfile, attr, _forbid_temp)
 
         real_open = builtins.open
+        real_io_open = io.open
+        real_path_open = Path.open
+        real_write_bytes = Path.write_bytes
+        real_write_text = Path.write_text
+        real_os_open = os.open
         real_mkdir = os.mkdir
         real_makedirs = os.makedirs
+        write_open_flags = (
+            os.O_WRONLY
+            | os.O_RDWR
+            | os.O_CREAT
+            | os.O_APPEND
+            | os.O_TRUNC
+        )
 
         def _assert_inside_card(raw_path: Any, op: str) -> None:
             if isinstance(raw_path, int):
                 return
-            resolved = Path(os.fspath(raw_path)).resolve()
+            resolved = Path(os.fsdecode(raw_path)).resolve()
             assert resolved.is_relative_to(card_resolved), (
                 f"{op} wrote outside card boundary: {resolved}"
             )
@@ -1345,6 +1531,33 @@ class TestFrontier4Rpc:
             if any(ch in mode for ch in ("w", "a", "x", "+")):
                 _assert_inside_card(file, f"open({mode!r})")
             return real_open(file, mode, *args, **kwargs)
+
+        def _guarded_io_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            if any(ch in mode for ch in ("w", "a", "x", "+")):
+                _assert_inside_card(file, f"io.open({mode!r})")
+            return real_io_open(file, mode, *args, **kwargs)
+
+        def _guarded_path_open(
+            self: Path, mode: str = "r", *args: Any, **kwargs: Any
+        ) -> Any:
+            if any(ch in mode for ch in ("w", "a", "x", "+")):
+                _assert_inside_card(self, f"Path.open({mode!r})")
+            return real_path_open(self, mode, *args, **kwargs)
+
+        def _guarded_write_bytes(self: Path, data: Any) -> int:
+            _assert_inside_card(self, "Path.write_bytes")
+            return real_write_bytes(self, data)
+
+        def _guarded_write_text(
+            self: Path, data: str, *args: Any, **kwargs: Any
+        ) -> int:
+            _assert_inside_card(self, "Path.write_text")
+            return real_write_text(self, data, *args, **kwargs)
+
+        def _guarded_os_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            if flags & write_open_flags:
+                _assert_inside_card(path, "os.open")
+            return real_os_open(path, flags, *args, **kwargs)
 
         def _guarded_mkdir(path: Any, *args: Any, **kwargs: Any) -> None:
             _assert_inside_card(path, "os.mkdir")
@@ -1355,8 +1568,32 @@ class TestFrontier4Rpc:
             real_makedirs(path, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "open", _guarded_open)
+        monkeypatch.setattr(io, "open", _guarded_io_open)
+        monkeypatch.setattr(Path, "open", _guarded_path_open)
+        monkeypatch.setattr(Path, "write_bytes", _guarded_write_bytes)
+        monkeypatch.setattr(Path, "write_text", _guarded_write_text)
+        monkeypatch.setattr(os, "open", _guarded_os_open)
         monkeypatch.setattr(os, "mkdir", _guarded_mkdir)
         monkeypatch.setattr(os, "makedirs", _guarded_makedirs)
+
+        # Verify the containment guards themselves intercept out-of-card writes
+        # via io.open, Path.open, Path.write_bytes, Path.write_text, os.open,
+        # os.mkdir, and builtins.open.
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            io.open(sys_tmp / "escape_io.bin", "wb")
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            (sys_tmp / "escape_path_open.bin").open("wb")
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            (sys_tmp / "escape_bytes.bin").write_bytes(b"x")
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            (sys_tmp / "escape_text.txt").write_text("x", encoding="utf-8")
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            os.open(os.fsencode(sys_tmp / "escape_os.bin"), os.O_CREAT | os.O_WRONLY)
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            (sys_tmp / "escape_dir").mkdir()
+        with pytest.raises(AssertionError, match="outside card boundary"):
+            builtins.open(sys_tmp / "escape_open.bin", "wb")
+        assert list(sys_tmp.iterdir()) == []
 
         # Failing validation must touch neither sys_tmp nor card.
         bad_doc = _doc_with_locks({(0, 1): {"ptch": 72}}, length=16, bpm=165)
