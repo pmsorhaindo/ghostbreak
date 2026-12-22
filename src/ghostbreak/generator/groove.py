@@ -7,6 +7,7 @@ import random
 from dataclasses import dataclass, replace
 
 from ghostbreak.generator.patterns import Break
+from ghostbreak.project.bank import AMP_VOL_UNITY
 from ghostbreak.project.breakbeat import Hit
 
 BAR_STEPS = 16
@@ -284,13 +285,14 @@ def _feel_ticks(
 
 
 def _scale_velocity(velocity: float, db: float) -> float:
-    """Apply dB to a velocity with the usual square law, gain = (v / 127) ** 2.
+    """Apply dB to a velocity, as the audition renderer will turn it back into gain.
 
-    This keeps the generator's ghosts (36-54 against 122) at about -14 to
-    -21 dB. The Octatrack's own VOL curve is uncaptured; see docs/groove.md.
+    ``velocity_to_amp_vol`` maps 127 to amp VOL 64, and the renderer counts one
+    VOL step as 1 dB, so a dB is a fixed 127/64 of velocity. The Octatrack's
+    own VOL curve is uncaptured. When it is, change both; see docs/groove.md.
     """
 
-    return velocity * 10 ** (db / 40)
+    return velocity + db * 127 / AMP_VOL_UNITY
 
 
 def groove_velocities(

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,7 +13,8 @@ import pytest
 
 from audio_factory import write_pcm_wav
 from groove_factory import SR, planted_break, planted_toploop, render_hits
-from ghostbreak.audition.render import render
+from ghostbreak.audition.render import render, velocity_to_gain_approximate
+from ghostbreak.generator.groove import _scale_velocity
 from ghostbreak.generator import (
     STYLES, Break, GrooveFeel, GrooveTemplate, apply_groove, generate_bank, groove_offsets,
     groove_velocities,
@@ -23,10 +26,21 @@ from ghostbreak.groove import (
 )
 from ghostbreak.groove.analyzer import detect_onsets, swing_ratio, swing_ticks, tick_ms
 from ghostbreak.groove.cli import main as mine_main
+from ghostbreak.groove.private import private_root
 from ghostbreak.groove.templates import profile_from_dict, profile_to_dict
 from ghostbreak.model.generate import generate_pattern_bank
 from ghostbreak.project.breakbeat import Hit
 from ghostbreak.samples.synth import render_voice
+
+
+@pytest.fixture
+def private(tmp_path: Path, monkeypatch) -> Path:
+    """A fake checkout as working directory. Returns its private root, not yet created."""
+
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    monkeypatch.chdir(checkout)
+    return checkout / "data" / "private"
 
 
 # Analyzer
@@ -81,6 +95,60 @@ def test_swing_density_follows_frane() -> None:
     straight = [("hat", step, 0, 0) for step in range(1, 65, 2)]
     loop = analyze_loop(render_hits(straight, 120, 4), SR, bpm=120)
     assert loop.swing_density == 0 and loop.swing_ticks is None and loop.swing_ratio is None
+
+
+@pytest.mark.parametrize("steps", [8, 16, 20, 24, 40])
+@pytest.mark.parametrize("trim_s", [-0.004, 0.0, 0.004])
+def test_swing_density_counts_only_the_steps_analysed(steps, trim_s) -> None:
+    def density(played) -> float:
+        audio = render_hits([("hat", step, 0, 0) for step in played], 120, 4)
+        return analyze_loop(
+            audio[: round((steps * 0.125 + trim_s) * SR)], SR, bpm=120
+        ).swing_density
+
+    assert density(range(1, steps + 1)) == 1
+    half = [step for step in range(1, steps + 1) if step % 2 or step % 4 == 2]
+    assert density(half) == pytest.approx(len([s for s in half if s % 2 == 0]) / (steps // 2))
+
+
+def test_swing_density_after_a_late_downbeat_and_the_length_limit() -> None:
+    hits = [("hat", step, 0, 0) for step in range(1, 65)]
+    audio = render_hits(hits, 120, 4)
+    assert analyze_loop(audio, SR, bpm=120, downbeat_s=0.25).swing_density == 1
+    # 123 BPM puts the 64-second limit inside a bar.
+    hits = [("hat", step, 0, 0) for step in range(1, 16 * 34 + 1)]
+    assert analyze_loop(render_hits(hits, 123, 34), SR, bpm=123).swing_density == 1
+
+
+@pytest.mark.parametrize("planted", [118, 120, 120.6, 121, 123])
+def test_refined_tempo_stays_in_the_range(planted) -> None:
+    audio = render_hits([("hat", step, 0, 0) for step in range(1, 33)], planted, 2)
+    loop = analyze_loop(audio, SR, bpm_range=(120, 121))
+    assert 120 <= loop.bpm <= 121
+    if 120 <= planted <= 121:
+        assert loop.bpm == pytest.approx(planted, abs=0.05) and loop.fit > 0.99
+    else:
+        assert loop.fit < 0.8  # An excluded tempo must not look like a good fit.
+
+
+@pytest.mark.parametrize("bpm", [200, 240, 300])
+def test_ghosts_survive_the_tail_of_a_loud_hat_at_the_fastest_tempi(bpm) -> None:
+    hits = planted_toploop(bars=2, pocket=(0, 0, 0, 0))
+    top = analyze_toploop(render_hits(hits, bpm, 2), SR, bpm=bpm)
+    assert [event.step for event in top.loop.events] == list(range(1, 33))
+    assert set(top.loop.roles) == {"hat"}
+    assert max(abs(event.offset_ticks) for event in top.loop.events) < 0.5
+    assert top.accents_db == pytest.approx((0, -12, -4, -6) * 4, abs=2.7)
+    assert top.ghost_fraction == pytest.approx(0.25)
+    assert top.loop.swing_density == 1 and top.loop.fit > 0.98
+    # Other kits still lose ghosts up here, so the result says so.
+    assert top.loop.dense is (bpm > 230)
+
+
+def test_a_decaying_tail_adds_no_hits() -> None:
+    sparse = [("hat", step, 0, 0) for step in range(1, 33, 4)]
+    top = analyze_toploop(render_hits(sparse, 300, 2), SR, bpm=300)
+    assert [event.step for event in top.loop.events] == list(range(1, 33, 4))
 
 
 @pytest.mark.parametrize("ratio", [1.0, 1.2, 1.3, 2.0])
@@ -367,13 +435,53 @@ def test_cells_backed_by_one_loop_are_dropped_from_a_shareable_pool() -> None:
     assert pool_loops("five", loops).template.feel.offsets[0][14] is None
 
 
-def test_pool_json_round_trip(tmp_path: Path, mined) -> None:
-    path = tmp_path / "pool.json"
+@pytest.mark.parametrize("loud_step", [1, 7])
+def test_sparse_accents_keep_their_range_in_the_pool(loud_step) -> None:
+    hits = [
+        ("hat", 16 * bar + step, 0, 0 if step == loud_step else -12)
+        for bar in range(4) for step in range(1, 17)
+    ]
+    top = analyze_toploop(render_hits(hits, 120, 4), SR, bpm=120)
+    curve = pool_loops("sparse", [top.loop], kind="toploop").template.feel.accents[2]
+    assert curve[loud_step - 1] == 0
+    assert max(curve) - min(curve) == pytest.approx(top.accent_range_db, abs=0.01)
+    assert top.accent_range_db == pytest.approx(12, abs=1)
+
+
+def test_accents_of_loops_that_peak_on_different_steps_still_start_at_zero() -> None:
+    loops = []
+    for loud in (1, 9):
+        hits = [
+            ("hat", 16 * bar + step, 0, 0 if step == loud else -8)
+            for bar in range(4) for step in range(1, 17)
+        ]
+        loops.append(analyze_loop(render_hits(hits, 120, 4), SR, bpm=120))
+    curve = pool_loops("both", loops).template.feel.accents[2]
+    assert curve[0] == pytest.approx(0, abs=0.5) and curve[8] == pytest.approx(0, abs=0.5)
+    assert max(curve) == 0 and curve[4] == pytest.approx(-4, abs=1)
+
+
+def test_ghost_level_uses_the_same_reference_as_the_accents() -> None:
+    # One snare in eight is 6 dB over the others, so the 90th percentile is not the loudest.
+    hits = []
+    for bar in range(4):
+        hits += [("snare", 16 * bar + step, 0, 0 if step == 1 else -6) for step in range(1, 16, 2)]
+        hits += [("snare", 16 * bar + 16, 0, -20)]
+    feel = pool_loops(
+        "snares", [analyze_loop(render_hits(hits, 100, 4), SR, bpm=100)]
+    ).template.feel
+    assert feel.accents[1][0] == 0
+    assert feel.accents[1][4] == pytest.approx(-6, abs=1)
+    assert feel.ghost_level == pytest.approx(-20, abs=1.5)
+
+
+def test_pool_json_round_trip(private: Path, mined) -> None:
+    path = private / "pool.json"
     write_pool(path, [mined, *SUBGENRES.values()])
     pool = read_pool(path)
     assert pool["mined pocket"] == mined
     assert all(pool[name] == profile for name, profile in SUBGENRES.items())
-    assert [p.name for p in tmp_path.iterdir()] == ["pool.json"]
+    assert [p.name for p in private.iterdir()] == ["pool.json"]
     with pytest.raises(ValueError, match="unique"):
         write_pool(path, [mined, mined])
 
@@ -399,6 +507,92 @@ def test_json_has_no_room_for_a_source(tmp_path: Path, mined) -> None:
                  '{"schema": "ghostbreak.groove-pool.v1", "profiles": [{}]}'):
         path.write_text(text)
         with pytest.raises(ValueError):
+            read_pool(path)
+
+
+_SECRET = "/Volumes/Secret Pack/zz_loop.wav"
+
+
+def _set(*where, value):
+    def change(profile: dict) -> None:
+        for key in where[:-1]:
+            profile = profile[key]
+        profile[where[-1]] = value
+    return change
+
+
+_MALFORMED = {
+    "path in histogram": _set("histograms", "hat", 5, value=_SECRET),
+    "infinite share": _set("histograms", "hat", 5, value=float("inf")),
+    "nan share": _set("histograms", "hat", 5, value=float("nan")),
+    "boolean share": _set("histograms", "hat", 5, value=True),
+    "negative share": _set("histograms", "hat", 5, value=-0.1),
+    "shares over one": _set("histograms", "hat", value=[1] * 47),
+    "short histogram": _set("histograms", "hat", value=[1.0]),
+    "histogram role": _set("histograms", _SECRET, value=[0.0] * 46 + [1.0]),
+    "histogram list": _set("histograms", value=[]),
+    "histogram text": _set("histograms", "hat", value="x" * 47),
+    "paths in quartile": _set("texture", "quartiles", "air_db", value=["a.wav", "b.wav", "c.wav"]),
+    "nan quartile": _set("texture", "quartiles", "air_db", value=[float("nan")] * 3),
+    "huge quartile": _set("texture", "quartiles", "air_db", value=[0, 1, 1e9]),
+    "boolean quartile": _set("texture", "quartiles", "air_db", value=[False, True, True]),
+    "density quartile": _set("texture", "quartiles", "tail_density", value=[0, 1, 2]),
+    "falling quartile": _set("texture", "quartiles", "air_db", value=[2, 1, 0]),
+    "scalar quartile": _set("texture", "quartiles", "air_db", value=1),
+    "quartile list": _set("texture", "quartiles", value=[]),
+    "texture count": _set("texture", "loops", value=_SECRET),
+    "path in basis": _set("basis", value=[_SECRET]),
+    "path in design basis": lambda p: p.update(origin="design", basis=[_SECRET]),
+    "nested basis": lambda p: p.update(origin="design", basis=[{"a": _SECRET}]),
+    "bpm text": _set("bpm", value=_SECRET),
+    "bpm bool": _set("bpm", value=True),
+    "bpm nan": _set("bpm", value=float("nan")),
+    "density text": _set("swing_density", value=_SECRET),
+    "density bool": _set("swing_density", value=True),
+    "hits text": _set("hits", value=_SECRET),
+    "style": _set("style", value=_SECRET),
+    "id": _set("template", "id", value=_SECRET),
+    "swing range": _set("template", "swing", value=10**9),
+    "swing text": _set("template", "swing", value=_SECRET),
+    "push range": _set("template", "push_pull", value=[0, 0, 0, 10**9]),
+    "jitter range": _set("template", "jitter", value=10**9),
+    "feel text": _set("template", "feel", "spread", value=[_SECRET] * 4),
+    "feel nan": _set("template", "feel", "offsets", 0, 0, value=float("nan")),
+    "feel list": _set("template", "feel", value=[]),
+}
+
+
+@pytest.mark.parametrize("name", list(_MALFORMED))
+def test_malformed_pool_fails_redacted_and_unchanged(
+    private: Path, tmp_path: Path, mined, name, capsys
+) -> None:
+    data = {
+        "schema": "ghostbreak.groove-pool.v1",
+        "profiles": [json.loads(json.dumps(profile_to_dict(mined)))],
+    }
+    _MALFORMED[name](data["profiles"][0])
+    private.mkdir(parents=True)
+    pool = private / "pool.json"
+    pool.write_text(json.dumps(data))
+    before = pool.read_bytes()
+    with pytest.raises(ValueError):
+        read_pool(pool)
+    source = tmp_path / "loops"
+    source.mkdir()
+    assert mine_main([str(source), "--id", "x", "--output", str(pool)]) == 2
+    error = capsys.readouterr().err
+    assert "groove-mine: " in error and "no loop" not in error
+    assert not any(word in error for word in ("Secret", ".wav", "zz_", "Traceback"))
+    assert pool.read_bytes() == before
+
+
+def test_unparseable_pools_are_refused_without_a_traceback(private: Path) -> None:
+    private.mkdir(parents=True)
+    path = private / "pool.json"
+    head = b'{"schema": "ghostbreak.groove-pool.v1", "profiles": ['
+    for body in (b"\xff", b"[" * 100_000, head + b"1" * 5_000 + b"]}", head + b"[]]}"):
+        path.write_bytes(body)
+        with pytest.raises(ValueError, match="groove pool|profile must"):
             read_pool(path)
 
 
@@ -458,8 +652,19 @@ def test_feel_curves_ghosts_and_drift_add_up() -> None:
         (1, 5): 4, (1, 8): 7 + 3, (1, 10): 2 + 5 + 3, (1, 21): 4 + 1, (1, 53): 4 - 2,
     }
     velocities = [h.velocity for h in groove_velocities(pattern, seed=1, template=template)]
-    # Square law: 120 * 10 ** (-20 / 40), then 4 dB less for the second ghost.
-    assert velocities == [120, 38, 30, 120, 120]
+    # A dB is 127/64 of velocity: 120 - 39.7, then 4 dB less for the second ghost.
+    assert velocities == [120, 80, 72, 120, 120]
+
+
+def test_velocity_law_is_the_inverse_of_the_audition_renderer() -> None:
+    """Fails if the renderer's gain curve changes without the generator's."""
+
+    for start in (127, 122, 100):
+        for db in range(0, -45, -3):
+            velocity = round(_scale_velocity(start, db))
+            ratio = velocity_to_gain_approximate(velocity) / velocity_to_gain_approximate(start)
+            # Velocity and amp VOL both round, to about 0.25 and 1 dB.
+            assert 20 * np.log10(ratio) == pytest.approx(db, abs=1.3)
 
 
 def test_accents_move_with_intensity() -> None:
@@ -474,8 +679,8 @@ def test_accents_move_with_intensity() -> None:
         return [h.velocity for h in hits if h.track == 2][:4]
 
     assert hats(0) == [100] * 4
-    assert hats(1) == [100, 50, 79, 71]
-    assert hats(0.5) == [100, 75, 90, 85]
+    assert hats(1) == [100, 76, 92, 88]
+    assert hats(0.5) == [100, 88, 96, 94]
 
 
 def test_timing_and_velocity_share_one_humanizer() -> None:
@@ -534,7 +739,8 @@ def test_mined_template_survives_generation_rendering_and_mining_again(mined) ->
         start = 16 * bar
         hits += [Hit(0, start + 1, 124), Hit(0, start + 11, 124)]
         hits += [Hit(1, start + 5, 122), Hit(1, start + 13, 122)]
-        hits += [Hit(2, start + step, 110) for step in (2, 3, 4, 6, 7, 8, 9, 12, 14, 15, 16)]
+        hits += [Hit(1, start + 8, 50), Hit(1, start + 10, 46)]
+        hits += [Hit(2, start + step, 110) for step in (2, 3, 4, 6, 7, 9, 12, 14, 15, 16)]
     pattern = Break("jungle", 124, tuple(sorted(hits, key=lambda h: (h.step, h.track))))
     shaped, offsets = apply_groove(pattern, seed=9, template=template)
     assert offsets[1, 5] == 3 and offsets[2, 4] == 2
@@ -547,9 +753,16 @@ def test_mined_template_survives_generation_rendering_and_mining_again(mined) ->
     assert again.push_pull["snare"] == pytest.approx(3, abs=0.3)
     assert again.push_pull["hat"] == pytest.approx(-2, abs=0.3)
     assert again.swing_ticks == pytest.approx(4, abs=0.3)
-    # The off-sixteenths were planted 4 dB under the eighths.
-    levels = again.curve("hat", "level")
-    assert levels[6] > levels[5]
+
+    # The dB contour comes back too, within the renderer's 1 dB steps.
+    feel, heard = template.feel, pool_loops("again", [again]).template.feel
+    assert feel.accents[2][5] - feel.accents[2][6] == pytest.approx(-4, abs=0.5)
+    for cell in (1, 3, 5, 6, 8, 11, 13, 14, 15):
+        assert heard.accents[2][cell] - heard.accents[2][6] == pytest.approx(
+            feel.accents[2][cell] - feel.accents[2][6], abs=1.3
+        )
+    assert feel.ghost_level == pytest.approx(-14, abs=1.5)
+    assert heard.ghost_level == pytest.approx(feel.ghost_level, abs=1.3)
 
 
 # Built-in subgenres
@@ -619,9 +832,11 @@ def loops(tmp_path: Path) -> Path:
     return folder
 
 
-def test_cli_mines_a_folder_without_leaking_names(tmp_path: Path, loops: Path, capsys) -> None:
+def test_cli_mines_a_folder_without_leaking_names(
+    tmp_path: Path, private: Path, loops: Path, capsys
+) -> None:
     before = {p: p.read_bytes() for p in loops.rglob("*") if p.is_file()}
-    output = tmp_path / "data" / "private" / "groove" / "pool.json"
+    output = private / "groove" / "pool.json"
     assert mine_main([str(loops), "--id", "my feel", "--style", "DnB",
                       "--output", str(output)]) == 0
     assert {p: p.read_bytes() for p in loops.rglob("*") if p.is_file()} == before
@@ -650,8 +865,9 @@ def test_cli_mines_a_folder_without_leaking_names(tmp_path: Path, loops: Path, c
     assert pattern.offsets()
 
 
-def test_cli_refuses_unsafe_or_empty_runs(tmp_path: Path, loops: Path, capsys) -> None:
-    private = tmp_path / "data" / "private"
+def test_cli_refuses_unsafe_or_empty_runs(
+    tmp_path: Path, private: Path, loops: Path, capsys
+) -> None:
     good = str(private / "pool.json")
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -668,3 +884,147 @@ def test_cli_refuses_unsafe_or_empty_runs(tmp_path: Path, loops: Path, capsys) -
         assert mine_main(args) == 2
     assert "Secret" not in capsys.readouterr().err
     assert not private.exists() and not inside.exists()
+
+
+def _unsafe_outputs(checkout: Path, outside: Path) -> dict[str, Path]:
+    """Outputs that git would not ignore, or that leave the checkout."""
+
+    root = checkout / "data" / "private"
+    root.mkdir(parents=True)
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    (root / "link.json").symlink_to(outside / "x.json")
+    (checkout / "docs").mkdir()
+    return {
+        "nested root": checkout / "docs" / "data" / "private" / "x.json",
+        "checkout": checkout / "x.json",
+        "relative": Path("local.json"),
+        "sibling": checkout / "data" / "private-too" / "x.json",
+        "parent": root / ".." / "x.json",
+        "far parent": root / "new" / ".." / ".." / ".." / "x.json",
+        "other root": outside / "data" / "private" / "x.json",
+        "linked folder": root / "link" / "deep" / "x.json",
+        "linked file": root / "link.json",
+    }
+
+
+@pytest.mark.parametrize("name", [
+    "nested root", "checkout", "relative", "sibling", "parent", "far parent", "other root",
+    "linked folder", "linked file",
+])
+def test_no_entry_point_writes_outside_the_private_root(
+    tmp_path: Path, private: Path, mined, name, capsys
+) -> None:
+    outside, source = tmp_path / "Secret outside", tmp_path / "loops"
+    outside.mkdir()
+    source.mkdir()
+    checkout = private.parent.parent
+    output = _unsafe_outputs(checkout, outside)[name]
+    before = sorted(tmp_path.rglob("*"))
+    with pytest.raises(ValueError, match="output must be"):
+        write_pool(output, [mined])
+    assert mine_main([str(source), "--id", "x", "--output", str(output)]) == 2
+    error = capsys.readouterr().err
+    assert "output must be" in error and "Secret" not in error
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("linked", ["data", "data/private"])
+def test_a_symlinked_private_root_is_refused(tmp_path: Path, private: Path, mined, linked) -> None:
+    outside = tmp_path / "outside"
+    (outside / "private").mkdir(parents=True)
+    link = private.parent.parent / linked
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="data/private/"):
+        write_pool(private / "x.json", [mined])
+    assert not list(outside.rglob("*.json"))
+
+
+def test_private_root_is_the_one_git_ignores(tmp_path: Path, monkeypatch, mined) -> None:
+    checkout = tmp_path / "repo"
+    (checkout / "docs").mkdir(parents=True)
+    git = ["git", "-C", str(checkout)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    ignore = Path(__file__).parents[1] / ".gitignore"
+    (checkout / ".gitignore").write_text(ignore.read_text())
+    # From a subfolder too: data/private is taken at the repository root.
+    monkeypatch.chdir(checkout / "docs")
+    assert private_root() == checkout.resolve() / "data" / "private"
+    write_pool(private_root() / "deep" / "x.json", [mined])
+    status = subprocess.run(
+        [*git, "status", "--porcelain", "-uall"], check=True, capture_output=True, text=True
+    )
+    assert status.stdout.split() == ["??", ".gitignore"]
+
+
+def test_cli_writes_to_the_private_root_by_default(private: Path, loops: Path, monkeypatch) -> None:
+    folder = private.parent.parent / "docs"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    assert mine_main([str(loops / "tops"), "--id", "x"]) == 0
+    assert set(read_pool(private / "groove" / "templates.json")) == {"x"}
+    assert not list(folder.iterdir())
+
+
+def test_output_inside_a_source_is_refused_whatever_its_spelling(
+    tmp_path: Path, private: Path, capsys
+) -> None:
+    source = private / "Audio"
+    (source / "sub").mkdir(parents=True)
+    names = ["Audio", "Audio/sub", "Audio/new/deep"]
+    if (private / "audio").exists():  # A case-insensitive volume.
+        names += ["audio", "AUDIO/SUB", "audio/new"]
+    link = tmp_path / "elsewhere"
+    link.symlink_to(source, target_is_directory=True)
+    for argument in (source, link):
+        for name in names:
+            output = private / name / "pool.json"
+            assert mine_main([str(argument), "--id", "x", "--output", str(output)]) == 2
+            assert "outside the source" in capsys.readouterr().err
+    assert [p.name for p in source.rglob("*")] == ["sub"]
+
+
+@pytest.mark.parametrize("args", [
+    ["{0}", "--id", "demo", "{1}", "--bogus"],
+    ["{0}", "--id", "demo", "--bpm", "{1}"],
+    ["{0}", "--id", "demo", "--min-fit", "{1}"],
+    ["{0}", "--id", "demo", "--kind", "{1}"],
+    ["{0}", "--id", "demo", "--style", "{1}"],
+    ["{0}", "--id", "demo", "--unknown={1}"],
+    ["{0}", "--id", "demo", "--style={1}"],
+    ["{0}", "{1}"],
+    ["--id", "demo"],
+])
+def test_argument_errors_do_not_repeat_arguments(private: Path, args, capsys) -> None:
+    secret = "/Volumes/Secret-Pack/zz_loops"
+    with pytest.raises(SystemExit) as stop:
+        mine_main([arg.format(secret, secret) for arg in args])
+    assert stop.value.code == 2
+    printed = capsys.readouterr()
+    assert "invalid arguments" in printed.err
+    for word in ("Secret", "zz_", "Volumes", "demo"):
+        assert word not in printed.err + printed.out
+
+
+def test_a_file_counts_once_however_it_is_reached(
+    tmp_path: Path, private: Path, loops: Path, capsys
+) -> None:
+    tops = loops / "tops"
+    alias = tmp_path / "alias"
+    alias.symlink_to(tops, target_is_directory=True)
+    os.link(tops / "zz_shaker_172 BPM.wav", tops / "zz_again.wav")
+    output = private / "pool.json"
+    # Folders on both sides of an option are accepted.
+    args = [str(tops)] * 5 + ["--id", "x", "--output", str(output)] + [str(alias), str(loops)]
+    assert mine_main([*args, "--kind", "toploop", "--min-fit", "0"]) == 0
+    profile = read_pool(output)["x"]
+    assert profile.loops == 3  # Two breaks and one shaker. The rest is unreadable or too short.
+    assert mine_main([*[str(tops)] * 5, "--id", "y", "--output", str(output)]) == 0
+    profile = read_pool(output)["y"]
+    assert (profile.loops, profile.texture.loops, profile.shareable) == (1, 1, False)
+    printed = capsys.readouterr()
+    assert "same file again" in printed.err
+    inode = str((tops / "zz_again.wav").stat().st_ino)
+    for text in (printed.out, printed.err, output.read_text()):
+        assert "zz_" not in text and "Secret" not in text
+    assert inode not in printed.out + printed.err

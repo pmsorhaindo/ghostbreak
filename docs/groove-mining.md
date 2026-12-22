@@ -29,12 +29,15 @@ not take a template yet.
 ## What it assumes about a loop
 
 The file starts on a downbeat, holds one tempo and is in 4/4 on a sixteenth
-grid. Only the first 64 seconds are read. WAV and AIFF only.
+grid. Only the first 64 seconds are analysed. That limits the measurement, not
+memory: the importer still reads and decodes the whole file, up to its own size
+limit. WAV and AIFF only.
 
 - **Tempo** is searched from 80 to 180 BPM. A name such as `…_174bpm.wav` or
   `--bpm` settles it. Audio alone cannot tell a hard triplet swing at 100 BPM
   from a straight grid at 150, or a loop with nothing on the even sixteenths
-  from one at half the tempo.
+  from one at half the tempo. `bpm_range` in Python is a hard limit: a loop
+  outside it gets a poor `fit`, never a tempo outside the range.
 - A hit more than half a sixteenth (12 ticks) from its step is read as the next step.
 - **Layered hits** count once, as the kick or snare. The hat under a backbeat
   is masked, so break templates usually know hats only between the drums. Mine
@@ -50,7 +53,7 @@ One tick is 1/384 of a whole note. Every offset is given in ticks and in ms.
 | Zero | Median kick on the odd sixteenths. Without kicks, the hits on the four beats |
 | Offsets | Count, mean, median, SD, 10th/90th percentile and a −23…+23 histogram by role |
 | Swing | Median even minus median odd sixteenth *within* a role, so a late snare is not read as swing. Ratio is `(24 + s) / (24 − s)` |
-| Swing density | Share of even sixteenths holding a hit (Frane 2017) |
+| Swing density | Share of even sixteenths holding a hit (Frane 2017), over the steps analysed. A loop may end inside a bar |
 | Level | Peak of the role's own band in dB, against the role's 90th percentile |
 | Ghost | A hit at −9 dB or lower. Ghost drag is its extra delay after swing |
 | Coupling | Slope of timing on level, both with the repeating pattern removed. Zero unless clearly correlated |
@@ -73,23 +76,40 @@ against a mined texture. Texture does not change generated patterns.
 ## Accuracy
 
 Checked on synthetic loops only, 24 per row, with random tempo, swing, pocket
-and kit, 0.5-tick jitter and 1 dB level noise. The kits differ from those used
-to set the thresholds. Columns are the 95th percentile error in ticks.
+and kit, 0.5-tick jitter and 1 dB level noise. Columns are the 95th percentile
+error in ticks. `PYTHONPATH=src python tests/groove_benchmark.py` prints both
+tables below in about two minutes; its docstring gives the seeds and the scoring.
 
 | Condition | Snare | Hat and perc | Swing | Ghost drag | Right label |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Clean | 0.6 | 0.5 | 0.3 | 0.5 | 98% |
-| Noise at −50 dB | 0.6 | 0.5 | 0.3 | 0.8 | 95% |
-| Saturated | 0.6 | 0.4 | 0.3 | 0.6 | 94% |
-| Room 9 dB under the dry sound | 0.7 | 0.5 | 0.4 | 0.6 | 95% |
-| Room 3 dB under the dry sound | 0.7 | 0.4 | 1.1 | 1.0 | 94% |
-| Room 3 dB over the dry sound | 0.9 | 1.0 | 0.8 | 3.4 | 83% |
+| Clean | 0.4 | 0.4 | 0.4 | 0.5 | 99% |
+| Noise at −50 dB | 0.4 | 0.4 | 0.4 | 0.5 | 100% |
+| Saturated | 0.4 | 0.4 | 0.5 | 0.9 | 96% |
+| Room 9 dB under the dry sound | 0.4 | 0.4 | 0.4 | 0.6 | 98% |
+| Room 3 dB under the dry sound | 0.4 | 0.6 | 1.5 | 1.4 | 92% |
+| Room 3 dB over the dry sound | 0.4 | 0.6 | 1.4 | 1.5 | 84% |
 
 Tempo was found in every case. Most label errors are hats called percussion, so
 in a pool each of the two fills in what the other lacks. Single loops can be
 further out: swing by 2–3 ticks in a room, and ghost drag by most of a step when
 a ghost lands past the half-step limit. Pools take medians for that reason.
 `tests/test_groove_mining.py` repeats a smaller version of this check.
+
+At high tempo a ghost falls into the tail of the hit before it. These are hats
+on every sixteenth with ghosts 12 dB down, one every four steps:
+
+| BPM | Ghosts found | Ghost timing, ticks | Ghost level, dB |
+| ---: | ---: | ---: | ---: |
+| 174 | 100% | 0.9 | 1.2 |
+| 220 | 100% | 2.7 | 2.2 |
+| 260 | 96% | 1.8 | 3.7 |
+| 300 | 58% | 2.5 | 4.9 |
+
+Above about 230 BPM `LoopAnalysis.dense` is true and the CLI counts such loops:
+take ghost counts and swing density there as lower bounds. Voices longer than a
+step hide ghosts sooner. The synthetic shaker already loses its −12 dB hits at
+174 BPM, and `dense` does not catch that.
+
 **Accuracy on real recordings is not known.** Acoustic kits, vinyl noise and
 bleed are harder than these voices. Slow attacks also read late, by up to
 3 ms for the synthetic shaker.
@@ -106,7 +126,8 @@ describes none of them.
 - offsets and accents by sixteenth, for each track;
 - a humanizer that walks (persistence) instead of jittering, and moves timing
   and level together (coupling);
-- ghost drag, level and decay;
+- ghost drag, level and decay. Accents and ghosts are in dB against the track's
+  loudest step;
 - a push or pull for each bar of the phrase.
 
 `intensity` scales all of it. Expert timing was rated no better when
@@ -128,9 +149,16 @@ few choices that follow a paper. Tune them by ear.
 ## Privacy and publication
 
 - Sources are only read. Nothing prints or stores a file name, path or pack
-  name. Skipped files are counted by reason.
-- Output must be under a `data/private/` folder, which git ignores.
-- The JSON has no field for a source, and reading it rejects unknown keys.
+  name. Skipped files are counted by reason, and argument errors do not repeat
+  the argument.
+- Output must be under `data/private/` at the root of the checkout, the one
+  folder of that name git ignores. The CLI and `write_pool` both check, after
+  following symlinks and before creating anything. Outside a checkout the
+  working directory counts as the root.
+- Output inside a source folder is refused, under any spelling of its name.
+- A file reached twice counts once. Two *copies* of a file still count twice.
+- The JSON has no field for a source. Reading it rejects unknown keys, text or
+  out-of-range values in number fields, and any `basis` line that is not built in.
 - The `--id` is stored. Do not use a pack or track name.
 - `shareable` needs five loops, and a step then needs two loops behind it.
   That is a floor, not permission: quoting or publishing any mined result

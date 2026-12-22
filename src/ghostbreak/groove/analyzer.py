@@ -23,6 +23,7 @@ ROLES = ("kick", "snare", "hat", "perc")
 TICKS_PER_STEP = 24
 MAX_TICKS = 23
 MAX_ANALYSIS_S = 64.0
+DENSE_STEP_S = 0.065
 GHOST_DB = -9.0
 """A hit this far below its role's loud hits is a ghost note."""
 
@@ -35,6 +36,8 @@ _THRESHOLD = 0.2
 _LOOKBACK_S = {"kick": 0.020, "snare": 0.020, "hat": 0.012, "perc": 0.012}
 """A hat 15 ms after a kick can own the onset frame, so look back past it. For
 the top roles that would reach the tail of the hit before."""
+_TAIL_SHARE = 0.4
+"""With the level before a hit above this share of its peak, the tail is in the way."""
 _BANDS = {
     "low": (30.0, 140.0),
     "mid": (200.0, 3_000.0),
@@ -118,7 +121,8 @@ class LoopAnalysis:
     roles: Mapping[str, OffsetStats]
     swing_ticks: float | None
     swing_density: float
-    """Share of even sixteenths holding a hit (Frane 2017)."""
+    """Share of even sixteenths holding a hit (Frane 2017). Counts the steps
+    analysed, so a loop that ends inside a bar is not read as sparse."""
 
     ghost_drag: float | None
     bar_drift: tuple[float, float, float, float] | None
@@ -132,6 +136,16 @@ class LoopAnalysis:
     @property
     def tick_ms(self) -> float:
         return tick_ms(self.bpm)
+
+    @property
+    def dense(self) -> bool:
+        """True above about 230 BPM, where quiet hits get lost in the tail before them.
+
+        Treat ghost counts and swing density as lower bounds, and ghost levels
+        as rough. See the accuracy table in docs/groove-mining.md.
+        """
+
+        return 15 / self.bpm < DENSE_STEP_S
 
     @property
     def swing_ratio(self) -> float | None:
@@ -229,7 +243,10 @@ def analyze_loop(
         raise LoopAnalysisError("too few onsets")
     times = np.array([hit.time_s for hit in raw]) - downbeat_s
     period = _fit_tempo(times, duration - downbeat_s, bpm, bpm_range)
-    period, lag, steps = _fit_grid(times, period, fixed=bpm is not None)
+    # Refining must not leave the range the caller asked for.
+    limits = None if bpm is not None else (15 / bpm_range[1], 15 / bpm_range[0])
+    period, lag, steps = _fit_grid(times, period, limits)
+    tempo = bpm if limits is None else float(np.clip(15 / period, *bpm_range))
 
     ticks = (times - lag - steps * period) / period * TICKS_PER_STEP
     roles = [
@@ -254,8 +271,10 @@ def analyze_loop(
         for i in np.flatnonzero(keep)
     )
     return _summarise(
-        events, bpm=15 / period, lag_ms=1000 * lag, anchor=anchor,
+        events, bpm=tempo, lag_ms=1000 * lag, anchor=anchor,
         bars=max(1, round((duration - downbeat_s) / (BAR_STEPS * period))),
+        # A step counts as observable when at least half of it was analysed.
+        observable=round((duration - downbeat_s - lag) / period),
     )
 
 
@@ -331,20 +350,29 @@ def _describe_events(
 
     # Ring-on is judged only where the next hit has not started yet.
     gap = np.append(np.diff(onsets), np.inf)
-    rise, sustain, wires, thump = {}, None, None, None
+    rise, over_tail, level, sustain, thump = {}, {}, {}, None, None
     for name, edges in _BANDS.items():
         cumulative = np.concatenate(([0.0], np.cumsum(_band(mono, *edges) ** 2)))
         after = mean_power(cumulative, -0.001, 0.025)
         before = mean_power(cumulative, -0.025, -0.004)
+        level[name] = after
         rise[name] = np.maximum(0.0, after - before)
+        decay = 1.0
+        if name in ("mid", "high"):
+            # The two halves of that window sit 10.5 ms apart, and the hit is
+            # centred 21.25 ms after the later one. The low bands have too few
+            # cycles in 10 ms to give a slope.
+            early = mean_power(cumulative, -0.025, -0.0145)
+            before = mean_power(cumulative, -0.0145, -0.004)
+            decay = np.minimum(1.0, before / np.maximum(early, 1e-20)) ** (0.02125 / 0.0105)
+        over_tail[name] = np.maximum(0.0, after - before * decay)
         if name == "low":
             # A kick at least doubles the low band. Its rumbling tail does not.
             thump = after > 2 * before
         if name == "high":
             sustain = mean_power(cumulative, 0.045, 0.070) / np.maximum(after, 1e-20)
             sustain[gap < 0.075] = 0.0
-            wires = after
-    assert sustain is not None and wires is not None and thump is not None
+    assert sustain is not None and thump is not None
 
     envelopes = {}
     for role, edges in _TIMING_BANDS.items():
@@ -353,31 +381,52 @@ def _describe_events(
         envelopes[role] = np.sqrt(np.maximum(power, 0.0))
 
     loudest = {name: max(float(values.max()), 1e-20) for name, values in rise.items()}
+
+    def rises(powers: Mapping[str, np.ndarray], i: int) -> bool:
+        bands = [float(powers[name][i]) for name in ("low", "mid", "high")]
+        floors = [_EVENT_FLOOR * loudest[name] for name in ("low", "mid", "high")]
+        return (
+            any(band >= floor for band, floor in zip(bands, floors))
+            and sum(bands) >= _EVENT_FLOOR * max(loudest.values())
+        )
+
     hits = []
     for i, position in enumerate(positions):
-        low, mid, body, high = (float(rise[n][i]) for n in ("low", "mid", "body", "high"))
-        if all(rise[n][i] < _EVENT_FLOOR * loudest[n] for n in ("low", "mid", "high")):
+        # At 300 BPM a step is 50 ms and a ghost can be quieter than the tail
+        # before it. Judge such a hit against the tail's decay, not its level.
+        power = rise if rises(rise, i) else over_tail
+        if not rises(power, i):
             continue
-        if low + mid + high < _EVENT_FLOOR * max(loudest.values()):
-            continue
+        low, mid, body, high = (float(power[n][i]) for n in ("low", "mid", "body", "high"))
         total = low + mid + high
         # Compare the drum bands with each other first: a loud hat on the same
         # step can hold most of the energy of a kick or a snare.
-        role = "hat"
-        if thump[i] and low > mid and low > 0.05 * total and low > 0.01 * loudest["low"]:
+        # Whole levels count too: a hat's tail can hide the rise of the next hat.
+        whole = {name: float(level[name][i]) for name in ("low", "mid", "high")}
+        if (
+            "kick" in allowed and thump[i]
+            and low > mid and low > 0.05 * total and low > 0.01 * loudest["low"]
+        ):
             role = "kick"
-        elif mid > 0.03 * total and body > 0.15 * mid and wires[i] > 0.004 * mid:
+        elif (
+            "snare" in allowed
+            and mid > 0.03 * total and body > 0.15 * mid and whole["high"] > 0.004 * mid
+        ):
             role = "snare"  # Shell tone and wire noise. Rims and claps lack the shell.
-        elif mid > 0.5 * total:
+        elif mid > 0.5 * total and whole["mid"] > whole["high"]:
             role = "perc"
+        elif "kick" not in allowed and low > 0.5 * total and whole["low"] > whole["high"]:
+            role = "perc"  # A low drum in a loop said to have no kick.
         elif sustain[i] > 0.5 or _rise_s(envelopes["hat"], position) > 0.0055:
             role = "perc"  # Rides ring on; shakers swell in.
+        else:
+            role = "hat"
         if role not in allowed:
             role = "perc" if "perc" in allowed else "hat" if "hat" in allowed else ""
         if not role:
             continue
-        time_s, level = _attack(envelopes[role], position, _LOOKBACK_S[role])
-        hits.append(_RawHit(time_s, role, level))
+        time_s, peak = _attack(envelopes[role], position, _LOOKBACK_S[role])
+        hits.append(_RawHit(time_s, role, peak))
     return hits
 
 
@@ -388,8 +437,7 @@ def _attack(envelope: np.ndarray, position: int, lookback_s: float) -> tuple[flo
     level. Searching forwards keeps a kick's own cycles from hiding its start.
     """
 
-    window, top, base = _attack_window(envelope, position, lookback_s)
-    start = max(0, position - round(lookback_s * TARGET_RATE))
+    window, top, base, start = _attack_window(envelope, position, lookback_s)
     level = 20 * math.log10(max(top, 1e-9))
     threshold = base + _THRESHOLD * (top - base)
     crossed = np.flatnonzero(window >= threshold)
@@ -406,24 +454,35 @@ def _attack(envelope: np.ndarray, position: int, lookback_s: float) -> tuple[flo
 
 def _attack_window(
     envelope: np.ndarray, position: int, lookback_s: float
-) -> tuple[np.ndarray, float, float]:
+) -> tuple[np.ndarray, float, float, int]:
+    """Return the samples to search, their peak, the level before and the start index."""
+
     ms = TARGET_RATE / 1000
-    back = round(lookback_s * TARGET_RATE)
-    start = max(0, position - back)
-    window = envelope[start : position + round(22 * ms)]
+    start = max(0, position - round(lookback_s * TARGET_RATE))
+    stop = position + round(22 * ms)
     before = envelope[max(0, start - round(6 * ms)) : start + round(2 * ms)]
     base = float(np.median(before)) if before.size else 0.0
-    return window, float(window.max()), base
+    hit = envelope[position : stop]
+    if hit.size and start > 0 and base > _TAIL_SHARE * float(hit.max()):
+        # The hit before is still loud here. Start from the dip between the two.
+        width = round(2 * ms)
+        dip = uniform_filter1d(envelope[start : position + round(3 * ms)], width)
+        lowest = int(np.argmin(dip))
+        if dip[lowest] < base:
+            start, base = start + lowest, float(dip[lowest])
+    window = envelope[start:stop]
+    return window, float(window.max()), base, start
 
 
 def _rise_s(envelope: np.ndarray, position: int) -> float:
-    """20% to 80% rise time of the smoothed envelope."""
+    """20% to 80% rise time of the smoothed envelope. 0 when a tail covers the start."""
 
     smooth = uniform_filter1d(
         envelope[max(0, position - 1_500) : position + 1_500], round(0.002 * TARGET_RATE)
     )
-    window, top, base = _attack_window(smooth, min(position, 1_500), _LOOKBACK_S["hat"])
-    if top <= base:
+    middle = min(position, 1_500)
+    window, top, base, start = _attack_window(smooth, middle, _LOOKBACK_S["hat"])
+    if top <= base or start > max(0, middle - round(_LOOKBACK_S["hat"] * TARGET_RATE)):
         return 0.0
     low = np.argmax(window >= base + 0.2 * (top - base))
     high = np.argmax(window >= base + 0.8 * (top - base))
@@ -471,16 +530,19 @@ def _closeness(steps: np.ndarray, target: float) -> np.ndarray:
 
 
 def _fit_grid(
-    times: np.ndarray, period: float, *, fixed: bool
+    times: np.ndarray, period: float, limits: tuple[float, float] | None
 ) -> tuple[float, float, np.ndarray]:
-    """Return the refined period, the constant lag and zero-based step numbers."""
+    """Return the refined period, the constant lag and zero-based step numbers.
+
+    ``limits`` bounds the period. ``None`` means the tempo is known and fixed.
+    """
 
     lag = 0.0
     steps = np.rint(times / period)
     for _ in range(4):
         steps = np.rint((times - lag) / period)
         even = steps % 2  # Zero-based odd steps are the swung ones.
-        if not fixed and np.ptp(steps) >= BAR_STEPS / 2:
+        if limits is not None and np.ptp(steps) >= BAR_STEPS / 2:
             columns = [np.ones_like(steps), steps]
             if 0 < even.sum() < even.size:
                 columns.append(even)
@@ -491,6 +553,7 @@ def _fit_grid(
                 solution, *_ = np.linalg.lstsq(matrix[close], times[close], rcond=None)
                 # A fit may correct the tempo, not replace it.
                 period = float(np.clip(solution[1], 0.98 * period, 1.02 * period))
+                period = min(limits[1], max(limits[0], period))
         # Swing delays only the other half, so it cannot leak into the lag.
         straight = even == 0
         chosen = straight if straight.sum() >= 2 else np.ones_like(straight)
@@ -522,7 +585,8 @@ def _stats(ticks: np.ndarray, ms: float) -> OffsetStats:
 
 
 def _summarise(
-    events: tuple[LoopEvent, ...], *, bpm: float, lag_ms: float, anchor: str, bars: int
+    events: tuple[LoopEvent, ...], *, bpm: float, lag_ms: float, anchor: str, bars: int,
+    observable: int,
 ) -> LoopAnalysis:
     role = np.array([event.role for event in events])
     ticks = np.array([event.offset_ticks for event in events])
@@ -595,7 +659,7 @@ def _summarise(
         value = np.average([p[0] for p in pairs], weights=[p[1] for p in pairs])
         persistence = float(np.clip(value, 0.0, 0.95))
 
-    even_steps = {event.step for event in events if event.position % 2 == 1}
+    even_steps = {e.step for e in events if e.step % 2 == 0 and e.step <= observable}
     aligned = ticks - swung * (swing or 0.0)
     return LoopAnalysis(
         bpm=float(bpm), bars=bars, lag_ms=float(lag_ms), anchor=anchor,
@@ -603,7 +667,7 @@ def _summarise(
         events=events,
         roles={name: _stats(ticks[role == name], tick_ms(bpm)) for name in present},
         swing_ticks=swing,
-        swing_density=min(1.0, len(even_steps) / (bars * BAR_STEPS / 2)),
+        swing_density=len(even_steps) / max(1, observable // 2),
         ghost_drag=drag, bar_drift=drift, spread=spread, level_spread=level_spread,
         coupling=coupling, persistence=persistence, push_pull=push_pull,
     )

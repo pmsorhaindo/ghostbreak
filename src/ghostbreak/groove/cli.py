@@ -8,9 +8,11 @@ import sys
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NoReturn
 
 from ghostbreak.generator import STYLES
 from ghostbreak.groove.analyzer import LoopAnalysis, analyze_loop
+from ghostbreak.groove.private import file_identity, is_inside, private_json, private_root
 from ghostbreak.groove.templates import (
     KINDS, GrooveProfile, layer_toploop, pool_loops, read_pool, write_pool,
 )
@@ -18,7 +20,8 @@ from ghostbreak.groove.texture import LoopTexture, measure_texture
 from ghostbreak.groove.toploop import TOP_ROLES, is_toploop
 from ghostbreak.samples.audio import read_audio
 
-DEFAULT_OUTPUT = Path("data/private/groove/templates.json")
+DEFAULT_OUTPUT = Path("groove", "templates.json")
+"""Relative to the private root."""
 DEFAULT_MIN_FIT = 0.6
 _EXTENSIONS = {".wav", ".aif", ".aiff"}
 _BPM = re.compile(r"(?<![0-9.])([0-9]{2,3})[ _-]?bpm", re.IGNORECASE)
@@ -43,27 +46,34 @@ def _named_bpm(path: Path) -> float | None:
     return float(match[1]) if match and 30 <= int(match[1]) <= 300 else None
 
 
-def _check_output(output: Path, folders: list[Path]) -> Path:
-    target = output.parent.resolve() / output.name
-    if target.suffix.casefold() != ".json" or target.is_symlink():
-        raise ValueError("output must be a .json file, never a symlink")
-    if ("data", "private") not in zip(target.parts[:-1], target.parts[1:-1]):
-        raise ValueError("output must be under a data/private/ folder, which git ignores")
-    if any(target.is_relative_to(folder) for folder in folders):
-        raise ValueError("output must be outside the source folders")
-    return target
+class _QuietParser(argparse.ArgumentParser):
+    """argparse quotes the offending argument, which may be a private path."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: invalid arguments, not repeated here as they may be private\n")
 
 
 def mine_folders(
     folders: list[Path], *, kind: str = "auto", bpm: float | None = None,
     min_fit: float = DEFAULT_MIN_FIT,
 ) -> tuple[dict[str, list[_Loop]], Counter[str]]:
-    """Return analysed loops by kind and the count of skipped files by reason."""
+    """Return analysed loops by kind and the count of skipped files by reason.
+
+    A file reached twice, through repeated or nested folders or a hard link,
+    counts once: ``shareable`` relies on the number of distinct loops.
+    """
 
     found: dict[str, list[_Loop]] = {"break": [], "toploop": []}
     skipped: Counter[str] = Counter()
+    seen: set[tuple[int, int]] = set()  # Never leaves this function.
     for path in (path for folder in folders for path in _sources(folder)):
         try:
+            identity = file_identity(path)
+            if identity in seen:
+                skipped["same file again"] += 1
+                continue
+            seen.add(identity)
             audio = read_audio(path)
         except (OSError, ValueError):
             skipped["unreadable"] += 1
@@ -105,7 +115,7 @@ def _build(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _QuietParser(
         prog="ghostbreak-groove-mine",
         description=(
             "Measure the timing, dynamics and texture of drum breaks and top loops, and pool "
@@ -124,8 +134,11 @@ def main(argv: list[str] | None = None) -> int:
         "--min-fit", type=float, default=DEFAULT_MIN_FIT,
         help=f"reject loops that agree less with a sixteenth grid (default {DEFAULT_MIN_FIT})",
     )
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--output", type=Path,
+        help="a .json under data/private/ (default data/private/groove/templates.json)",
+    )
+    args = parser.parse_intermixed_args(argv)
 
     try:
         folders = [folder.resolve() for folder in args.folders]
@@ -135,13 +148,17 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--bpm must be between 30 and 300")
         if not 0 <= args.min_fit <= 1:
             raise ValueError("--min-fit must be between 0 and 1")
-        output = _check_output(args.output, folders)
+        output = private_json(args.output or private_root() / DEFAULT_OUTPUT)
+        if is_inside(output, folders):
+            raise ValueError("output must be outside the source folders")
         pool = read_pool(output) if output.exists() else {}
         found, skipped = mine_folders(
             folders, kind=args.kind, bpm=args.bpm, min_fit=args.min_fit
         )
         for reason, count in sorted(skipped.items()):
             print(f"skipped {count}: {reason}", file=sys.stderr)
+        if dense := sum(loop.dense for loops in found.values() for loop, _ in loops):
+            print(f"{dense} loops are so fast that quiet hits may be missing", file=sys.stderr)
         profiles = _build(args.id, found, args.style)
         if not profiles:
             raise ValueError("no loop could be measured")

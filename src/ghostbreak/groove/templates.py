@@ -18,9 +18,11 @@ from typing import Any
 import numpy as np
 
 from ghostbreak.generator.groove import (
-    _GHOST_RUN_STEPS, BAR_STEPS, BUILTIN_TEMPLATES, DRIFT_BARS, Curve, GrooveFeel, GrooveTemplate,
+    _GHOST_RUN_STEPS, _is_int, _number, _numbers, BAR_STEPS, BUILTIN_TEMPLATES, DRIFT_BARS, Curve,
+    GrooveFeel, GrooveTemplate,
 )
-from ghostbreak.groove.analyzer import MAX_TICKS, ROLES, LoopAnalysis
+from ghostbreak.groove.analyzer import MAX_TICKS, ROLES, TICKS_PER_STEP, LoopAnalysis
+from ghostbreak.groove.private import private_json
 from ghostbreak.groove.texture import TEXTURE_FIELDS, LoopTexture
 
 POOL_SCHEMA = "ghostbreak.groove-pool.v1"
@@ -31,6 +33,8 @@ SHAREABLE_LOOPS = 5
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,63}")
 _HISTOGRAM = 2 * MAX_TICKS + 1
+_TEXTURE_RANGE = {"tail_density": (0, 1), "correlation": (-1, 1)}
+_TEXTURE_DB = (-120, 120)
 
 
 @dataclass(frozen=True)
@@ -42,12 +46,14 @@ class TextureProfile:
     """Field name to (p25, median, p75)."""
 
     def __post_init__(self) -> None:
-        if set(self.quartiles) != set(TEXTURE_FIELDS):
+        if not isinstance(self.quartiles, Mapping) or set(self.quartiles) != set(TEXTURE_FIELDS):
             raise ValueError(f"texture fields must be {TEXTURE_FIELDS}")
         _count("texture loops", self.loops)
-        for values in self.quartiles.values():
-            if values is not None and (len(values) != 3 or list(values) != sorted(values)):
-                raise ValueError("texture quartiles must be three increasing numbers")
+        for name, values in self.quartiles.items():
+            if values is not None:
+                _numbers("texture quartiles", values, 3, *_TEXTURE_RANGE.get(name, _TEXTURE_DB))
+                if list(values) != sorted(values):
+                    raise ValueError("texture quartiles must be three increasing numbers")
         object.__setattr__(self, "quartiles", MappingProxyType(dict(self.quartiles)))
 
     def distance(self, texture: LoopTexture) -> float | None:
@@ -97,15 +103,24 @@ class GrooveProfile:
             raise ValueError(f"style must be one of {tuple(BUILTIN_TEMPLATES)}")
         if self.origin == "mined" and self.basis:
             raise ValueError("a mined profile carries no free text")
+        if not isinstance(self.basis, tuple) or not all(line in _BASIS for line in self.basis):
+            raise ValueError("basis lines must be the built-in ones")
         _count("loops", self.loops)
         _count("hits", self.hits)
-        if self.bpm is not None and not 30 <= self.bpm <= 300:
-            raise ValueError("bpm must be between 30 and 300")
-        if self.swing_density is not None and not 0 <= self.swing_density <= 1:
-            raise ValueError("swing_density must be between 0 and 1")
-        for role, shares in self.histograms.items():
-            if role not in ROLES or len(shares) != _HISTOGRAM:
-                raise ValueError(f"histograms need {_HISTOGRAM} shares by role")
+        # Offsets reach a step either way of a zero that can itself be half a step off.
+        _numbers("push_pull", self.template.push_pull, 4, -2 * TICKS_PER_STEP, 2 * TICKS_PER_STEP)
+        _number("swing", self.template.swing, -2 * TICKS_PER_STEP, 2 * TICKS_PER_STEP)
+        _number("jitter", self.template.jitter, 0, TICKS_PER_STEP)
+        if self.bpm is not None and not (_is_int(self.bpm) and 30 <= self.bpm <= 300):
+            raise ValueError("bpm must be an integer between 30 and 300")
+        if self.swing_density is not None:
+            _number("swing_density", self.swing_density, 0, 1)
+        if not isinstance(self.histograms, Mapping) or not set(self.histograms) <= set(ROLES):
+            raise ValueError(f"histograms need {_HISTOGRAM} shares by role")
+        for shares in self.histograms.values():
+            _numbers("histogram", shares, _HISTOGRAM, 0, 1)
+            if abs(sum(shares) - 1) > 0.05:  # Shares are stored to three decimals.
+                raise ValueError("histogram shares must add up to 1")
         object.__setattr__(self, "histograms", MappingProxyType(dict(self.histograms)))
 
     @property
@@ -145,6 +160,7 @@ def pool_loops(
     Each loop is reduced to its own medians first, so a long loop weighs the
     same as a short one. From five loops up, a step needs two loops behind it.
     Pool loops that share a feel: medians over unlike grooves describe none.
+    Accents and ghosts are in dB against the track's loudest step.
     """
 
     _check_id(template_id)
@@ -152,7 +168,7 @@ def pool_loops(
         raise ValueError("pool at least one loop")
     support = 2 if len(analyses) >= SHAREABLE_LOOPS else 1
     offsets = [_pool_curve([a.curve(r) for a in analyses], support, -23, 23) for r in ROLES]
-    accents = [_pool_curve([a.curve(r, "level") for a in analyses], support, -60, 0) for r in ROLES]
+    accents, ghost_shift = _accents(analyses, support)
     push = [_median([a.push_pull.get(role) for a in analyses]) for role in ROLES]
     spread = [_pooled(analyses, lambda a, r=r: a.spread.get(r), 0, 12) for r in ROLES]
     level_spread = [_pooled(analyses, lambda a, r=r: a.level_spread.get(r), 0, 24) for r in ROLES]
@@ -174,7 +190,7 @@ def pool_loops(
         level_spread=tuple(level_spread), coupling=tuple(coupling),
         persistence=_pooled(analyses, lambda a: a.persistence, 0, 0.95),
         ghost_drag=_pooled(analyses, lambda a: a.ghost_drag, -12, 12),
-        ghost_level=_clip(_median([level for level, _ in ghosts]), -60, 0),
+        ghost_level=_clip(_shifted(_median([level for level, _ in ghosts]), ghost_shift), -60, 0),
         ghost_decay=_clip(_median([decay for _, decay in ghosts]) or 0.0, -24, 24),
         bar_drift=tuple(
             _clip(_median([drift[bar] for drift in drifts]) or 0.0, -12, 12)
@@ -203,7 +219,10 @@ def pool_textures(textures: Sequence[LoopTexture]) -> TextureProfile:
         raise ValueError("pool at least one texture")
     quartiles: dict[str, tuple[float, float, float] | None] = {}
     for name in TEXTURE_FIELDS:
-        values = [v for t in textures if (v := getattr(t, name)) is not None]
+        low, high = _TEXTURE_RANGE.get(name, _TEXTURE_DB)
+        values = [
+            min(high, max(low, v)) for t in textures if (v := getattr(t, name)) is not None
+        ]
         quartiles[name] = (
             tuple(_r(v) for v in np.percentile(values, (25, 50, 75))) if values else None
         )
@@ -294,13 +313,43 @@ def _pool_curve(curves: Sequence[Curve], support: int, low: float, high: float) 
     return tuple(cells)
 
 
+def _shifted(value: float | None, reference: float) -> float | None:
+    return None if value is None else value - reference
+
+
+def _peak(curve: Curve) -> float:
+    return max((value for value in curve if value is not None), default=0.0)
+
+
+def _accents(analyses: Sequence[LoopAnalysis], support: int) -> tuple[list[Curve], float]:
+    """Pool the level curves, 0 dB at the loudest step, and return the snare's final shift.
+
+    ``LoopEvent.level_db`` counts from the 90th percentile, which a lone accent
+    exceeds by the whole accent range. Each loop is moved to its own loudest
+    step first. Loops can peak on different steps, so the pooled curve is moved too.
+    """
+
+    accents, shifts = [], []
+    for role in ROLES:
+        curves = [analysis.curve(role, "level") for analysis in analyses]
+        curves = [tuple(_shifted(value, _peak(c)) for value in c) for c in curves]
+        pooled = _pool_curve(curves, support, -60, 0)
+        shifts.append(_peak(pooled))
+        accents.append(tuple(_clip(_shifted(value, shifts[-1]), -60, 0) for value in pooled))
+    return accents, shifts[ROLES.index("snare")]
+
+
 def _fill(curve: Curve, other: Curve) -> Curve:
     return tuple(b if a is None else a for a, b in zip(curve, other, strict=True))
 
 
 def _ghost_levels(analysis: LoopAnalysis) -> tuple[float | None, float | None]:
-    """Median level of the first ghost in a run, and the change per further one."""
+    """Median level of the first ghost in a run, and the change per further one.
 
+    The level is against the loudest snare step, like the accents.
+    """
+
+    loudest = _peak(analysis.curve("snare", "level"))
     first, change = [], []
     previous = None
     for event in analysis.events:
@@ -312,7 +361,7 @@ def _ghost_levels(analysis: LoopAnalysis) -> tuple[float | None, float | None]:
             if previous is not None and event.step - previous.step <= _GHOST_RUN_STEPS:
                 change.append(event.level_db - previous.level_db)
             else:
-                first.append(event.level_db)
+                first.append(event.level_db - loudest)
             previous = event
     return _median(first), _median(change)
 
@@ -405,17 +454,21 @@ def _deep(value: Any) -> Any:
 
 
 def write_pool(path: str | Path, profiles: Iterable[GrooveProfile]) -> None:
-    """Write a pool of profiles atomically. Ids must be unique."""
+    """Write a pool of profiles atomically. Ids must be unique.
+
+    ``path`` must be a ``.json`` file under ``data/private/`` at the root of the
+    checkout, or of the working directory outside one.
+    """
 
     listed = list(profiles)
     if len({profile.id for profile in listed}) != len(listed):
         raise ValueError("profile ids must be unique")
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target = private_json(path)
     text = json.dumps(
         {"schema": POOL_SCHEMA, "profiles": [profile_to_dict(p) for p in listed]},
         indent=1, allow_nan=False,
     )
+    target.parent.mkdir(parents=True, exist_ok=True)
     temporary = NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False)
     try:
         with temporary:
@@ -430,7 +483,7 @@ def read_pool(path: str | Path) -> dict[str, GrooveProfile]:
 
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):  # Bad JSON or UTF-8, a huge integer, deep nesting.
         raise ValueError("the groove pool is not valid JSON") from None
     if not isinstance(data, dict) or data.get("schema") != POOL_SCHEMA:
         raise ValueError(f"the groove pool must have schema {POOL_SCHEMA}")
@@ -438,7 +491,7 @@ def read_pool(path: str | Path) -> dict[str, GrooveProfile]:
         raise ValueError("the groove pool holds a schema and a list of profiles")
     try:
         profiles = [profile_from_dict(item) for item in data["profiles"]]
-    except TypeError:
+    except (TypeError, RecursionError):
         raise ValueError("a groove profile has a missing or mistyped field") from None
     if len({profile.id for profile in profiles}) != len(profiles):
         raise ValueError("profile ids must be unique")
@@ -454,6 +507,8 @@ _ACCENT = "Off-sixteenth hats about 6 dB down, as in the Frane & Shams (2017) st
 _LAID_BACK = "Louder snares sit later, the majority pattern in Danielsen et al. (2015)."
 _GRID = "Kick on the grid and feel carried by dynamics, after Brovig-Hanssen et al. (2022)."
 _DESIGN = "All other values are design choices to be tuned by ear."
+# The only free text in a pool file. A fixed list leaves no room for a file name.
+_BASIS = frozenset((_FRANE, _BACKBEAT, _ACCENT, _LAID_BACK, _GRID, _DESIGN))
 
 
 def _by_beat(beat: float, e: float, and_: float, a: float) -> Curve:

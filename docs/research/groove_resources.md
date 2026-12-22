@@ -576,7 +576,7 @@ Searched 22 Dec 2026: general web search and Crossref title queries, for microti
 | Techno (peak, minimal, dub, broken) | None found. **Open lead:** *Drum Groove Corpora* | As house |
 | Top loops (shaker, ride, percussion) in any of these | None found | Räsänen et al. (2015) and Räsänen et al. (2024) measure a drummer's hi-hat in pop-soul and rock |
 
-**Open lead.** Hosken, Bechtold, Hoesl, Kilchenmann & Senn (2021), *Drum Groove Corpora*, Empirical Musicology Review 16(1), 114–123, <https://doi.org/10.18061/emr.v16i1.7642>, publishes onset timings of drum-kit performances under a CC 4.0 licence. Search excerpts list drum and bass and techno among its styles. The journal site could not be reached, so the number of such performances, and whether timing is reported by style, is `UNVERIFIED`. These would be drummers playing in a style, not records in it. Check this before repeating "none found" for DnB or techno.
+**Open lead.** Hosken, Bechtold, Hoesl, Kilchenmann & Senn (2021), *Drum Groove Corpora*, Empirical Musicology Review 16(1), 114–123, <https://doi.org/10.18061/emr.v16i1.7642>, publishes onset timings of drum-kit performances (62 drummers, over 19,000 bars) under a CC 4.0 licence. The paper names drum and bass and techno once (p. 115), as genres that *use* the archetypal rock beat behind its patterns. It does not say that the corpora contain them. Its sources are Loop Loft loops, commercial recordings in pop, rock, funk, soul, disco, R&B and heavy metal (Lucerne), and Magenta's Groove MIDI Dataset "in a range of styles". Whether any track is labelled DnB or techno is `UNVERIFIED` until the data files are checked. Such tracks would be drummers playing in a style, not records in it.
 
 ### What the measured work says
 
@@ -606,7 +606,7 @@ The evidence that microtiming *causes* groove is mixed, and Ghostbreak should no
 
 ### Consequences
 
-1. **Correction to sections (b) 3 and (d) 2c.** They recommend compressing swing at high tempo, after jazz data in Friberg & Sundström (2002). The break data show no such correlation, over a narrow tempo range. Neither covers 160–180 BPM, so Ghostbreak applies no tempo scaling.
+1. **Correction to sections (b) 3 and (d) 2c.** They recommend compressing swing at high tempo, after jazz data in Friberg & Sundström (2002). The break data show no such correlation, over a narrow tempo range (mostly 80–100 BPM). The jazz data do cover 160–180 BPM: Fig. 1 (p. 337) plots ride-cymbal ratios from about 110 to 330 BPM, falling roughly linearly. But those are swung *eighths* in jazz. They do not establish how swung *sixteenths* should scale in jungle or DnB, so Ghostbreak applies no tempo scaling. That is a design choice.
 2. The house and techno swing percentages in section (d) 2c (54–62%, 58–66%) describe production convention. They carry no measurement.
 3. The built-in subgenre templates are design choices. Only the points marked in the tables follow a paper.
 4. The gap can be closed locally: see the measurement protocol in [groove-mining.md](../groove-mining.md). Its results stay private until Michael approves.

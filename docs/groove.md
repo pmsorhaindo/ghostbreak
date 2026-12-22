@@ -63,9 +63,11 @@ from ghostbreak.groove import find_template
 shaped, offsets = apply_groove(pattern, seed=37, template=find_template("jungle-chopped"))
 ```
 
-`groove_velocities` returns only the new hits. Velocity follows
-`gain = (velocity / 127) ** 2`, so −12 dB halves it. That law is a convention:
-the Octatrack's VOL curve is uncaptured. Tracks and steps never change, and
+`groove_velocities` returns only the new hits. One dB is 127/64 of velocity, so
+−12 dB takes off 24. That is the inverse of the audition renderer, which counts
+one amp VOL step as 1 dB, so an audition plays the measured contour. It is a
+convention: the Octatrack's VOL curve is uncaptured, and both must change once
+it is known. Tracks and steps never change, and
 without a feel neither do velocities.
 
 Documents from `generate_pattern_bank` with groove record the template in
