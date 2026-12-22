@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -338,6 +339,47 @@ class TestDamage:
             assert [kit["kit_id"] for kit in listed["kits"]] == [good["kit_id"]]
             assert listed["unreadable"] == [bad["kit_id"]]
             assert _error(server, "kits.get", {"kit_id": bad["kit_id"]})["code"] == INVALID_PARAMS
+
+    def test_hard_linked_ratings_log_is_refused(
+        self, server: RpcServer, library: Path, tmp_path: Path
+    ) -> None:
+        """``O_NOFOLLOW`` does not stop a hard link to a source sample."""
+
+        made = _generate(server)
+        log = tmp_path / "app" / "kit-learning" / "ratings.jsonl"
+        log.parent.mkdir()
+        wav = next(library.rglob("*.wav"))
+        wav.chmod(0o644)
+        os.link(wav, log)
+        before = snapshot(library)
+        error = _error(server, "kits.rate", {"kit_id": made["kit_id"], "stars": 4})
+        assert error["code"] == STORE_ERROR
+        assert str(tmp_path) not in json.dumps(error)
+        assert snapshot(library) == before  # bytes, mtime and mode
+
+        log.unlink()
+        for _ in range(2):  # a new log and an existing one both still work
+            _ok(server, "kits.rate", {"kit_id": made["kit_id"], "stars": 4})
+        assert len(log.read_text().splitlines()) == 2
+        assert snapshot(library) == before
+
+    def test_generated_kit_works_in_the_pattern_library(
+        self, server: RpcServer, library: Path
+    ) -> None:
+        """Kits from ``kits.generate`` feed ``patterns.*``, ``combo.*`` and ``banks.*``."""
+
+        kit_id = _generate(server)["kit_id"]
+        family = _ok(server, "patterns.generate_family", {"genre": "dnb", "count": 2})
+        pattern_id = _ok(server, "patterns.list", {"group": "flat"})["patterns"][0]["pattern_id"]
+        both = {"pattern_id": pattern_id, "kit_id": kit_id}
+        assert Path(_ok(server, "patterns.audition", both)["path"]).is_file()
+        assert _ok(server, "combo.rate", {**both, "combo_rating": 4})["combo"]["mean"] == 4
+        slots = [{"family_id": family["family"]["family_id"]}]
+        plan = _ok(server, "banks.preview_plan", {"slots": slots, "kit_id": kit_id})
+        assert (plan["ready"], len(plan["slots"])) == (True, 2)
+        # The two rating logs are separate, and neither store disturbs the other.
+        assert _ok(server, "kits.list")["kits"][0]["rating"] is None
+        assert _ok(server, "kits.get", {"kit_id": kit_id})["damaged_roles"] == []
 
     def test_malformed_ratings_do_not_disable_the_library(
         self, server: RpcServer, library: Path, tmp_path: Path

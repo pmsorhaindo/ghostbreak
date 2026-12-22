@@ -244,7 +244,8 @@ kit-learning/               ratings.jsonl and weights-<genre>.json
 Everything written here is owner-only (folders `0700`, files `0600`). `kits/`
 and `kit-learning/` are opened without following symlinks, and writes and
 deletes are relative to the open folder, so a link in their place is an error
-and cannot redirect them. This needs macOS or Linux.
+and cannot redirect them. A ratings log with a second hard link is refused too.
+This needs macOS or Linux.
 
 ### Sample sources
 
@@ -282,6 +283,8 @@ and plays with its library offline. The folder name is that manifest's
 `kit_id`; the same request on the same library returns the existing kit.
 If a copy in that kit is missing, changed or a symlink, the samples are copied
 again from the library, `kit.json` is kept, and the kit is listed in `repaired`.
+If the repair fails, the old samples are put back; if even that fails, they are
+kept in a `kits/.new-*/replaced` folder.
 
 `StoredKit.damaged_roles()` names the roles without an intact copy of their
 own. `list_kits` checks each `kit.json` in full and reports a damaged one as
@@ -338,7 +341,8 @@ style fit: ratings tilt the choice but do not override the genre. Only the four
 core roles are learned from; variants are not.
 
 Kits record the learning revision they were made with, and `score_progress`
-reports mean fit and stars per revision. A rating also records the genre its
+reports mean fit and stars per revision. A kit deleted and generated again at a
+later revision counts under both. A rating also records the genre its
 kit was generated for: a House kit rated for DnB teaches DnB, but counts in
 House's progress, without those stars. Malformed ratings are skipped and
 counted in `corrupt_count`. A rating's `pattern_id` may not be a path or an

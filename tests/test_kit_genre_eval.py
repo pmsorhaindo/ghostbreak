@@ -506,6 +506,44 @@ def test_progress_counts_deleted_kits() -> None:
     }
 
 
+@pytest.mark.parametrize("again", [None, 5])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_progress_separates_revisions_of_one_kit_id(tmp_path, deleted, again) -> None:
+    """The same samples picked again after learning are a new generation."""
+
+    root, app = tmp_path / "library", tmp_path / "app"
+    for voice in ("kick", "snare", "closed_hat", "rim"):  # one choice, so one kit id
+        write_voice(root / VOICE_FOLDERS[voice] / f"{voice}.wav", voice, 0, "bright-clean")
+    save_sources([SampleSource(root, "L")], app)
+    scan_sources(app)
+
+    (first,) = generate_kits(app, "techno", "minimal").kits
+    rate_kit(app, first.rated(), first.target, stars=2)
+    assert learn_genre(app, "techno", load_calibration(app))["revision"] == 1
+    delete_kit(app, first.id)
+    (second,) = generate_kits(app, "techno", "minimal").kits
+    assert (second.id, first.revision, second.revision) == (first.id, 0, 1)
+    if again is not None:
+        rate_kit(app, second.rated(), second.target, stars=again)
+    if deleted:
+        delete_kit(app, second.id)
+    stored = [
+        {"kit_id": k.id, "genre": k.target.genre, "revision": k.revision, "fit_score": k.fit_score}
+        for k in list_kits(app)[0]
+    ]
+
+    def entry(kit, stars):
+        return {
+            "revision": kit.revision, "kits": 1, "mean_fit": round(kit.fit_score, 1),
+            "rated": int(stars is not None), "mean_stars": stars,
+        }  # fmt: skip
+
+    expected = [entry(first, 2.0)]
+    if again is not None or not deleted:  # an unrated deleted kit leaves no trace
+        expected.append(entry(second, again))
+    assert score_progress(scan_ratings(app)[0], stored) == {"techno": expected}
+
+
 @pytest.mark.parametrize("deleted", [False, True])
 def test_cross_genre_rating_keeps_its_provenance(tmp_path, deleted) -> None:
     """A House kit rated for DnB teaches DnB but is House's progress."""

@@ -570,18 +570,31 @@ def _repair(
 ) -> None:
     """Replace a kit's samples folder with fresh copies. ``kit.json`` is kept.
 
-    The old folder is moved aside, not written into: it may be a link.
+    The old folder is moved aside, not written into: it may be a link. If the
+    new one cannot take its place, the old one is moved back. If that fails
+    too, it stays in the ``.new-*`` folder, because it may hold the only copies.
     """
 
     staging = kits.make_temporary(".new-")
+    keep_staging = False
     try:
         with kits.child(staging) as fresh, kits.child(kit.id) as folder:
             _copy_samples(fresh, rows, base)
-            if folder.exists(SAMPLES_FOLDER):
-                folder.rename(SAMPLES_FOLDER, fresh, "replaced")
-            fresh.rename(SAMPLES_FOLDER, folder, SAMPLES_FOLDER)
+            try:
+                if folder.exists(SAMPLES_FOLDER):
+                    folder.rename(SAMPLES_FOLDER, fresh, "replaced")
+                fresh.rename(SAMPLES_FOLDER, folder, SAMPLES_FOLDER)
+            except BaseException:
+                keep_staging = True
+                with suppress(OSError):  # report the first failure, not this one
+                    if fresh.exists("replaced") and not folder.exists(SAMPLES_FOLDER):
+                        fresh.rename("replaced", folder, SAMPLES_FOLDER)
+                    keep_staging = False
+                raise
     finally:
-        kits.remove_tree(staging)
+        if not keep_staging:
+            with suppress(OSError):
+                kits.remove_tree(staging)
 
 
 def _copy_samples(

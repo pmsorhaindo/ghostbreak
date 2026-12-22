@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -747,6 +748,56 @@ class TestStore:
         assert {k: v[0] for k, v in snapshot(app / "kits").items()} == {
             k: v[0] for k, v in before.items()
         }
+
+    @pytest.mark.parametrize("linked", [False, True])
+    @pytest.mark.parametrize("rollback_fails", [False, True])
+    def test_interrupted_repair_keeps_the_old_samples(
+        self, kit, tmp_path, monkeypatch, rollback_fails, linked
+    ) -> None:
+        """A full disk between the two renames must not cost the intact copies."""
+
+        app, root, made = kit
+        made.sample_paths()["kick"].unlink()
+        samples = made.folder / "samples"
+        if linked:
+            samples.rename(tmp_path / "samples")
+            samples.symlink_to(tmp_path / "samples")
+        damaged = made.damaged_roles()
+        old = {path.name: path.read_bytes() for path in samples.iterdir()}
+        library = snapshot(root)
+        rename = Folder.rename
+        calls = []
+
+        def full(self, name, target, new_name):
+            calls.append((name, new_name))
+            if len(calls) == 2 or (rollback_fails and len(calls) > 2):
+                raise OSError(errno.ENOSPC if len(calls) == 2 else errno.EIO, "injected")
+            rename(self, name, target, new_name)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Folder, "rename", full)
+            with pytest.raises(OSError) as caught:
+                generate_kits(app, "house", "tech", seed=3)
+        assert caught.value.errno == errno.ENOSPC  # not the rollback's own error
+        assert len(calls) == 3
+
+        staging = [path for path in (app / "kits").iterdir() if path.name != made.id]
+        if rollback_fails:
+            assert not samples.exists()
+            (kept,) = staging
+            backup = kept / "replaced"
+        else:
+            assert staging == []
+            assert made.damaged_roles() == damaged
+            backup = samples
+        assert backup.is_symlink() is linked
+        assert {path.name: path.read_bytes() for path in backup.iterdir()} == old
+
+        # Either way the kit is still listed, and the next generation repairs it.
+        assert [k.id for k in list_kits(app)[0]] == [made.id]
+        assert generate_kits(app, "house", "tech", seed=3).repaired == {made.id}
+        assert get_kit(app, made.id).damaged_roles() == []
+        assert snapshot(root) == library
 
     def test_linked_kits_folder_is_refused(self, kit, tmp_path) -> None:
         """Neither writes nor deletes may follow ``app_data/kits`` elsewhere."""

@@ -657,25 +657,26 @@ def score_progress(
     nothing about how well this one generates, so they are left out here.
     ``kits`` are stored kits as ``{kit_id, genre, revision, fit_score}``; rated
     kits that have since been deleted are still counted from their ratings.
+    The same kit made again at a later revision counts once under each.
     Revision 0 is folklore only.
     """
 
-    known: dict[tuple[str, str], dict[str, Any]] = {}
+    known: dict[tuple[str, str, int], dict[str, Any]] = {}
     for record in records:
         entry = known.setdefault(
-            (record["generated_genre"], record["kit_id"]),
-            {"revision": record["revision"], "fit": record["fit_score"], "stars": None},
+            (record["generated_genre"], record["kit_id"], record["revision"]),
+            {"fit": record["fit_score"], "stars": None},
         )
         stars = _stars(record)
         if stars is not None and record["genre"] == record["generated_genre"]:
             entry["stars"] = stars
     for kit in kits:
-        entry = known.setdefault((kit["genre"], kit["kit_id"]), {"stars": None})
-        entry.update(revision=kit["revision"], fit=kit["fit_score"])
+        key = (kit["genre"], kit["kit_id"], kit["revision"])
+        known.setdefault(key, {"stars": None})["fit"] = kit["fit_score"]
 
     grouped: dict[str, dict[int, list[dict[str, Any]]]] = {}
-    for (genre, _kit_id), entry in known.items():
-        grouped.setdefault(genre, {}).setdefault(entry["revision"], []).append(entry)
+    for (genre, _kit_id, revision), entry in known.items():
+        grouped.setdefault(genre, {}).setdefault(revision, []).append(entry)
     progress: dict[str, list[dict[str, Any]]] = {}
     for genre in sorted(grouped):
         progress[genre] = []

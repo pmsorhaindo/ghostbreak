@@ -185,7 +185,11 @@ class Folder:
             raise
 
     def append_line(self, name: str, line: str) -> None:
-        """Append one line to a private log, creating it if needed."""
+        """Append one line to a private log, creating it if needed.
+
+        A log with a second hard link is refused: the other name may be a
+        source sample, and nothing else tells the two apart.
+        """
 
         _check_entry(name)
         flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _FILE_FLAGS
@@ -193,6 +197,8 @@ class Folder:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode):
                 raise UnsafePath("an entry is not a regular file")
+            if info.st_nlink > 1:
+                raise UnsafePath("a log has more than one hard link")
             if info.st_mode & 0o077:
                 os.fchmod(handle.fileno(), 0o600)
             # A write cut short leaves no newline; do not glue this line to it.
