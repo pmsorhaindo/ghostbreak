@@ -199,6 +199,11 @@ export interface PatternRenderParams {
   kit?: SyntheticKitSpec | null;
   tempo?: number;
   scale?: PatternScale;
+  /** A stored kit's id. Give this or `kit`, not both. */
+  kit_id?: string | null;
+  /** Play FILL trigs and silence !FILL trigs throughout, or in the last bar only. */
+  fill_active?: boolean;
+  fill_last_bar?: boolean;
 }
 
 export interface PatternRenderResult {
@@ -215,6 +220,10 @@ export interface PatternRenderResult {
   rms: number;
   peak: number;
   render_version: number;
+  /** Absent when built from a `rating.pair` side. */
+  fill_active?: boolean;
+  fill_last_bar?: boolean;
+  kit_id?: string | null;
 }
 
 export interface GrooveParams {
