@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from ghostbreak.generator import (
@@ -13,6 +13,9 @@ from ghostbreak.model.pattern_doc import BREAK_STEPS, Groove, PatternDocument, P
 from ghostbreak.project.breakbeat import Hit
 
 GENERATOR_NAME = "generate_bank"
+# ``meta`` key naming where a document sits in its generated bank. It is not part
+# of the pattern id, and it is checked by regenerating, never trusted.
+BANK_META = "bank_generation"
 
 
 def generate_pattern_bank(
@@ -32,9 +35,14 @@ def generate_pattern_bank(
 
     ``groove_template`` replaces the per-style defaults on every pattern. One
     with a ``feel`` (mined, or from ``ghostbreak.groove``) also shapes velocity.
+
+    ``meta[BANK_META]`` records the style order, count and index, so a pattern
+    from any style sequence can be grooved later (:func:`groove_document`).
     """
 
     breaks = generate_bank(seed, count, styles)
+    # Only the first ``count`` styles are ever used.
+    style_order = list(STYLES if styles is None else styles)[:count]
     if groove_seed is not None and (
         isinstance(groove_seed, bool) or not isinstance(groove_seed, int)
     ):
@@ -68,6 +76,7 @@ def generate_pattern_bank(
                 offsets,
                 groove=groove,
                 provenance=Provenance(generator=GENERATOR_NAME, seed=seed),
+                meta={BANK_META: {"styles": style_order, "count": count, "index": index}},
             )
         )
     return documents
@@ -210,8 +219,35 @@ def _generated_hits(document: PatternDocument, tracks: int) -> set[frozenset[Hit
             for count in range(1, 17):
                 for brk in generate_bank(provenance.seed, count, style_order):
                     found.add(frozenset(h for h in brk.hits if h.track < tracks and h.velocity))
+        recorded = _recorded_bank_hits(document, tracks)
+        if recorded is not None:
+            found.add(recorded)
         return found
     return _family_hits(document, tracks)
+
+
+def _recorded_bank_hits(document: PatternDocument, tracks: int) -> frozenset[Hit] | None:
+    """The trigs at the bank position ``meta[BANK_META]`` names, if it is valid.
+
+    The record is free-form metadata, so it only adds the one pattern it names:
+    the regenerated hits must still equal the document's for it to be accepted.
+    """
+
+    record = document.meta.get(BANK_META)
+    if not isinstance(record, Mapping):
+        return None
+    styles, count, index = record.get("styles"), record.get("count"), record.get("index")
+    if not (
+        isinstance(styles, (list, tuple))
+        and 1 <= len(styles) <= 16
+        and all(isinstance(style, str) and style in STYLES for style in styles)
+        and isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 16
+        and isinstance(index, int) and not isinstance(index, bool) and 0 <= index < count
+        and styles[index % len(styles)] == document.style
+    ):
+        return None
+    brk = generate_bank(document.provenance.seed, count, tuple(styles))[index]
+    return frozenset(h for h in brk.hits if h.track < tracks and h.velocity)
 
 
 def _family_hits(document: PatternDocument, tracks: int) -> set[frozenset[Hit]]:

@@ -692,6 +692,10 @@ permission to publish.
 
 `groove.apply` takes a pattern on the grid or with a style's own timing. One that
 already carries dynamics or hand-set offsets is `-32602`, also as a bank slot. A
+pattern from `generate.bank` or `generate.candidates` records its place in the
+bank as `meta.bank_generation` (`styles`, `count`, `index`), so one from any style
+sequence can be grooved again. The record is checked by regenerating the bank,
+never trusted: hits that differ from what it names are refused all the same. A
 saved copy leaves its family, so the family keeps its size, and never replaces a
 record the library already holds: that record comes back instead. At intensity 0
 nothing changes, so nothing is written whatever `save` says, and `grooved` and

@@ -755,3 +755,74 @@ def test_a_bank_groove_every_slot_overrides_is_still_checked(server, app) -> Non
                    {"intensity": 0.5, "seed": "3"}, {"intensity": 0.5, "seed": True}):
         assert _code(server, "banks.preview_plan", slots=slots, kit_id="k1", groove=groove) == INVALID_PARAMS, groove
     assert _call(server, "banks.preview_plan", slots=slots, kit_id="k1", groove={"intensity": 0.5, "seed": 3})
+
+
+MULTI_STYLE = {"seed": 5, "count": 4, "styles": ["DnB", "house"], "groove": {"intensity": 0.5}}
+
+
+def test_patterns_from_a_custom_style_sequence_can_be_grooved_again(server, app, card) -> None:
+    from ghostbreak.patterns.store import PatternStore
+
+    _kit(app, "k1")
+    liquid = {"template": "dnb-liquid", "intensity": 0.5}
+    bank = _call(server, "generate.bank", **MULTI_STYLE)["patterns"]
+    candidates = _call(server, "generate.candidates", rank=False, **MULTI_STYLE)["candidates"]
+    assert [c["pattern"] for c in sorted(candidates, key=lambda c: c["index"])] == bank
+    assert [doc["style"] for doc in bank] == ["DnB", "house", "DnB", "house"]
+    for index, pattern in enumerate(bank):
+        assert pattern["meta"]["bank_generation"] == {"styles": ["DnB", "house"], "count": 4, "index": index}
+        got = _call(server, "groove.apply", pattern=pattern, groove=liquid)
+        assert got["grooved"] and got["pattern"]["groove"]["template_id"] == "dnb-liquid"
+    documents = [PatternDocument.from_dict(doc) for doc in bank]
+    PatternStore(app).save(documents)
+    slots = [{"pattern_id": doc.id} for doc in documents]
+    plan = _call(server, "banks.preview_plan", slots=slots, kit_id="k1", groove=liquid, micro_timing=True)
+    assert plan["ready"] and [s["slot"] for s in plan["slots"]] == ["A01", "A02", "A03", "A04"]
+    assert all(s["groove"]["template"] == "dnb-liquid" for s in plan["slots"])
+    built = _call(server, "banks.build", slots=slots, kit_id="k1", groove=liquid, micro_timing=True,
+                  set_name="MULTI", project_name="P")
+    assert built["built"] and built["plan"] == plan
+    assert (card / "MULTI").is_dir()
+
+
+def test_every_two_style_sequence_can_be_grooved_again() -> None:
+    from itertools import permutations
+
+    liquid = find_template("dnb-liquid")
+    for order in permutations(STYLES, 2):
+        for document in generate_pattern_bank(5, 4, list(order), groove_intensity=0.5):
+            groove_document(document, liquid, intensity=0.5)
+
+
+def test_a_bank_record_is_checked_never_trusted() -> None:
+    from dataclasses import replace
+
+    liquid = find_template("dnb-liquid")
+    document = generate_pattern_bank(5, 4, ["DnB", "house"], groove_intensity=0.5)[3]
+    record = dict(document.meta["bank_generation"])
+    for forged in ({**record, "index": 2}, {**record, "styles": ["house"]}, {**record, "count": 3},
+                   {**record, "index": 4}, {**record, "index": True}, {**record, "styles": "DnB"},
+                   "nonsense"):
+        with pytest.raises(ValueError, match="already has a groove"):
+            groove_document(replace(document, meta={"bank_generation": forged}), liquid, intensity=0.5)
+    # Without the record only the default sequences are tried, as before.
+    with pytest.raises(ValueError, match="already has a groove"):
+        groove_document(replace(document, meta={}), liquid, intensity=0.5)
+    # A record naming the legacy pattern's own place cannot hide the dynamics it holds.
+    legacy = _legacy_learned_dnb()
+    claimed = replace(legacy, meta={"bank_generation": {"styles": ["DnB"], "count": 1, "index": 0}})
+    with pytest.raises(ValueError, match="already has a groove"):
+        groove_document(claimed, liquid, intensity=0.5)
+
+
+def test_a_plan_shows_only_text_display_metadata(server, app) -> None:
+    from dataclasses import replace
+
+    from ghostbreak.patterns.store import PatternStore
+
+    _kit(app, "k1")
+    plain = generate_pattern_bank(5, 1, ["DnB"])[0]
+    odd = replace(plain, meta={"name": {"first": "A"}, "family_id": 3, "variation_label": ["B"]})
+    PatternStore(app).save([odd])
+    slot, = _call(server, "banks.preview_plan", slots=[{"pattern_id": odd.id}], kit_id="k1")["slots"]
+    assert (slot["name"], slot["family_id"], slot["variation_label"]) == (None, None, None)

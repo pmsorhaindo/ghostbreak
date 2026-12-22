@@ -139,9 +139,9 @@ class CustomBankPlan:
                 {
                     "slot": slot_name(index),
                     "pattern_id": _library_id(entry),
-                    "name": meta.get("name"),
-                    "family_id": meta.get("family_id"),
-                    "variation_label": meta.get("variation_label"),
+                    "name": _text(meta.get("name")),
+                    "family_id": _text(meta.get("family_id")),
+                    "variation_label": _text(meta.get("variation_label")),
                     "bpm_hint": entry.pattern.bpm_hint,
                     "groove": _groove_summary(entry.pattern),
                     "kit_id": entry.kit.kit_id,
@@ -401,6 +401,12 @@ def write_custom_bank(
 
 def _steps(pattern: Pattern) -> list[tuple[int, Any]]:
     return [(track.index, step) for track in pattern.tracks for step in track.steps]
+
+
+def _text(value: Any) -> str | None:
+    """Free-form display metadata as the string it should be, or ``None``."""
+
+    return value if isinstance(value, str) else None
 
 
 def _groove_summary(pattern: Pattern) -> dict[str, Any] | None:

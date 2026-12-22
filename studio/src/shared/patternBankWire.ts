@@ -157,10 +157,13 @@ export interface ComboRatingsResult {
   combos: RankedRating[];
 }
 
-/** The `groove` param: a template from groove.list (default: each pattern's style), 0 to 1, and a seed. */
+/**
+ * A bank's or slot's `groove`: a template from groove.list (default: each pattern's style),
+ * an intensity from 0 to 1 (required here), and a seed.
+ */
 export interface GrooveParams {
   template?: string;
-  intensity?: number;
+  intensity: number;
   seed?: number;
 }
 
