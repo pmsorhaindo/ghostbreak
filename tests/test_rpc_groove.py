@@ -657,3 +657,101 @@ def test_a_learned_feel_never_shapes_velocities_twice(server, pool_file, loops) 
         response = _raw(server, "groove.apply", pattern=shaped["pattern"],
                         groove={"template": template, "intensity": 0.05})
         assert "already has a groove" in response["error"]["data"]["detail"]
+
+
+def test_an_existing_copy_holding_a_private_name_is_refused(server, app, tmp_path, log) -> None:
+    from ghostbreak.patterns.store import PatternStore
+
+    clean = {**_family(server, save=False)["patterns"][0], "meta": {"name": "Mine"}}
+    groove = {"template": "jungle-chopped", "intensity": 0.8}
+    copy = _call(server, "groove.apply", pattern=clean, groove=groove)["pattern"]
+    # Metadata is not part of the id, so a stored copy can differ in it alone.
+    tainted = PatternDocument.from_dict({**copy, "meta": {"nested": {"source": PRIVATE}}})
+    assert tainted.id == copy["id"]
+    PatternStore(app).save([tainted])
+    before = _tree(app)
+    response = _raw(server, "groove.apply", pattern=clean, groove=groove, save=True)
+    assert response["error"]["code"] == INVALID_PARAMS
+    assert _tree(app) == before
+    assert PatternStore(app).load(copy["id"]).document == tainted
+    _clean(json.dumps(response), log.getvalue(), tmp_path=tmp_path)
+
+
+def test_a_bank_plan_never_shows_a_path_like_template_id(server, app, card, tmp_path, log) -> None:
+    from dataclasses import replace
+
+    from ghostbreak.patterns.store import PatternStore
+
+    _kit(app, "k1")
+    grooved = generate_pattern_bank(3, 1, ["DnB"], groove_intensity=0.5)[0]
+    # An older version could record any nonempty id, a sample path included.
+    legacy = PatternDocument.from_dict(
+        replace(grooved, groove=replace(grooved.groove, template_id="/Volumes/Secret Pack/Loop.wav")).to_dict()
+    )
+    PatternStore(app).save([legacy])
+    slots = [{"pattern_id": legacy.id}]
+    plan = _call(server, "banks.preview_plan", slots=slots, kit_id="k1", micro_timing=True)
+    built = _call(server, "banks.build", slots=slots, kit_id="k1", micro_timing=True,
+                  set_name="LEGACY", project_name="P")
+    for result in (plan, built["plan"]):
+        assert result["slots"][0]["groove"] == {"template": None, "intensity": 0.5, "seed": 3}
+    # The kit's own sample names are listed by design; the template path never is.
+    for text in (json.dumps(plan), json.dumps(built), log.getvalue()):
+        assert not any(secret in text for secret in ("Secret", "Volumes", "Loop.wav"))
+
+
+def _legacy_learned_dnb() -> PatternDocument:
+    """A document as an older version wrote it: a learned feel recorded as ``DnB``.
+
+    At this intensity the feel's timing rounds to nothing, so only the shifted
+    velocities show it was ever applied.
+    """
+
+    from dataclasses import replace
+
+    from ghostbreak.generator import apply_groove, generate_bank, get_template, groove_offsets
+    from ghostbreak.model.pattern_doc import Groove, Provenance
+
+    plain = generate_bank(5, 1, ["DnB"])[0]
+    feel = replace(SUBGENRES["dnb-liquid"].template, id="my feel")
+    shaped, offsets = apply_groove(plain, seed=5, intensity=0.05, pattern_index=0, template=feel)
+    assert offsets == {} and shaped.hits != plain.hits
+    # The built-in DnB timing rounds away too, so timing alone cannot tell them apart.
+    assert groove_offsets(shaped, seed=5, intensity=0.05, template=get_template("DnB")) == {}
+    return PatternDocument.from_break(
+        shaped, offsets,
+        groove=Groove("generated", seed=5, intensity=0.05, pattern_index=0, template_id="DnB"),
+        provenance=Provenance(generator="generate_bank", seed=5),
+    )
+
+
+def test_a_legacy_learned_feel_under_a_style_id_is_never_applied_again(server, app) -> None:
+    from ghostbreak.patterns.store import PatternStore
+
+    _kit(app, "k1")
+    legacy = _legacy_learned_dnb()
+    PatternStore(app).save([legacy])
+    for groove in ({"template": "DnB", "intensity": 0.05}, {"template": "dnb-liquid", "intensity": 0.5}):
+        for params in ({"pattern": legacy.to_dict()}, {"pattern_id": legacy.id}):
+            response = _raw(server, "groove.apply", groove=groove, **params)
+            assert "already has a groove" in response["error"]["data"]["detail"], (groove, params)
+        response = _raw(server, "banks.preview_plan", slots=[{"pattern_id": legacy.id}], kit_id="k1",
+                        groove=groove, micro_timing=True)
+        assert "slots[0]: the pattern already has a groove" in response["error"]["data"]["detail"]
+        assert _code(server, "banks.build", slots=[{"pattern_id": legacy.id}], kit_id="k1", groove=groove,
+                     micro_timing=True, set_name="TWICE", project_name="P") == INVALID_PARAMS
+
+    # A genuine style default leaves the generated velocities, so it can still be replaced.
+    styled = generate_pattern_bank(5, 1, ["DnB"], groove_intensity=0.05)[0]
+    assert styled.groove.template_id == "DnB"
+    _call(server, "groove.apply", pattern=styled.to_dict(), groove={"template": "dnb-liquid", "intensity": 0.5})
+
+
+def test_a_bank_groove_every_slot_overrides_is_still_checked(server, app) -> None:
+    _kit(app, "k1")
+    pattern_id = _family(server, "dnb")["patterns"][0]["id"]
+    slots = [{"pattern_id": pattern_id, "groove": None}]
+    for groove in ({"intensity": 2}, {"intensity": False}, {"intensity": "0.5"},
+                   {"intensity": 0.5, "seed": "3"}, {"intensity": 0.5, "seed": True}):
+        assert _code(server, "banks.preview_plan", slots=slots, kit_id="k1", groove=groove) == INVALID_PARAMS, groove
+    assert _call(server, "banks.preview_plan", slots=slots, kit_id="k1", groove={"intensity": 0.5, "seed": 3})

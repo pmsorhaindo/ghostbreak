@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from ghostbreak.audition.ratings import is_private_name
 from ghostbreak.kits.stored import StoredKit
 from ghostbreak.project.bank import LENGTH_64, seal_bank
 from ghostbreak.project.bankwrite import MODWERK_OS_VERSION
@@ -370,7 +371,7 @@ def write_custom_bank(
     defaults = {track: slot for track, slot in defaults.items() if track in used}
 
     def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], bytes]:
-        micro = [entry.pattern.offsets() for entry in plan.entries]
+        micro = [_written_offsets(entry) for entry in plan.entries]
         bank = bytearray(
             _break_bank(plan.bpm, hits, defaults, micro=micro, micro_timing=plan.micro_timing)
         )
@@ -406,7 +407,20 @@ def _groove_summary(pattern: Pattern) -> dict[str, Any] | None:
     groove = pattern.groove
     if groove.source == "none":
         return None
-    return {"template": groove.template_id, "intensity": groove.intensity, "seed": groove.seed}
+    # A stored pattern may predate the id rules, so a path-like id is never shown.
+    template = None if is_private_name(groove.template_id) else groove.template_id
+    return {"template": template, "intensity": groove.intensity, "seed": groove.seed}
+
+
+def _written_offsets(entry: BankEntry) -> dict[tuple[int, int], int]:
+    """The pattern's offsets on the trigs the bank will hold, and no others.
+
+    Plan and writer both use this, so a trig left out of the bank (an unvoiced
+    track, a FILL-only trig) can neither block a plan nor fail a build.
+    """
+
+    written = {(hit.track, hit.step) for hit in _bank_hits(entry)}
+    return {key: ticks for key, ticks in entry.pattern.offsets().items() if key in written}
 
 
 def _outward_edges(entry: BankEntry) -> bool:
@@ -417,15 +431,13 @@ def _outward_edges(entry: BankEntry) -> bool:
     """
 
     last = entry.pattern.length
-    written = {(hit.track, hit.step) for hit in _bank_hits(entry)}
     try:
-        offsets = entry.pattern.offsets()
+        offsets = _written_offsets(entry)
     except ValueError:  # Stacked trigs that disagree, already a blocker.
         return False
     return any(
         (step == 1 and ticks < 0) or (step == last and ticks > 0)
-        for (track, step), ticks in offsets.items()
-        if (track, step) in written
+        for (_, step), ticks in offsets.items()
     )
 
 

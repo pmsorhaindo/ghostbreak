@@ -100,7 +100,8 @@ ghostbreak-banks "<card-folder>" --set GROOVE --project BREAKS --pool "<pool>" -
   the listed unknowns do.
 - Without a template each pattern uses its own style. A template replaces that
   for every pattern. `--groove-template` takes a style, a subgenre or an id
-  [you mined](groove-mining.md), and a mined id wins over a built-in one.
+  [you mined](groove-mining.md). A built-in id wins over a mined one, so a
+  learned template saved under a style or subgenre id is never used.
 - A template with a feel also changes the amp VOL locks. Samples are still
   chosen from the generated velocities, so a softened backbeat keeps its own
   snare instead of the ghost variant.

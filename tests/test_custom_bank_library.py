@@ -434,6 +434,48 @@ class TestCustomBank:
         assert plan_custom_bank([BankEntry(silent, no_perc)], micro_timing=True).ready
         assert not plan_custom_bank([BankEntry(silent, kit)], micro_timing=True).ready
 
+    def test_omitted_edge_trigs_plan_and_export_alike(self, app: Path, card: Path) -> None:
+        """Plan and writer judge the same written trigs, so a ready plan always exports."""
+
+        from ghostbreak.generator.patterns import Break
+        from ghostbreak.project.breakbeat import Hit
+        from ghostbreak.project.microtiming import get_micro_offset
+
+        kit = _kit(app, "k1")
+        no_perc = _kit(app, "k3", roles=("kick", "snare", "hat"))
+        hits = (Hit(0, 1, 110), Hit(1, 5, 100), Hit(2, 3, 80), Hit(1, 64, 90))
+
+        def doc(offsets: dict[tuple[int, int], int], extra: tuple[Hit, ...] = ()) -> PatternDocument:
+            return PatternDocument.from_break(Break("DnB", 170, (*hits, *extra)), {(2, 3): 5, **offsets})
+
+        unvoiced = doc({(3, 1): -9}, (Hit(3, 1, 90),))
+        audible = doc({(1, 64): 7})
+        fill_only = replace(audible, tracks=tuple(
+            replace(track, steps=tuple(
+                replace(step, trig_condition="FILL") if (track.index, step.step) == (1, 64) else step
+                for step in track.steps
+            ))
+            for track in audible.tracks
+        ))
+        for name, document, chosen in (("UNVOICED", unvoiced, no_perc), ("FILLONLY", fill_only, kit)):
+            plan = plan_custom_bank([BankEntry(document, chosen)], micro_timing=True)
+            assert plan.ready, name
+            result = write_custom_bank(plan, card, name, "P")
+            bank = bytearray((result.written.project_dir / "bank01.work").read_bytes())
+            # The emitted trigs keep their timing; the omitted one is never written.
+            assert get_micro_offset(bank, 0, 2, 3) == 5
+            assert get_micro_offset(bank, 0, 3, 1) == get_micro_offset(bank, 0, 1, 64) == 0
+
+        # The same offset on a trig the bank plays is refused by both, and nothing is left.
+        plan = plan_custom_bank([BankEntry(audible, kit)], micro_timing=True)
+        assert [i.code for i in plan.issues if i.level == "error"] == ["micro-timing-edges"]
+        with pytest.raises(CustomBankError, match="cannot be written"):
+            write_custom_bank(plan, card, "AUDIBLE", "P")
+        forced = replace(plan, issues=())
+        with pytest.raises(ValueError, match="step 1 cannot play early"):
+            write_custom_bank(forced, card, "FORCED", "P")
+        assert not (card / "AUDIBLE").exists() and not (card / "FORCED").exists()
+
     def test_full_bank_passes_preflight(self, app: Path, card: Path) -> None:
         kit = _kit(app, "k1")
         (card.parent / "BACKUP").mkdir()

@@ -626,6 +626,8 @@ family. A request holds at most 16 slots and 16 patterns. Either kind may carry
 its own `kit_id` and `groove`; otherwise the top-level one applies, and
 `"groove": null` opts a slot out. A bank groove is applied to a copy: the plan
 still names the stored pattern, and each slot's `groove` says what it plays with.
+A stored `template_id` that is a path or audio file name (only an older version
+could record one) is shown as `null`.
 With `kit_id` set, `patterns.list` sorts and filters by the combination's rating
 instead of the pattern's own.
 

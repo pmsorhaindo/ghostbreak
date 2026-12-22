@@ -261,9 +261,14 @@ def groove_apply(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
         with library._library_errors():
             store = library._store(ctx)
             try:
-                grooved = store.load(grooved.id).document
+                existing = store.load(grooved.id).document
             except PatternNotFound:
                 store.save([grooved])
+            else:
+                # Metadata is not part of a pattern's id, so the stored copy may
+                # hold what the new one does not. It is refused, never changed.
+                _check_document(existing)
+                grooved = existing
     return {"saved": save, "grooved": True, "pattern": grooved.to_dict()}
 
 

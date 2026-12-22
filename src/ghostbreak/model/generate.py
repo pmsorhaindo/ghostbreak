@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from ghostbreak.generator import (
-    Break, GrooveTemplate, apply_groove, generate_bank, get_template, groove_offsets,
+    STYLES, Break, GrooveTemplate, apply_groove, generate_bank, get_template, groove_offsets,
 )
 from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.model.pattern_doc import BREAK_STEPS, Groove, PatternDocument, Provenance
@@ -167,11 +167,12 @@ def groove_document(
 def _velocities_are_generated(document: PatternDocument, pattern: Break) -> bool:
     """Whether the document is on the grid or holds only a style default's timing.
 
-    The style defaults have no feel, so they leave velocities as generated, and
-    no template with a feel may take a style's id (the generator refuses one and
-    built-ins win every lookup). A recorded style id therefore proves the
-    velocities untouched. The recorded ticks must still be what that style
-    writes, so hand-edited timing is refused too.
+    The style defaults have no feel, so they leave velocities as generated. A
+    recorded style id is not proof of that on its own: an older version let a
+    learned feel take a style's id, and at low intensity its timing can round
+    away entirely. So the velocities must also be exactly what the recorded
+    generator writes before any groove (:func:`_generated_hits`), and the ticks
+    what the style writes, so hand-edited timing is refused too.
     """
 
     groove, offsets = document.groove, document.offsets()
@@ -183,7 +184,65 @@ def _velocities_are_generated(document: PatternDocument, pattern: Break) -> bool
         template = get_template(groove.template_id or document.style)
     except ValueError:
         return False
-    return offsets == groove_offsets(
+    if offsets != groove_offsets(
         pattern, seed=groove.seed, intensity=groove.intensity,
         pattern_index=groove.pattern_index or 0, template=template,
+    ):
+        return False
+    return frozenset(pattern.hits) in _generated_hits(document, len(template.push_pull))
+
+
+def _generated_hits(document: PatternDocument, tracks: int) -> set[frozenset[Hit]]:
+    """The grooved-track trigs the document's generator writes before any groove.
+
+    Each candidate is regenerated on the grid from the document's provenance.
+    An unknown generator, or arguments that cannot be recovered, give none, so
+    the document is refused rather than trusted.
+    """
+
+    provenance = document.provenance
+    if provenance.seed is None or provenance.generator is None:
+        return set()
+    if provenance.generator == GENERATOR_NAME:
+        found = set()
+        styles = {tuple(STYLES), (document.style,)} if document.style in STYLES else set()
+        for style_order in styles:
+            for count in range(1, 17):
+                for brk in generate_bank(provenance.seed, count, style_order):
+                    found.add(frozenset(h for h in brk.hits if h.track < tracks and h.velocity))
+        return found
+    return _family_hits(document, tracks)
+
+
+def _family_hits(document: PatternDocument, tracks: int) -> set[frozenset[Hit]]:
+    # Imported here: the variations module builds documents itself.
+    from ghostbreak.generator.variations import (
+        GENERATOR_NAME as FAMILY, LABELS, PROGRESSIONS, generate_family,
     )
+
+    parts = (document.provenance.generator or "").split(":")
+    genre, subgenre = document.meta.get("genre"), document.meta.get("subgenre")
+    if len(parts) != 3 or parts[0] != FAMILY or parts[2] not in LABELS:
+        return set()
+    if not isinstance(genre, str) or not (subgenre is None or isinstance(subgenre, str)):
+        return set()
+    index = LABELS.index(parts[2])
+    found = set()
+    for count in PROGRESSIONS:
+        if index >= count:
+            continue
+        try:
+            family = generate_family(
+                genre=genre, subgenre=subgenre, seed=document.provenance.seed, count=count
+            )
+        except (TypeError, ValueError):
+            return set()
+        member = family.patterns[index]
+        found.add(frozenset(
+            Hit(track.index, step.step, step.velocity)
+            for track in member.tracks
+            if track.index < tracks
+            for step in track.steps
+            if step.velocity
+        ))
+    return found

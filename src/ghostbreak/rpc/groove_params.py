@@ -42,15 +42,23 @@ def parse_groove(groove: Mapping[str, Any], default: float | None) -> GrooveChoi
     """Read ``{template, intensity, seed}``. ``default`` ``None`` requires an intensity.
 
     A template without an intensity would do nothing where the default is 0, so
-    that is an error too. The generator checks the type and range of both numbers.
+    that is an error too. Both numbers are checked here, so a groove that every
+    slot overrides is still refused when malformed.
     """
 
     p.take(groove, set(), {"template", "intensity", "seed"})
     template_id = groove.get("template")
     if "intensity" not in groove and (default is None or (template_id is not None and not default)):
         raise invalid_params("groove needs an intensity from 0 to 1")
+    intensity, seed = groove.get("intensity", default), groove.get("seed")
+    if isinstance(intensity, bool) or not isinstance(intensity, (int, float)):
+        raise invalid_params("groove intensity must be a number from 0 to 1")
+    if not 0 <= intensity <= 1:  # NaN fails this too.
+        raise invalid_params("groove intensity must be a number from 0 to 1")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+        raise invalid_params("groove seed must be an integer")
     return GrooveChoice(
         None if template_id is None else profile_named(template_id).template,
-        groove.get("intensity", default),
-        groove.get("seed"),
+        intensity,
+        seed,
     )
