@@ -182,6 +182,27 @@ class TestMethodTable:
 
 
 class TestRatingPair:
+    def test_active_seed_uses_current_fit_and_remains_blind(self, server: RpcServer) -> None:
+        _record_density_votes(server)
+        _ok(server, "prefs.fit", {"save": False})
+        model = server.context.learning.preferences
+        assert model is not None
+        expected = generate_candidate_pairs(11, 3, active=True, model=model)[1]
+        params = {"seed": 11, "pairs": 3, "index": 1, "blind_seed": 2, "active": True}
+        result = _ok(server, "rating.pair", params)
+        assert result["source"]["active"] is True
+        assert expected.pattern_a.id not in json.dumps(result)
+        assert expected.pattern_b.id not in json.dumps(result)
+        vote = _ok(server, "rating.vote", {"trial_id": result["trial_id"], "vote": "t"})
+        assert vote["pattern_a_id"] == expected.pattern_a.id
+        assert vote["pattern_b_id"] == expected.pattern_b.id
+        assert _code(server, "rating.pair", {**params, "active": 1}) == INVALID_PARAMS
+        assert _code(server, "rating.pair", {
+            "pattern_a": expected.pattern_a.to_dict(),
+            "pattern_b": expected.pattern_b.to_dict(),
+            "active": True,
+        }) == INVALID_PARAMS
+
     def test_seed_mode_is_blind_level_matched_and_cached(
         self, server: RpcServer, tmp_path: Path
     ) -> None:

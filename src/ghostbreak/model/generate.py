@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 from ghostbreak.generator import (
-    STYLES, Break, GrooveTemplate, apply_groove, generate_bank, get_template, groove_offsets,
+    STYLES, Break, GeneratorParams, GrooveTemplate, apply_groove, generate_bank,
+    get_template, groove_offsets,
 )
 from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.model.pattern_doc import BREAK_STEPS, Groove, PatternDocument, Provenance
@@ -23,6 +24,7 @@ def generate_pattern_bank(
     count: int = 16,
     styles: Sequence[str] | None = None,
     *,
+    params: GeneratorParams | None = None,
     groove_seed: int | None = None,
     groove_intensity: float = 0.0,
     groove_template: GrooveTemplate | None = None,
@@ -36,11 +38,11 @@ def generate_pattern_bank(
     ``groove_template`` replaces the per-style defaults on every pattern. One
     with a ``feel`` (mined, or from ``ghostbreak.groove``) also shapes velocity.
 
-    ``meta[BANK_META]`` records the style order, count and index, so a pattern
-    from any style sequence can be grooved later (:func:`groove_document`).
+    ``meta[BANK_META]`` records the style order, count, index and any explicit
+    ``params`` so the pattern can be grooved later (:func:`groove_document`).
     """
 
-    breaks = generate_bank(seed, count, styles)
+    breaks = generate_bank(seed, count, styles, params=params)
     # Only the first ``count`` styles are ever used.
     style_order = list(STYLES if styles is None else styles)[:count]
     if groove_seed is not None and (
@@ -70,13 +72,16 @@ def generate_pattern_bank(
                 pattern_index=index,
                 template_id=template.id,
             )
+        record = {"styles": style_order, "count": count, "index": index}
+        if params is not None:
+            record["params"] = asdict(params)
         documents.append(
             PatternDocument.from_break(
                 brk,
                 offsets,
                 groove=groove,
                 provenance=Provenance(generator=GENERATOR_NAME, seed=seed),
-                meta={BANK_META: {"styles": style_order, "count": count, "index": index}},
+                meta={BANK_META: record},
             )
         )
     return documents
@@ -246,7 +251,13 @@ def _recorded_bank_hits(document: PatternDocument, tracks: int) -> frozenset[Hit
         and styles[index % len(styles)] == document.style
     ):
         return None
-    brk = generate_bank(document.provenance.seed, count, tuple(styles))[index]
+    params = None
+    if "params" in record:
+        try:
+            params = GeneratorParams(**record["params"])
+        except (TypeError, ValueError):
+            return None
+    brk = generate_bank(document.provenance.seed, count, tuple(styles), params=params)[index]
     return frozenset(h for h in brk.hits if h.track < tracks and h.velocity)
 
 

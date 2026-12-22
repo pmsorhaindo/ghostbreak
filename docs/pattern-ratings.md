@@ -89,7 +89,7 @@ Blind, level-matched A/B sessions on `PatternDocument`s, the pattern twin of the
 kit session in [audition.md](audition.md). Kit flags (`--kits`, `--pool`,
 `--synthetic`, `--features`) do not exist here.
 
-1. `--pairs N` (1 to 15, default 4) candidate pairs come from one seeded bank of
+1. By default, `--pairs N` (1 to 15, default 4) candidate pairs come from one seeded bank of
    `N + 1` patterns in `--style` (default `jungle`) with `--groove-intensity`
    micro-timing (0 to 1, default 0.5). Pair `i` compares bank patterns `i` and
    `i + 1`. The same flags always give the same pairs.
@@ -111,6 +111,26 @@ kit session in [audition.md](audition.md). Kit flags (`--kits`, `--pool`,
 Errors print `ghostbreak-audition patterns: <message>` and exit 2; unknown flags
 exit 2 through argparse. Tests drive the command with the `input_fn` / `stdin`
 and `play_fn` hooks of `ghostbreak.audition.pattern_cli.main`.
+
+#### Active comparisons
+
+```sh
+ghostbreak-audition patterns --seed 7 --pairs 4 --active
+```
+
+`--active [WEIGHTS]` chooses comparisons from 16 patterns in the requested
+style. It reads the saved pattern fit, assuming equal odds if the default
+file is absent. An explicit path must exist. With the same seed and fit,
+the comparison order is reproducible. The blind shuffle and repeat still
+happen after selection.
+
+For each pair, the selector uses the standardised feature difference `z`
+and predicted win probability `p`. It starts with an identity information
+matrix and greedily chooses the pair giving the largest determinant after
+adding `p(1-p) z zᵀ`. This favors audible contrasts with uncertain outcomes
+and reduces the benefit of repeating similar contrasts within a batch.
+Identical IDs, zero differences and repeated unordered pairs are excluded.
+The seed breaks ties. Run the learner again after voting to update the fit.
 
 ### `ghostbreak-learn --space pattern`
 
@@ -135,3 +155,25 @@ the file and line unless `--skip-corrupt` is given. `--prior` takes a complete
 JSON object of weights (or a weights document). `--calibration` is kit-only and
 `--top` and `--skip-corrupt` are pattern-only; the wrong combination is an
 argparse error. `--space kit` is the default and behaves exactly as before.
+
+### `ghostbreak-banks --prefer`
+
+```sh
+ghostbreak-learn --space pattern
+ghostbreak-banks "<card-folder>" --set GHOST --project BREAKS \
+  --pool "<pool>" --seed 39 --kits 2 --prefer
+```
+
+`--prefer [WEIGHTS]` reads `data/private/pattern-weights.json` or the given
+path. Missing or invalid weights stop the command before writing. Without
+the flag no fit is read. An all-zero fit keeps the ordinary bank.
+
+With nonzero weights each slot gets four candidates from the seeded generator,
+starting with the ordinary draw. They share the slot's style and hat motif,
+keeping the 16 rhythms distinct. The highest Bradley–Terry utility wins,
+with the earliest draw winning ties. Scoring includes the requested groove
+at the final slot index. All kits use the same winners. Eight- and sixteen-bar
+phrases are scored on their 64-step grid using the same feature scales.
+
+For `--count 1 --bars 4`, nonzero weights select a generated pattern in place
+of the fixed milestone break. Pass `--custom` to preflight for that case.
