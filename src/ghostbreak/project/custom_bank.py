@@ -43,8 +43,8 @@ from ghostbreak.project.kitbanks import (
     _import_named_batch,
     check_pre_import_budgets,
 )
+from ghostbreak.project.plocks import LockWrite, apply_locks
 from ghostbreak.project.preflight import CONDITIONAL_TRIGS_PENDING, Expectations, Report, check_set
-from ghostbreak.project.samplelocks import set_sample_lock
 from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.process import short_names
 
@@ -377,10 +377,13 @@ def write_custom_bank(
         )
         for index, entry in enumerate(plan.entries):
             files = entry.kit.track_files()
-            for hit in hits[index]:
-                slot = slot_of[files[hit.track]]
-                if slot != defaults[hit.track]:
-                    set_sample_lock(bank, index, hit.track, hit.step, slot)
+            pattern_locks = [
+                LockWrite(hit.track, hit.step, sample_lock=slot)
+                for hit in hits[index]
+                if (slot := slot_of[files[hit.track]]) != defaults[hit.track]
+            ]
+            if pattern_locks:
+                apply_locks(bank, index, pattern_locks, include_velocity=False)
         seal_bank(bank)
         return _import(plan.sources, audio_dir), bytes(bank)
 

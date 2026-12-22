@@ -33,8 +33,8 @@ from ghostbreak.project.bankwrite import (
 from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.groove_args import add_groove_arguments, groove_options
+from ghostbreak.project.plocks import LockWrite, apply_locks
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
-from ghostbreak.project.samplelocks import set_sample_lock
 from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.audio import probe
 from ghostbreak.samples.index import DEFAULT_INDEX
@@ -664,6 +664,7 @@ def _apply_variant_locks(
     for pattern_index, pattern in enumerate(patterns):
         hats = 0
         percs = 0
+        pattern_locks: list[LockWrite] = []
         for hit in pattern.hits:
             track = hit.track
             if track >= len(kit.defaults):
@@ -681,8 +682,11 @@ def _apply_variant_locks(
             )
             locked = slot_of[(bank_index, path)]
             if locked != track_slots[track]:
-                set_sample_lock(bank, pattern_index, track, hit.step, locked)
-                written += 1
+                pattern_locks.append(LockWrite(track, hit.step, sample_lock=locked))
+        if pattern_locks:
+            written += apply_locks(
+                bank, pattern_index, pattern_locks, include_velocity=False
+            ).written
     return written
 
 

@@ -1,0 +1,263 @@
+"""RPC handlers for ``export.project`` and ``preflight.run`` (#107 F4-H).
+
+Both methods stay strictly inside the server's ``--test-card`` folder:
+``export.project`` writes a new set inside it, and ``preflight.run`` inspects
+an existing set inside it. Nothing ever reads or touches sibling folders
+outside ``<card-folder>``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ghostbreak.appdata import resolve_app_data
+from ghostbreak.contained import LinkedPathError
+from ghostbreak.kits.stored import StoredKitNotFound, find_stored_kit
+from ghostbreak.model.pattern_doc import PatternDocument
+from ghostbreak.project.bankwrite import MODWERK_OS_VERSION
+from ghostbreak.project.card import CardWriteError, _segment
+from ghostbreak.project.export import export_project
+from ghostbreak.project.kitbanks import DEFAULT_FLEX_RAM_MB
+from ghostbreak.project.lockregistry import (
+    DEFAULT_ALLOWED_LOCKS,
+    LOCK_ENTRIES_BY_INDEX,
+    resolve_allowed_locks,
+)
+from ghostbreak.project.preflight import Expectations, check_set
+from ghostbreak.rpc import params as p
+from ghostbreak.rpc.errors import KIT_NOT_FOUND, STORE_ERROR, RpcError, invalid_params
+
+if TYPE_CHECKING:
+    from ghostbreak.rpc.methods import Context
+
+
+def _require_test_card(ctx: Context, method: str) -> Path:
+    root = ctx.test_card
+    if root is None:
+        raise invalid_params(f"{method} needs the server's --test-card setting")
+    return root
+
+
+def _resolve_card(params: Mapping[str, Any], ctx: Context, method: str) -> Path:
+    root = _require_test_card(ctx, method)
+    raw = p.text(params, "card", None)
+    candidate = root if raw is None else Path(raw)
+    if candidate.is_symlink():
+        raise invalid_params("card must not be a symbolic link")
+    card = candidate.resolve()
+    if not card.is_relative_to(root):
+        raise invalid_params("card must be within the server's test card folder")
+    if card.is_relative_to(resolve_app_data(ctx.app_data)):
+        raise invalid_params("card must be outside the library folder")
+    if not card.is_dir():
+        raise invalid_params("the card folder does not exist")
+    return card
+
+
+def _parse_allow_locks(params: Mapping[str, Any]) -> frozenset[int]:
+    if "allow_locks" not in params or params["allow_locks"] is None:
+        return DEFAULT_ALLOWED_LOCKS
+    raw = params["allow_locks"]
+    if not isinstance(raw, list):
+        raise invalid_params("allow_locks must be a list of lock keys, statuses, or indices")
+    return resolve_allowed_locks(raw)
+
+
+def _resolve_snapshot_file(
+    params: Mapping[str, Any], name: str, root: Path
+) -> Path | None:
+    raw = p.text(params, name, None)
+    if raw is None:
+        return None
+    candidate = Path(raw)
+    if candidate.is_symlink():
+        raise invalid_params(f"{name} must not be a symbolic link")
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root):
+        raise invalid_params(f"{name} must be within the server's test card folder")
+    if not resolved.is_file():
+        raise invalid_params(f"{name} does not exist")
+    return resolved
+
+
+def export_project_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
+    """Handle ``export.project``."""
+
+    p.take(
+        params,
+        {"patterns", "set_name", "project_name"},
+        {
+            "card",
+            "kit",
+            "kit_id",
+            "bpm",
+            "micro_timing",
+            "allow_locks",
+            "os_version",
+            "flex_ram_budget_mb",
+        },
+    )
+    card = _resolve_card(params, ctx, "export.project")
+    raw_patterns = params["patterns"]
+    if not isinstance(raw_patterns, list) or not raw_patterns:
+        raise invalid_params("patterns must be a non-empty list of PatternDocument objects")
+    docs = [PatternDocument.from_dict(item) for item in raw_patterns]
+
+    kit = params.get("kit")
+    kit_id = p.text(params, "kit_id", None)
+    kit_dir = None
+    if kit_id is not None:
+        if kit is not None:
+            raise invalid_params("give either kit or kit_id, not both")
+        try:
+            kit_dir = find_stored_kit(resolve_app_data(ctx.app_data), kit_id).folder
+        except StoredKitNotFound as exc:
+            raise RpcError(KIT_NOT_FOUND, data={"detail": str(exc)}) from None
+        except LinkedPathError as exc:
+            raise RpcError(STORE_ERROR, data={"detail": str(exc)}) from None
+        except OSError:
+            raise RpcError(
+                STORE_ERROR, data={"detail": "the kit library could not be read"}
+            ) from None
+
+    allow_locks = _parse_allow_locks(params)
+    bpm = p.integer(params, "bpm", None, 30, 300)
+    micro_timing = p.boolean(params, "micro_timing", False)
+    os_version = p.text(params, "os_version", MODWERK_OS_VERSION) or MODWERK_OS_VERSION
+    flex_ram_budget_mb = p.number(
+        params, "flex_ram_budget_mb", DEFAULT_FLEX_RAM_MB, 0, exclusive_low=True
+    )
+    assert flex_ram_budget_mb is not None
+
+    try:
+        result = export_project(
+            docs,
+            card,
+            params["set_name"],
+            params["project_name"],
+            kit=kit,
+            kit_dir=kit_dir,
+            bpm=bpm,
+            micro_timing=micro_timing,
+            allow_locks=allow_locks,
+            os_version=os_version,
+            flex_ram_budget_mb=flex_ram_budget_mb,
+        )
+    except CardWriteError as exc:
+        raise invalid_params(str(exc)) from None
+    except OSError:
+        raise RpcError(STORE_ERROR, data={"detail": "the set could not be written"}) from None
+    return result.to_dict()
+
+
+def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
+    """Handle ``preflight.run``."""
+
+    p.take(
+        params,
+        set(),
+        {
+            "set_dir",
+            "set_name",
+            "card",
+            "patterns",
+            "steps",
+            "bpm",
+            "bars",
+            "banks",
+            "custom",
+            "allow_locks",
+            "parent_listing_before",
+            "parent_listing_after",
+        },
+    )
+    root = _require_test_card(ctx, "preflight.run")
+    has_dir = "set_dir" in params and params["set_dir"] is not None
+    has_name = "set_name" in params and params["set_name"] is not None
+    if has_dir == has_name:
+        raise invalid_params("give either set_dir or set_name")
+    if has_dir:
+        if "card" in params and params["card"] is not None:
+            raise invalid_params("card cannot be combined with set_dir")
+        raw_dir = p.text(params, "set_dir", None)
+        assert raw_dir is not None
+        candidate = Path(raw_dir)
+        if candidate.is_symlink():
+            raise invalid_params("set_dir must not be a symbolic link")
+        target = candidate.resolve()
+        if not target.is_relative_to(root) or target == root:
+            raise invalid_params("set_dir must be a set folder inside the server's test card")
+        if not target.is_dir():
+            raise invalid_params("set_dir does not exist")
+    else:
+        card = _resolve_card(params, ctx, "preflight.run")
+        raw_name = p.text(params, "set_name", None)
+        assert raw_name is not None
+        try:
+            segment = _segment(raw_name, "set name")
+        except CardWriteError as exc:
+            raise invalid_params(str(exc)) from None
+        candidate = card / segment
+        if candidate.is_symlink():
+            raise invalid_params("set folder must not be a symbolic link")
+        target = candidate.resolve()
+        if not target.is_relative_to(root) or not target.is_dir():
+            raise invalid_params("set folder does not exist inside the test card")
+
+    patterns = p.integer(params, "patterns", 1, 1, 16)
+    steps = p.integer(params, "steps", 64, 1, 64)
+    bpm = p.integer(params, "bpm", 165, 30, 300)
+    bars = p.integer(params, "bars", 4)
+    banks = p.integer(params, "banks", 1, 1, 16)
+    custom = p.boolean(params, "custom", False)
+    allow_locks = _parse_allow_locks(params)
+    assert patterns is not None and steps is not None and bpm is not None
+    assert bars is not None and banks is not None
+
+    expect = Expectations(
+        patterns=patterns,
+        steps=steps,
+        bpm=bpm,
+        bars=bars,
+        banks=banks,
+        custom=custom,
+        allowed_locks=allow_locks,
+    )
+    before = _resolve_snapshot_file(params, "parent_listing_before", root)
+    after = _resolve_snapshot_file(params, "parent_listing_after", root)
+    report = check_set(
+        target,
+        parent_listing_before=before,
+        parent_listing_after=after,
+        expect=expect,
+    )
+
+    observed = sorted(report.observed_locks)
+    return {
+        "passed": report.passed,
+        "listing_passed": not report.listing,
+        "project_passed": not report.project,
+        "parent_passed": not report.parent,
+        "listing": list(report.listing),
+        "project": list(report.project),
+        "parent": list(report.parent),
+        "files": len(report.hashes),
+        "hashes": dict(sorted(report.hashes.items())),
+        "slots": {str(slot): path for slot, path in sorted(report.slots.items())},
+        "allowed_locks": sorted(expect.allowed_locks),
+        "observed_locks": [
+            {
+                "index": idx,
+                "key": LOCK_ENTRIES_BY_INDEX[idx].key,
+                "label": LOCK_ENTRIES_BY_INDEX[idx].label,
+                "status": LOCK_ENTRIES_BY_INDEX[idx].status,
+                "preview_only": LOCK_ENTRIES_BY_INDEX[idx].preview_only,
+            }
+            for idx in observed
+        ],
+        "preview_only_locks": [
+            LOCK_ENTRIES_BY_INDEX[idx].key for idx in report.preview_only_locks
+        ],
+    }

@@ -47,6 +47,55 @@ def _short_pattern() -> PatternDocument:
     )
 
 
+def _locks_preview_pattern() -> PatternDocument:
+    """Synthetic 16-step pattern exercising preview-only PTCH, AHR and retrig locks."""
+
+    plan = {
+        0: (
+            "kick",
+            [
+                (1, 120, {"ptch": 64}),
+                (5, 118, {"ptch": 76, "rel": 28}),
+                (9, 115, {"ptch": 52, "atk": 18, "hold": 12, "rel": 36}),
+                (13, 122, {"rtrg": 2, "rtim": 59}),
+            ],
+        ),
+        1: (
+            "snare",
+            [
+                (5, 116, {"rel": 24}),
+                (13, 110, {"ptch": 70, "rtrg": 3, "rtim": 40, "rel": 20}),
+            ],
+        ),
+        2: (
+            "hat",
+            [
+                (1, 90, {"rel": 16}),
+                (3, 84, {"ptch": 80, "rel": 12}),
+                (7, 88, {"atk": 24, "hold": 8, "rel": 20}),
+                (11, 92, {"rtrg": 2, "rtim": 40}),
+                (15, 86, {"ptch": 58, "rel": 18}),
+            ],
+        ),
+    }
+    seq = 0
+    tracks = []
+    for index, (name, trigs) in plan.items():
+        steps = []
+        for step, velocity, locks in trigs:
+            steps.append(Step(step, velocity, seq, locks=locks))
+            seq += 1
+        tracks.append(Track(index, tuple(steps), name))
+    return PatternDocument(
+        style="golden-locks-preview",
+        bpm_hint=140,
+        tracks=tuple(tracks),
+        length=16,
+        groove=Groove("none"),
+        provenance=Provenance(generator="render-golden"),
+    )
+
+
 def cases() -> list[dict]:
     dnb = generate_pattern_bank(1, 1, ["DnB"])[0]
     house = generate_pattern_bank(3, 1, ["house"], groove_intensity=1.0)[0]
@@ -82,6 +131,20 @@ def cases() -> list[dict]:
                 },
                 "tempo": 90,
                 "scale": "1/2X",
+            },
+        },
+        {
+            "name": "locks-ptch-ahr-retrig-preview",
+            "description": (
+                "Preview-only lock approximations (#107 F4-F): synthetic 16-step "
+                "pattern exercising inferred PTCH, AHR (atk/hold/rel) and retrig "
+                "(rtrg/rtim) locks on the bright-clean synthetic kit."
+            ),
+            "request": {
+                "pattern": _locks_preview_pattern().to_dict(),
+                "kit": {"kind": "synthetic", "family": "bright-clean", "seed": 1},
+                "tempo": 140,
+                "scale": "1X",
             },
         },
     ]

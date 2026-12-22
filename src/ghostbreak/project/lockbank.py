@@ -11,7 +11,7 @@ from ghostbreak.generator.variants import Variants, plan_variants
 from ghostbreak.project.bank import seal_bank
 from ghostbreak.project.bankwrite import MODWERK_OS_VERSION, write_bank
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
-from ghostbreak.project.samplelocks import set_sample_lock
+from ghostbreak.project.plocks import LockWrite, apply_locks
 from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.selection import _import_sources
 
@@ -62,8 +62,13 @@ def write_lock_bank(
         copies = _import_sources(plan.sources, source_pool, audio_dir)
         defaults = dict(enumerate(plan.defaults))
         bank = bytearray(_break_bank(bpm, (pattern.hits for pattern in breaks), defaults))
+        by_pattern: dict[int, list[LockWrite]] = {}
         for index, hit, slot in locks:
-            set_sample_lock(bank, index, hit.track, hit.step, slot)
+            by_pattern.setdefault(index, []).append(
+                LockWrite(hit.track, hit.step, sample_lock=slot)
+            )
+        for index, pattern_locks in by_pattern.items():
+            apply_locks(bank, index, pattern_locks, include_velocity=False)
         seal_bank(bank)
         return copies, bytes(bank)
 

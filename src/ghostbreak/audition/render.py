@@ -10,6 +10,11 @@ Timing facts used here:
   VOL→gain proxy (hardware curve uncaptured).
 - One voice per track: a new trig cuts the previous voice with a 2 ms fade
   (assumed track monophony; hardware check still open).
+- **Preview-only lock approximations (#107 F4-F)**: ``ptch`` (index 0),
+  ``atk``/``hold``/``rel`` (AHR, indices 12–14) and ``rtrg``/``rtim`` (retrig,
+  indices 4–5) are **inferred** locks whose byte-to-unit curves are unverified
+  on MKII OS 1.40C. Their approximations here are strictly preview-only and
+  leave unlocked renders bit-identical.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from typing import Any
 import numpy as np
 
 from ghostbreak.project.bank import velocity_to_amp_vol
+from ghostbreak.samples.dsp import pitch_resample
 from ghostbreak.samples.resample import TARGET_RATE
 
 RENDER_VERSION = 1
@@ -30,6 +36,25 @@ LOOPS = 2
 # Longest render before voice tails, about 212 MB of mix. The longest pattern at
 # the slowest project tempo (64 steps, 1/4X, 30 BPM) takes 256 s.
 MAX_RENDER_SECONDS = 300.0
+
+# Preview-only lock approximations (#107 F4-F). All of these controls have
+# LockStatus.INFERRED in lockspec.py; byte-to-unit scaling awaits #67 capture.
+PREVIEW_ONLY_LOCK_KEYS: frozenset[str] = frozenset(
+    {"ptch", "atk", "hold", "rel", "rtrg", "rtim"}
+)
+LOCK_APPROXIMATION_NOTE = (
+    "preview-only approximation: inferred lock byte-to-unit mappings are "
+    "unverified on MKII OS 1.40C"
+)
+PTCH_NEUTRAL = 64
+ATK_DEFAULT = 0
+HOLD_INFINITE = 127
+REL_INFINITE = 127
+RTRG_OFF = 0
+RTIM_DEFAULT = 79
+MAX_RETRIG_REPEATS = 16
+# ln(1000): -60 dB exponential decay factor at normalized t = 1.
+_EXP_DECAY_60DB = math.log(1000.0)
 
 # Seconds of one step at BPM=1 for each Normal scale (#66).
 _STEP_SECONDS_PER_BPM: dict[str, float] = {
@@ -141,12 +166,188 @@ def velocity_to_gain_approximate(velocity: int) -> float:
     return amp_vol_to_gain_approximate(velocity_to_amp_vol(velocity))
 
 
+def _check_lock_byte(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise TypeError(f"{name} must be an integer")
+    raw = int(value)
+    if not 0 <= raw <= 127:
+        raise ValueError(f"{name} must be 0 to 127")
+    return raw
+
+
+def _vol_lock_to_gain_approximate(raw: int) -> float:
+    """Preview-only VOL lock (0–127) → linear gain (0–64 matches velocity proxy)."""
+
+    value = _check_lock_byte("vol", raw)
+    if value <= 64:
+        return amp_vol_to_gain_approximate(value)
+    return 10.0 ** ((value - 64) / 20.0)
+
+
+def ptch_to_semitones_approximate(ptch: int) -> float:
+    """Preview-only approximation mapping raw PTCH (0–127) to ±12 semitones.
+
+    Inferred default 64 (``0x40`` in the empty bank's SRC defaults) maps to
+    0.0 semitones, 0 to −12.0 and 127 to +12.0. Unverified on MKII OS 1.40C.
+    """
+
+    value = _check_lock_byte("ptch", ptch)
+    if value == PTCH_NEUTRAL:
+        return 0.0
+    if value < PTCH_NEUTRAL:
+        return ((value - PTCH_NEUTRAL) / float(PTCH_NEUTRAL)) * 12.0
+    return ((value - PTCH_NEUTRAL) / float(127 - PTCH_NEUTRAL)) * 12.0
+
+
+def apply_ptch_approximate(voice: np.ndarray, ptch: int) -> np.ndarray:
+    """Preview-only PTCH repitch via band-limited :func:`pitch_resample`.
+
+    Returns ``voice`` unchanged when ``ptch == 64`` (neutral).
+    """
+
+    semitones = ptch_to_semitones_approximate(ptch)
+    if semitones == 0.0:
+        return voice
+    return pitch_resample(voice, semitones).samples
+
+
+def ahr_envelope_approximate(
+    frames: int,
+    *,
+    atk: int | None = None,
+    hold: int | None = None,
+    rel: int | None = None,
+    step_frames: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Preview-only approximation of the AMP ATK / HOLD / REL envelope.
+
+    Unverified on MKII OS 1.40C. Defaults follow the empty bank's AMP page
+    (``atk=0``, ``hold=127`` infinite, ``rel=127`` infinite). When ``rel`` is
+    locked below 127 without an explicit ``hold``, hold defaults to 0 frames so
+    locking ``rel`` alone audibly shapes the decay.
+    """
+
+    if isinstance(frames, bool) or not isinstance(frames, (int, np.integer)) or frames < 0:
+        raise ValueError("frames must be a non-negative integer")
+    if step_frames <= 0 or not math.isfinite(step_frames):
+        raise ValueError("step_frames must be finite and positive")
+    atk_val = ATK_DEFAULT if atk is None else _check_lock_byte("atk", atk)
+    rel_val = REL_INFINITE if rel is None else _check_lock_byte("rel", rel)
+    if hold is None:
+        hold_val = 0 if rel_val < REL_INFINITE else HOLD_INFINITE
+    else:
+        hold_val = _check_lock_byte("hold", hold)
+
+    env = np.ones(int(frames), dtype=np.float64)
+    if frames == 0:
+        return env
+    if atk_val == 0 and (hold_val == HOLD_INFINITE or rel_val == REL_INFINITE):
+        return env
+
+    attack_s = (atk_val / 127.0) ** 2 * 1.0
+    attack_frames = int(round(attack_s * sample_rate))
+    if attack_frames > 0:
+        rise = min(int(frames), attack_frames)
+        env[:rise] = np.arange(rise, dtype=np.float64) / float(attack_frames)
+
+    if hold_val < HOLD_INFINITE and rel_val < REL_INFINITE:
+        hold_steps = (hold_val / 126.0) * 16.0
+        hold_frames = int(round(hold_steps * step_frames))
+        rel_start = attack_frames + hold_frames
+        if rel_start < frames:
+            release_s = 0.005 + (rel_val / 126.0) ** 2 * 1.995
+            release_frames = max(1, int(round(release_s * sample_rate)))
+            end = min(int(frames), rel_start + release_frames)
+            t = np.arange(end - rel_start, dtype=np.float64) / float(release_frames)
+            decay = (np.exp(-_EXP_DECAY_60DB * t) - 1e-3) / (1.0 - 1e-3)
+            env[rel_start:end] *= np.clip(decay, 0.0, 1.0)
+            if end < frames:
+                env[end:] = 0.0
+    return env
+
+
+def apply_ahr_approximate(
+    voice: np.ndarray,
+    *,
+    atk: int | None = None,
+    hold: int | None = None,
+    rel: int | None = None,
+    step_frames: float,
+    sample_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Apply the preview-only AHR envelope to stereo ``voice``."""
+
+    if atk is None and hold is None and rel is None:
+        return voice
+    env = ahr_envelope_approximate(
+        voice.shape[0],
+        atk=atk,
+        hold=hold,
+        rel=rel,
+        step_frames=step_frames,
+        sample_rate=sample_rate,
+    )
+    if bool(np.all(env == 1.0)):
+        return voice
+    shaped = voice * env[:, None]
+    nonzero = np.flatnonzero(env > 0.0)
+    if nonzero.size == 0:
+        return shaped[:1]
+    last = int(nonzero[-1]) + 1
+    return shaped[:last]
+
+
+def rtim_to_steps_approximate(rtim: int) -> float:
+    """Preview-only approximation mapping raw RTIM (0–127) to step interval.
+
+    Inferred default 79 (``0x4F`` in the empty bank's SRC defaults) maps to
+    1.0 step; 0 maps to 1/16 step and 127 maps to 8.0 steps. Unverified on
+    MKII OS 1.40C.
+    """
+
+    value = _check_lock_byte("rtim", rtim)
+    if value == RTIM_DEFAULT:
+        return 1.0
+    if value < RTIM_DEFAULT:
+        return 2.0 ** (-4.0 * (RTIM_DEFAULT - value) / float(RTIM_DEFAULT))
+    return 2.0 ** (3.0 * (value - RTIM_DEFAULT) / float(127 - RTIM_DEFAULT))
+
+
+def retrig_offsets_approximate(
+    *,
+    rtrg: int | None = None,
+    rtim: int | None = None,
+    step_frames: float,
+) -> tuple[int, ...]:
+    """Preview-only approximation of retrig frame offsets from a hit onset.
+
+    ``rtrg`` 0 or ``None`` emits only the initial hit ``(0,)``. Positive
+    ``rtrg`` repeats the hit up to :data:`MAX_RETRIG_REPEATS` times spaced by
+    :func:`rtim_to_steps_approximate`. Unverified on MKII OS 1.40C.
+    """
+
+    if step_frames <= 0 or not math.isfinite(step_frames):
+        raise ValueError("step_frames must be finite and positive")
+    count = RTRG_OFF if rtrg is None else _check_lock_byte("rtrg", rtrg)
+    if rtim is not None:
+        rtim_val = _check_lock_byte("rtim", rtim)
+    else:
+        rtim_val = RTIM_DEFAULT
+    repeats = min(count, MAX_RETRIG_REPEATS)
+    if repeats == 0:
+        return (0,)
+    interval = max(1, int(round(rtim_to_steps_approximate(rtim_val) * step_frames)))
+    return tuple(index * interval for index in range(repeats + 1))
+
+
 def render(
     break_: Any,
     kit: Mapping[int, np.ndarray],
     tempo: float,
     *,
     groove: Mapping[tuple[int, int], int] | None = None,
+    locks: Mapping[tuple[int, int], Mapping[str, int]] | None = None,
     scale: str = "1X",
     sample_rate: int = SAMPLE_RATE,
 ) -> np.ndarray:
@@ -155,7 +356,10 @@ def render(
     ``kit`` maps track index (0–7; see :data:`ROLE_BY_TRACK`) to float audio of
     shape ``(frames,)`` or ``(frames, channels)``. ``groove`` maps
     ``(track, step)`` to signed #65 ticks; tick duration is always the 1X value
-    even when ``scale`` is 1/2X or 1/4X (UNKNOWN on 1.40C).
+    even when ``scale`` is 1/2X or 1/4X (UNKNOWN on 1.40C). ``locks`` optionally
+    maps ``(track, step)`` to a mapping of registry lock keys to raw 0–127
+    values; preview-only approximations apply for ``ptch``, ``atk``, ``hold``,
+    ``rel``, ``rtrg``, ``rtim`` (and ``vol`` when explicitly locked).
 
     Returns float64 stereo ``(frames, 2)``: two full loops plus the longest
     remaining voice tail after the second loop.
@@ -201,10 +405,59 @@ def render(
         if not -23 <= ticks <= 23:
             raise ValueError("groove ticks must be -23 to 23")
 
-    # Place each hit once per loop.
-    events: dict[int, list[tuple[int, float, np.ndarray]]] = {t: [] for t in voices}
+    lock_map: dict[tuple[int, int], dict[str, int]] = {}
+    if locks is not None:
+        if not isinstance(locks, Mapping):
+            raise TypeError("locks must be a mapping of (track, step) → lock dict")
+        for key, raw_locks in locks.items():
+            if not isinstance(key, tuple) or len(key) != 2:
+                raise ValueError("locks keys must be (track, step)")
+            if not isinstance(raw_locks, Mapping):
+                raise TypeError("step locks must be a mapping")
+            validated: dict[str, int] = {}
+            for name, val in raw_locks.items():
+                if not isinstance(name, str) or not name:
+                    raise ValueError("lock names must be non-empty strings")
+                validated[name] = _check_lock_byte(name, val)
+            if validated:
+                lock_map[(int(key[0]), int(key[1]))] = validated
+
+    ptch_cache: dict[tuple[int, int], np.ndarray] = {}
+
+    def _voice_for(track: int, step_locks: Mapping[str, int] | None) -> np.ndarray:
+        voice = voices[track]
+        if not step_locks:
+            return voice
+        ptch = step_locks.get("ptch")
+        if ptch is not None and ptch != PTCH_NEUTRAL:
+            cache_key = (track, ptch)
+            cached = ptch_cache.get(cache_key)
+            if cached is None:
+                cached = apply_ptch_approximate(voice, ptch)
+                ptch_cache[cache_key] = cached
+            voice = cached
+        atk = step_locks.get("atk")
+        hold = step_locks.get("hold")
+        rel = step_locks.get("rel")
+        if atk is not None or hold is not None or rel is not None:
+            voice = apply_ahr_approximate(
+                voice,
+                atk=atk,
+                hold=hold,
+                rel=rel,
+                step_frames=step_frames,
+                sample_rate=sample_rate,
+            )
+        return voice
+
+    # Place each primary hit once per loop, then expand any preview-only retrigs
+    # without letting retrigs cross the next primary hit or loop boundary.
+    primary: dict[int, list[tuple[int, int, float, np.ndarray, tuple[int, ...]]]] = {
+        t: [] for t in voices
+    }
     for loop in range(LOOPS):
         loop_origin = loop * loop_frames
+        loop_end = loop_origin + loop_frames
         for hit in hits:
             track = int(hit.track)
             if not 0 <= track < TRACK_COUNT:
@@ -219,8 +472,44 @@ def render(
             onset = loop_origin + int(round((step - 1) * step_frames + ticks * tick_frames))
             if onset < 0:
                 onset = 0
-            gain = velocity_to_gain_approximate(int(hit.velocity))
-            events.setdefault(track, []).append((onset, gain, voices[track]))
+            step_locks = lock_map.get((track, step))
+            if step_locks and "vol" in step_locks:
+                gain = _vol_lock_to_gain_approximate(step_locks["vol"])
+            else:
+                gain = velocity_to_gain_approximate(int(hit.velocity))
+            voice = _voice_for(track, step_locks)
+            if step_locks and ("rtrg" in step_locks or "rtim" in step_locks):
+                retrig_deltas = retrig_offsets_approximate(
+                    rtrg=step_locks.get("rtrg"),
+                    rtim=step_locks.get("rtim"),
+                    step_frames=step_frames,
+                )
+            else:
+                retrig_deltas = (0,)
+            primary.setdefault(track, []).append(
+                (onset, loop_end, gain, voice, retrig_deltas)
+            )
+
+    events: dict[int, list[tuple[int, float, np.ndarray]]] = {t: [] for t in voices}
+    for track, track_primary in primary.items():
+        track_primary.sort(key=lambda item: item[0])
+        track_events = events[track]
+        for index, (onset, loop_end, gain, voice, retrig_deltas) in enumerate(
+            track_primary
+        ):
+            track_events.append((onset, gain, voice))
+            if len(retrig_deltas) > 1:
+                next_onset = (
+                    track_primary[index + 1][0]
+                    if index + 1 < len(track_primary)
+                    else None
+                )
+                stop = loop_end if next_onset is None else min(loop_end, next_onset)
+                for delta in retrig_deltas[1:]:
+                    repeat_onset = onset + delta
+                    if repeat_onset >= stop:
+                        break
+                    track_events.append((repeat_onset, gain, voice))
 
     # Longest end sample across tracks (for tail after two loops).
     last_end = 2 * loop_frames

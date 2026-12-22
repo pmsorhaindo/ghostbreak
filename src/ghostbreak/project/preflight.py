@@ -13,6 +13,23 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ghostbreak.project.bank import SCALE_1X, SCALE_HALF, SCALE_QUARTER
+from ghostbreak.project.lockregistry import (
+    AMP_VOL_INDEX,
+    DEFAULT_ALLOWED_LOCKS,
+    LOCK_ENTRIES_BY_INDEX,
+    AllowedLocks,
+    resolve_allowed_locks,
+)
+from ghostbreak.project.lockspec import (
+    KNOWN,
+    LOCK_SPECS,
+    RECORD_BASE,
+    RECORD_STEPS,
+    RECORD_STRIDE,
+    SAMPLE_LOCK_INDEX,
+    UNLOCKED_BYTE,
+    lock_status,
+)
 from ghostbreak.samples.audio import probe
 from ghostbreak.samples.manifest import sha256_file
 
@@ -71,10 +88,19 @@ class Report:
     trigs: list[_Track] = field(default_factory=list)
     project_slots: dict[str, dict[int, str]] = field(default_factory=dict)
     bank_ranges: dict[int, set[int]] = field(default_factory=dict)
+    observed_locks: set[int] = field(default_factory=set)
 
     @property
     def passed(self) -> bool:
         return not (self.listing or self.project or self.parent)
+
+    @property
+    def preview_only_locks(self) -> tuple[int, ...]:
+        """Observed lock indices whose assignment is inferred or unknown (preview-only)."""
+
+        return tuple(
+            sorted(index for index in self.observed_locks if lock_status(index) is not KNOWN)
+        )
 
 
 def _identity(card: Path) -> list[int]:
@@ -240,6 +266,7 @@ class Expectations:
     banks: int = 1
     # A caller-chosen rhythm, so one pattern need not be the milestone break.
     custom: bool = False
+    allowed_locks: AllowedLocks = DEFAULT_ALLOWED_LOCKS
 
     def __post_init__(self) -> None:
         if type(self.bars) is not int or self.bars not in _NORMAL_SCALE:
@@ -248,6 +275,7 @@ class Expectations:
             raise ValueError("8- and 16-bar breaks require 64 steps")
         if type(self.banks) is not int or not 1 <= self.banks <= 16:
             raise ValueError("banks must be 1 to 16")
+        object.__setattr__(self, "allowed_locks", resolve_allowed_locks(self.allowed_locks))
 
     @property
     def milestone(self) -> bool:
@@ -285,31 +313,67 @@ def _flex_slot(data: bytes, part: int, track: int, where: str) -> int:
     return slots[0]
 
 
-def _check_locks(track: bytes, mask: int, where: str, slots: dict[int, str]) -> None:
-    """Require amp VOL and allow an optional Flex sample lock on each trig."""
+def _check_locks(
+    track: bytes,
+    mask: int,
+    where: str,
+    slots: dict[int, str],
+    allowed: frozenset[int] = DEFAULT_ALLOWED_LOCKS,
+    observed: set[int] | None = None,
+) -> None:
+    """Validate step p-lock records via the ``lockspec`` registry.
+
+    With default ``allowed`` (:data:`DEFAULT_ALLOWED_LOCKS`, indices 15 and 31),
+    every trig requires AMP VOL in 0–64, may carry a Flex sample lock in 1–128,
+    and rejects every other inferred or unknown lock byte.
+    """
 
     if any(track[17:33]):
         raise ValueError(f"{where} unexpected trigless or lock mask")
-    locks = track[98 : 98 + 64 * 32]
-    if not mask and locks == b"\xff" * (64 * 32):
+    unlocked_record = bytes((UNLOCKED_BYTE,)) * RECORD_STRIDE
+    locks = track[RECORD_BASE : RECORD_BASE + RECORD_STEPS * RECORD_STRIDE]
+    if not mask and locks == unlocked_record * RECORD_STEPS:
         return
-    for index in range(64):
-        record = locks[index * 32 : (index + 1) * 32]
-        step = f"{where} step {index + 1}"
-        if mask & (1 << index):
-            if record[15] == 255:
-                raise ValueError(f"{step} missing amp VOL lock on sample trig")
-            if record[15] > 64:
-                raise ValueError(f"{step} amp VOL lock {record[15]} outside 0–64")
-            if record[:15] + record[16:31] != b"\xff" * 30:
-                raise ValueError(f"{step} unexpected additional p-lock")
-            if record[31] != 255:
-                slot = record[31] + 1
-                if slot > 128:
-                    raise ValueError(f"{step} sample lock outside Flex slots 1–128")
-                if slots and slot not in slots:
-                    raise ValueError(f"{step} unassigned Flex slot {slot:03}")
-        elif record != b"\xff" * 32:
+    for step_index in range(RECORD_STEPS):
+        record = locks[step_index * RECORD_STRIDE : (step_index + 1) * RECORD_STRIDE]
+        step = f"{where} step {step_index + 1}"
+        if mask & (1 << step_index):
+            if AMP_VOL_INDEX in allowed:
+                vol = record[AMP_VOL_INDEX]
+                if vol == UNLOCKED_BYTE:
+                    raise ValueError(f"{step} missing amp VOL lock on sample trig")
+                if vol > 64:
+                    raise ValueError(f"{step} amp VOL lock {vol} outside 0–64")
+                if observed is not None:
+                    observed.add(AMP_VOL_INDEX)
+            for spec in LOCK_SPECS:
+                idx = spec.index
+                if idx == AMP_VOL_INDEX and AMP_VOL_INDEX in allowed:
+                    continue
+                raw = record[idx]
+                if raw == UNLOCKED_BYTE:
+                    continue
+                if idx not in allowed:
+                    entry = LOCK_ENTRIES_BY_INDEX[idx]
+                    qualifier = ", preview-only" if entry.preview_only else ""
+                    raise ValueError(
+                        f"{step} unexpected additional p-lock at index {idx} "
+                        f"({entry.key}, {spec.status.value}{qualifier})"
+                    )
+                if idx == SAMPLE_LOCK_INDEX:
+                    slot = raw + 1
+                    if slot > 128:
+                        raise ValueError(f"{step} sample lock outside Flex slots 1–128")
+                    if slots and slot not in slots:
+                        raise ValueError(f"{step} unassigned Flex slot {slot:03}")
+                elif raw > 127:
+                    entry = LOCK_ENTRIES_BY_INDEX[idx]
+                    raise ValueError(
+                        f"{step} p-lock at index {idx} ({entry.key}) value {raw} outside 0–127"
+                    )
+                if observed is not None:
+                    observed.add(idx)
+        elif record != unlocked_record:
             raise ValueError(f"{step} p-lock without a sample trig")
 
 
@@ -371,8 +435,15 @@ def _pattern(
                 report.trigs.append(
                     _Track(index + 1, track + 1, slot, mask, bank=bank_letter)
                 )
-        if expect.generated:
-            _check_locks(pattern[audio : audio + 2_338], mask, where, report.slots)
+        if expect.generated or expect.allowed_locks != DEFAULT_ALLOWED_LOCKS:
+            _check_locks(
+                pattern[audio : audio + 2_338],
+                mask,
+                where,
+                report.slots,
+                expect.allowed_locks,
+                report.observed_locks,
+            )
     if active and not {0, 1, 2} <= sounding:
         raise ValueError(f"{label} needs kick, snare and hat trigs")
 
@@ -653,6 +724,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="the set is a custom bank, so one pattern need not be the milestone break",
     )
+    parser.add_argument(
+        "--allow-locks",
+        default=None,
+        help="comma-separated lock keys, statuses, or indices (default: vol,sample_lock)",
+    )
     args = parser.parse_args(argv)
     if args.snapshot:
         if args.parent_listing_before or args.parent_listing_after:
@@ -671,10 +747,25 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("expected 1–16 patterns, 1–16 banks, 1–64 steps and 30–300 BPM")
     try:
-        expect = Expectations(
-            args.patterns, args.steps, args.bpm, args.bars, args.banks, custom=args.custom
+        allowed = (
+            DEFAULT_ALLOWED_LOCKS
+            if args.allow_locks is None
+            else [
+                int(tok) if tok.isdigit() else tok
+                for tok in (part.strip() for part in args.allow_locks.split(","))
+                if tok
+            ]
         )
-    except ValueError as exc:
+        expect = Expectations(
+            args.patterns,
+            args.steps,
+            args.bpm,
+            args.bars,
+            args.banks,
+            custom=args.custom,
+            allowed_locks=allowed,
+        )
+    except (TypeError, ValueError) as exc:
         parser.error(str(exc))
     report = check_set(
         args.folder,

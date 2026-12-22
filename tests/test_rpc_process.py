@@ -36,6 +36,8 @@ LEGACY_METHODS = {
     "pattern.render",
     "generate.bank",
     "locks.registry",
+    "export.project",
+    "preflight.run",
     "kit.layout",
     "kit.chain_preview",
     "rating.pair",

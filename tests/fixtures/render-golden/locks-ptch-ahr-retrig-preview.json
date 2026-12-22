@@ -1,0 +1,210 @@
+{
+  "description": "Preview-only lock approximations (#107 F4-F): synthetic 16-step pattern exercising inferred PTCH, AHR (atk/hold/rel) and retrig (rtrg/rtim) locks on the bright-clean synthetic kit.",
+  "expected": {
+    "bit_depth": 24,
+    "channels": 2,
+    "frames": 160357,
+    "peak": 0.93183,
+    "peak_tolerance": 0.0005,
+    "render_version": 1,
+    "rms": 0.190632,
+    "rms_tolerance": 0.0005,
+    "sample_rate": 44100,
+    "sha256": "77119ad567395ed4581dd1c0fcf1e412d8ae95d1d846b167733d7f99363fbc80"
+  },
+  "name": "locks-ptch-ahr-retrig-preview",
+  "request": {
+    "kit": {
+      "family": "bright-clean",
+      "kind": "synthetic",
+      "seed": 1
+    },
+    "pattern": {
+      "bpm_hint": 140,
+      "groove": {
+        "intensity": null,
+        "pattern_index": null,
+        "seed": null,
+        "source": "none"
+      },
+      "id": "480de947cbd47a247847c7fcfd7081da6061ab2a654e1905cda8484af7b96043",
+      "length": 16,
+      "meta": {},
+      "provenance": {
+        "generator": "render-golden",
+        "parent_id": null,
+        "seed": null
+      },
+      "schema": "ghostbreak.pattern/1",
+      "style": "golden-locks-preview",
+      "tracks": [
+        {
+          "index": 0,
+          "name": "kick",
+          "steps": [
+            {
+              "locks": {
+                "ptch": 64
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 0,
+              "slice": null,
+              "step": 1,
+              "trig_count": 1,
+              "velocity": 120
+            },
+            {
+              "locks": {
+                "ptch": 76,
+                "rel": 28
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 1,
+              "slice": null,
+              "step": 5,
+              "trig_count": 1,
+              "velocity": 118
+            },
+            {
+              "locks": {
+                "atk": 18,
+                "hold": 12,
+                "ptch": 52,
+                "rel": 36
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 2,
+              "slice": null,
+              "step": 9,
+              "trig_count": 1,
+              "velocity": 115
+            },
+            {
+              "locks": {
+                "rtim": 59,
+                "rtrg": 2
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 3,
+              "slice": null,
+              "step": 13,
+              "trig_count": 1,
+              "velocity": 122
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "name": "snare",
+          "steps": [
+            {
+              "locks": {
+                "rel": 24
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 4,
+              "slice": null,
+              "step": 5,
+              "trig_count": 1,
+              "velocity": 116
+            },
+            {
+              "locks": {
+                "ptch": 70,
+                "rel": 20,
+                "rtim": 40,
+                "rtrg": 3
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 5,
+              "slice": null,
+              "step": 13,
+              "trig_count": 1,
+              "velocity": 110
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "name": "hat",
+          "steps": [
+            {
+              "locks": {
+                "rel": 16
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 6,
+              "slice": null,
+              "step": 1,
+              "trig_count": 1,
+              "velocity": 90
+            },
+            {
+              "locks": {
+                "ptch": 80,
+                "rel": 12
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 7,
+              "slice": null,
+              "step": 3,
+              "trig_count": 1,
+              "velocity": 84
+            },
+            {
+              "locks": {
+                "atk": 24,
+                "hold": 8,
+                "rel": 20
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 8,
+              "slice": null,
+              "step": 7,
+              "trig_count": 1,
+              "velocity": 88
+            },
+            {
+              "locks": {
+                "rtim": 40,
+                "rtrg": 2
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 9,
+              "slice": null,
+              "step": 11,
+              "trig_count": 1,
+              "velocity": 92
+            },
+            {
+              "locks": {
+                "ptch": 58,
+                "rel": 18
+              },
+              "micro_ticks": 0,
+              "sample_lock": null,
+              "seq": 10,
+              "slice": null,
+              "step": 15,
+              "trig_count": 1,
+              "velocity": 86
+            }
+          ]
+        }
+      ]
+    },
+    "scale": "1X",
+    "tempo": 140
+  },
+  "schema": "ghostbreak.render-golden/1"
+}
