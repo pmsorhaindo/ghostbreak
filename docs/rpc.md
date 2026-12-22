@@ -36,8 +36,9 @@ four application codes from the JSON-RPC server range, listed under
   plays them.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
-  Path-like strings (the `audition.ratings.is_path_like` rule that
-  `_reject_path_like` uses) are redacted, tracebacks and exception messages are
+  Path-like strings and audio filenames (`audition.ratings.is_private_name`)
+  are redacted, also in ids: the log shows `<redacted>` while the response keeps
+  the id it was sent. Tracebacks and exception messages are
   never logged, and result paths are never logged. Stray `print` calls from
   libraries go to stderr, not the protocol stream.
 
@@ -564,9 +565,9 @@ genre's keys from `kits.genres`, or `null` for the parent genre.
 | `kits.sources.list` | `ghostbreak.samples.sources.load_sources` | none | `roots` (`id`, `path`, `label`, `enabled`, `available`) and `suggested` library folders found on this machine |
 | `kits.sources.set` | `ghostbreak.samples.sources.save_sources` | `roots`: absolute paths, or `{path, label?, enabled?}`. Replaces the whole list | as `kits.sources.list` |
 | `kits.sources.scan` | `ghostbreak.samples.sources.scan_sources` | optional `limit` (1 to 5000, default 500) new files to measure | `one_shots` per class, `one_shot_total`, `rejected` per reason, `measured`, `reused`, `remaining`, `complete`, `roots` |
-| `kits.generate` | `ghostbreak.kits.store.generate_kits` | `genre`, optional `subgenre`, `seed` (0), `count` (1 to 8), `name`, `tempo` | `requested`, `count`, `kits` (details plus `existing`), `relaxed_gates` |
+| `kits.generate` | `ghostbreak.kits.store.generate_kits` | `genre`, optional `subgenre`, `seed` (0), `count` (1 to 8), `name`, `tempo` | `requested`, `count`, `kits` (details plus `existing` and `repaired`), `relaxed_gates` |
 | `kits.list` | `ghostbreak.kits.store.list_kits` | optional `genre`, `subgenre`, `limit` (100), `offset` | `total`, `kits` (summaries, newest first), `unreadable` ids |
-| `kits.get` | `ghostbreak.kits.store.get_kit` | `kit_id` | details plus `damaged_roles` |
+| `kits.get` | `ghostbreak.kits.store.get_kit` | `kit_id` | details plus `damaged_roles`, whose sample `path` is `null` |
 | `kits.delete` | `ghostbreak.kits.store.delete_kit` | `kit_id` | `deleted`, `kit_id` |
 | `kits.evaluate` | `ghostbreak.kits.evaluate.evaluate_kit` | `kit_id`, optional `genre`, `subgenre` (default the kit's own), `compare` (`none`, `genre`, `all`; default `genre`) | `evaluation`, `preference`, `comparison` (best first) |
 | `kits.rate` | `ghostbreak.kits.evaluate.rate_kit` | `kit_id`, `stars` (1 to 5) or `thumbs` (`up`, `down`), and/or `against` (another kit id) with `outcome` (`this`, `other`, `tie`); optional `genre`, `subgenre`, `context` (`pattern_id`, `pattern_seed`, `tempo`) | the recorded rating |
@@ -583,7 +584,8 @@ with a modest `limit` until `complete`. `kits.delete` cannot be undone.
 
 Errors: `-32602` for bad params, an empty library or a role with no usable
 one-shots; `-32004` when app-data cannot be read or written, or a source sample
-changed since the scan; `-32005` when no stored kit has the id.
+changed since the scan, or a symlink stands where a stored folder should be;
+`-32005` when no stored kit has the id.
 
 ## Golden fixtures
 

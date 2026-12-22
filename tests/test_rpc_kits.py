@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import subprocess
@@ -16,6 +17,7 @@ from ghostbreak.kits.manifest import CORE_ROLES
 from ghostbreak.project import bank, kitbanks, samplelocks
 from ghostbreak.rpc import METHODS, RpcServer
 from ghostbreak.rpc.errors import INVALID_PARAMS, KIT_NOT_FOUND, STORE_ERROR
+from ghostbreak.rpc.server import configure_logging
 from ghostbreak.samples import sources
 from ghostbreak.samples.sources import SampleSource
 from kit_library import snapshot, write_library
@@ -158,7 +160,7 @@ class TestKits:
         library.rename(tmp_path / "unplugged")
         got = _ok(server, "kits.get", {"kit_id": made["kit_id"]})
         assert got["damaged_roles"] == []
-        assert {k: v for k, v in made.items() if k != "existing"} == {
+        assert {k: v for k, v in made.items() if k not in ("existing", "repaired")} == {
             k: v for k, v in got.items() if k != "damaged_roles"
         }
         assert _ok(server, "kits.delete", {"kit_id": made["kit_id"]})["deleted"] is True
@@ -290,6 +292,108 @@ class TestKits:
         error = _error(blocked, "kits.sources.set", {"roots": [str(library)]})
         assert error["code"] == STORE_ERROR
         assert str(tmp_path) not in json.dumps(error)
+
+
+class TestDamage:
+    def test_damaged_copies(self, server: RpcServer, library: Path, tmp_path: Path) -> None:
+        made = _generate(server)
+        assert made["repaired"] is False
+        kick = Path(made["samples"]["kick"]["path"])
+        kick.rename(tmp_path / "copy.wav")
+        kick.symlink_to(tmp_path / "copy.wav")
+        got = _ok(server, "kits.get", {"kit_id": made["kit_id"]})
+        assert got["damaged_roles"] == ["kick"]
+        assert got["samples"]["kick"]["path"] is None
+        assert got["samples"]["hat"]["path"] == made["samples"]["hat"]["path"]
+        again = _generate(server)
+        assert (again["existing"], again["repaired"]) == (True, True)
+        assert again["samples"] == made["samples"]
+        assert kick.is_file() and not kick.is_symlink()
+
+    def test_linked_store_is_an_error_without_a_path(
+        self, server: RpcServer, library: Path, tmp_path: Path
+    ) -> None:
+        made = _generate(server)
+        (tmp_path / "app" / "kits").rename(tmp_path / "outside")
+        (tmp_path / "app" / "kits").symlink_to(tmp_path / "outside")
+        before = snapshot(tmp_path / "outside")
+        for method, params in (
+            ("kits.delete", {"kit_id": made["kit_id"]}),
+            ("kits.generate", {"genre": "house"}),
+            ("kits.list", {}),
+        ):
+            error = _error(server, method, params)
+            assert error["code"] == STORE_ERROR
+            assert "symlink" in error["data"]["detail"]
+            assert str(tmp_path) not in json.dumps(error)
+        assert snapshot(tmp_path / "outside") == before
+
+    def test_damaged_kit_does_not_hide_the_others(self, server: RpcServer, library: Path) -> None:
+        bad, good = _generate(server), _ok(server, "kits.generate", {"genre": "house"})["kits"][0]
+        path = Path(bad["folder"]) / "kit.json"
+        document = json.loads(path.read_text())
+        for change in ({"evaluation": {}}, {"samples": {**document["samples"], "kick": None}}):
+            path.write_text(json.dumps({**document, **change}))
+            listed = _ok(server, "kits.list")
+            assert [kit["kit_id"] for kit in listed["kits"]] == [good["kit_id"]]
+            assert listed["unreadable"] == [bad["kit_id"]]
+            assert _error(server, "kits.get", {"kit_id": bad["kit_id"]})["code"] == INVALID_PARAMS
+
+    def test_malformed_ratings_do_not_disable_the_library(
+        self, server: RpcServer, library: Path, tmp_path: Path
+    ) -> None:
+        made = _generate(server)
+        _ok(server, "kits.rate", {"kit_id": made["kit_id"], "stars": 4})
+        log = tmp_path / "app" / "kit-learning" / "ratings.jsonl"
+        good = json.loads(log.read_text())
+        missing = {key: value for key, value in good.items() if key != "subgenre"}
+        gone = {**good, "kit_id": "0" * 64, "fit_score": float("nan")}
+        with log.open("a") as handle:
+            for record in ({**good, "genre": []}, missing, gone):
+                handle.write(json.dumps(record) + "\n")
+        assert _ok(server, "kits.list")["kits"][0]["rating"]["stars"] == 4
+        learned = _ok(server, "kits.learn")
+        assert (learned["ratings_total"], learned["corrupt_count"]) == (1, 3)
+        assert learned["progress"]["dnb"][0]["kits"] == 1
+        assert _ok(server, "kits.list")["total"] == 1
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_cross_genre_progress(self, server: RpcServer, library: Path, deleted: bool) -> None:
+        made = _ok(server, "kits.generate", {"genre": "house"})["kits"][0]
+        _ok(server, "kits.rate", {"kit_id": made["kit_id"], "stars": 5, "genre": "dnb"})
+        if deleted:
+            _ok(server, "kits.delete", {"kit_id": made["kit_id"]})
+        result = _ok(server, "kits.learn")
+        assert [item["genre"] for item in result["updated"]] == ["dnb"]
+        (entry,) = result["progress"].pop("house")
+        assert result["progress"] == {}
+        assert (entry["kits"], entry["mean_fit"], entry["rated"]) == (1, made["score"], 0)
+
+
+@pytest.mark.parametrize("name", ["synthetic.aiff", "Synthetic Kick 01.WAV", "Hit.AiF"])
+def test_audio_filenames_stay_out_of_logs_and_ratings(
+    server: RpcServer, library: Path, tmp_path: Path, name: str
+) -> None:
+    stream = io.StringIO()
+    logger = logging.getLogger("ghostbreak.rpc")
+    saved = logger.handlers[:], logger.level, logger.propagate
+    configure_logging(stream)
+    try:
+        response = _call(server, _request("kits.list", {}, name))
+        assert response["id"] == name  # the reply must still match its request
+        assert _call(server, _request("kits.get", {"kit_id": "x"}, name))["id"] == name
+        assert _call(server, _request("kits.nothing", {}, name))["id"] == name
+        made = _generate(server)
+        rating = {"kit_id": made["kit_id"], "stars": 3}
+        _ok(server, "kits.rate", rating)
+        error = _error(server, "kits.rate", {**rating, "context": {"pattern_id": name}})
+        assert error["code"] == INVALID_PARAMS and name not in json.dumps(error)
+    finally:
+        logger.handlers[:], logger.level, logger.propagate = saved
+    assert name not in stream.getvalue()
+    assert stream.getvalue().count("<redacted>") == 3
+    log = (tmp_path / "app" / "kit-learning" / "ratings.jsonl").read_text()
+    assert name not in log and len(log.splitlines()) == 1
 
 
 def test_writes_only_kit_files_in_app_data(

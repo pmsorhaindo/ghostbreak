@@ -30,8 +30,13 @@ from typing import Any
 
 import numpy as np
 
-from ghostbreak.appdata import read_json, resolve_app_data, write_json
-from ghostbreak.audition.ratings import is_path_like
+from ghostbreak.appdata import (
+    is_finite_number,
+    open_folder,
+    parse_json,
+    resolve_app_data,
+)
+from ghostbreak.audition.ratings import is_private_name
 from ghostbreak.kits.manifest import ALL_ROLES, CORE_ROLES, role_class
 from ghostbreak.kits.preferences import (
     FEATURE_SCHEMA_VERSION,
@@ -281,14 +286,25 @@ NEUTRAL_STARS = 3
 THUMBS = {"up": 4, "down": 2}
 OUTCOMES = {"this": 1, "other": -1, "tie": 0}
 _CONTEXT_KEYS = frozenset({"pattern_id", "pattern_seed", "tempo"})
+_RECORD_KEYS = frozenset(
+    {
+        "timestamp", "genre", "subgenre", "kit_id", "stars", "thumbs", "features", "pair",
+        "context", "generated_genre", "generated_subgenre", "fit_score", "revision",
+    }
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
 class RatedKit:
-    """What a rating needs to know about a kit."""
+    """What a rating needs to know about a kit.
+
+    ``generated_for``, ``fit_score`` and ``revision`` describe how the kit was
+    made. The genre it is rated for can be another one.
+    """
 
     kit_id: str
     rows: Rows
+    generated_for: GenreTarget
     fit_score: float
     revision: int = 0
 
@@ -337,6 +353,9 @@ def rate_kit(
         "kit_id": kit.kit_id,
         "stars": stars,
         "thumbs": thumbs,
+        # How the kit was made, which need not match the rated target above.
+        "generated_genre": kit.generated_for.genre,
+        "generated_subgenre": kit.generated_for.subgenre,
         "fit_score": kit.fit_score,
         "revision": kit.revision,
         "features": feature_vector(kit.rows),
@@ -349,16 +368,18 @@ def rate_kit(
         },
         "context": _check_context(context),
     }
-    _append(_learning_folder(app_data) / RATINGS_FILE, record)
+    line = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    with open_folder(resolve_app_data(app_data), LEARNING_FOLDER, create=True) as folder:
+        folder.append_line(RATINGS_FILE, line)
     return record
 
 
 def scan_ratings(app_data: str | Path | None = None) -> tuple[list[dict[str, Any]], int]:
     """Readable rating records in order, and how many lines were unreadable."""
 
-    path = _learning_folder(app_data) / RATINGS_FILE
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        with open_folder(resolve_app_data(app_data), LEARNING_FOLDER) as folder:
+            lines = folder.read(RATINGS_FILE).decode("utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         return [], 0
     records: list[dict[str, Any]] = []
@@ -367,7 +388,7 @@ def scan_ratings(app_data: str | Path | None = None) -> tuple[list[dict[str, Any
         if not line.strip():
             continue
         try:
-            record = json.loads(line)
+            record = parse_json(line)
         except ValueError:
             record = None
         if _valid_record(record):
@@ -407,75 +428,77 @@ def _check_context(context: Mapping[str, Any] | None) -> dict[str, Any]:
         raise ValueError(f"context may only have {sorted(_CONTEXT_KEYS)}")
     for name, value in context.items():
         if name == "pattern_id":
-            valid = isinstance(value, str) and 0 < len(value) <= 128 and not is_path_like(value)
+            valid = (
+                isinstance(value, str)
+                and 0 < len(value) <= 128
+                and not is_private_name(value)
+            )
         elif name == "pattern_seed":
             valid = isinstance(value, int) and not isinstance(value, bool)
         else:
-            valid = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and math.isfinite(value)
-                and value > 0
-            )
+            valid = is_finite_number(value) and value > 0
         if not valid:
             raise ValueError(f"context.{name} is not valid")
     return dict(context)
 
 
-def _append(path: Path, record: Mapping[str, Any]) -> None:
-    if path.is_symlink():
-        raise ValueError("refusing to write ratings through a symlink")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    with path.open("a+b") as handle:
-        # A write cut short leaves no newline; do not glue this record to it.
-        if handle.seek(0, 2):
-            handle.seek(-1, 2)
-            if handle.read(1) != b"\n":
-                line = "\n" + line
-        handle.write(line.encode("utf-8") + b"\n")
-
-
 def _valid_record(record: Any) -> bool:
+    """True for a complete record. Any other JSON value is false, never an error."""
+
     if (
         not isinstance(record, dict)
         or record.get("schema") != RATING_SCHEMA
         or record.get("version") != SCHEMA_VERSION
         or record.get("feature_schema_version") != FEATURE_SCHEMA_VERSION
-        or not isinstance(record.get("kit_id"), str)
-        or not {"stars", "thumbs", "pair", "timestamp", "fit_score", "revision"} <= set(record)
-        or not _valid_vector(record.get("features"))
-        or record["stars"] not in (None, *STARS)
-        or record["thumbs"] not in (None, *THUMBS)
-        or not isinstance(record["fit_score"], (int, float))
-        or not isinstance(record["revision"], int)
+        or not _RECORD_KEYS <= set(record)
+        or not isinstance(record["kit_id"], str)
+        or not isinstance(record["timestamp"], str)
+        or not isinstance(record["context"], dict)
+        or not _valid_target(record["genre"], record["subgenre"])
+        or not _valid_target(record["generated_genre"], record["generated_subgenre"])
+        or not _valid_vector(record["features"])
+        or not is_score(record["fit_score"])
+        or not is_revision(record["revision"])
     ):
         return False
-    genre, subgenre = record.get("genre"), record.get("subgenre")
-    if genre not in SUBGENRES or subgenre not in (None, *SUBGENRES[genre]):
+    stars, thumbs, pair = record["stars"], record["thumbs"], record["pair"]
+    if stars is not None and (type(stars) is not int or stars not in STARS):
         return False
-    pair = record["pair"]
-    return pair is None or (
-        isinstance(pair, dict)
+    if thumbs is not None and (not isinstance(thumbs, str) or thumbs not in THUMBS):
+        return False
+    if pair is None:
+        return (stars is None) != (thumbs is None)
+    return (
+        (stars is None or thumbs is None)
+        and isinstance(pair, dict)
         and isinstance(pair.get("kit_id"), str)
-        and pair.get("outcome") in OUTCOMES
+        and isinstance(pair.get("outcome"), str)
+        and pair["outcome"] in OUTCOMES
         and _valid_vector(pair.get("features"))
     )
+
+
+def _valid_target(genre: Any, subgenre: Any) -> bool:
+    return (
+        isinstance(genre, str)
+        and genre in SUBGENRES
+        and (subgenre is None or (isinstance(subgenre, str) and subgenre in SUBGENRES[genre]))
+    )
+
+
+def is_score(value: Any) -> bool:
+    return is_finite_number(value) and 0 <= value <= 100
+
+
+def is_revision(value: Any) -> bool:
+    return type(value) is int and value >= 0
 
 
 def _valid_vector(value: Any) -> bool:
     return (
         isinstance(value, list)
         and len(value) == kit_space().dim
-        and all(
-            item is None
-            or (
-                isinstance(item, (int, float))
-                and not isinstance(item, bool)
-                and math.isfinite(item)
-            )
-            for item in value
-        )
+        and all(item is None or is_finite_number(item) for item in value)
     )
 
 
@@ -483,10 +506,6 @@ def _stars(record: Mapping[str, Any]) -> int | None:
     if record["stars"] is not None:
         return record["stars"]
     return None if record["thumbs"] is None else THUMBS[record["thumbs"]]
-
-
-def _learning_folder(app_data: str | Path | None) -> Path:
-    return resolve_app_data(app_data) / LEARNING_FOLDER
 
 
 # ---------------------------------------------------------------------------
@@ -597,18 +616,17 @@ def learn_genre(
     )
     if changed:
         revision = 1 if previous is None else previous["revision"] + 1
-        write_json(
-            _weights_path(app_data, genre),
-            {
-                "schema": WEIGHTS_SCHEMA,
-                "version": SCHEMA_VERSION,
-                "genre": genre,
-                "revision": revision,
-                "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "scales": scales.tolist(),
-                "fits": fits,
-            },
-        )
+        document = {
+            "schema": WEIGHTS_SCHEMA,
+            "version": SCHEMA_VERSION,
+            "genre": genre,
+            "revision": revision,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "scales": scales.tolist(),
+            "fits": fits,
+        }
+        with open_folder(resolve_app_data(app_data), LEARNING_FOLDER, create=True) as folder:
+            folder.write_json(_weights_file(genre), document)
     else:
         revision = previous["revision"]
     return {
@@ -634,6 +652,9 @@ def score_progress(
 ) -> dict[str, list[dict[str, Any]]]:
     """Per genre, mean fit and rating of the kits made at each learning revision.
 
+    A kit counts under the genre it was generated for, with the fit it had
+    there. Stars given to it for another genre teach that genre, but say
+    nothing about how well this one generates, so they are left out here.
     ``kits`` are stored kits as ``{kit_id, genre, revision, fit_score}``; rated
     kits that have since been deleted are still counted from their ratings.
     Revision 0 is folklore only.
@@ -642,10 +663,11 @@ def score_progress(
     known: dict[tuple[str, str], dict[str, Any]] = {}
     for record in records:
         entry = known.setdefault(
-            (record["genre"], record["kit_id"]),
+            (record["generated_genre"], record["kit_id"]),
             {"revision": record["revision"], "fit": record["fit_score"], "stars": None},
         )
-        if (stars := _stars(record)) is not None:
+        stars = _stars(record)
+        if stars is not None and record["genre"] == record["generated_genre"]:
             entry["stars"] = stars
     for kit in kits:
         entry = known.setdefault((kit["genre"], kit["kit_id"]), {"stars": None})
@@ -782,26 +804,29 @@ def _top_weights(weights: Mapping[str, float], count: int = 5) -> list[dict[str,
     return [{"feature": key, "weight": value} for key, value in ranked[:count] if value]
 
 
-def _weights_path(app_data: str | Path | None, genre: str) -> Path:
-    return _learning_folder(app_data) / f"weights-{genre}.json"
+def _weights_file(genre: str) -> str:
+    return f"weights-{genre}.json"
 
 
 def _load_state(app_data: str | Path | None, genre: str) -> dict[str, Any] | None:
-    path = _weights_path(app_data, genre)
-    state = read_json(path)
-    if state is None:
+    name = _weights_file(genre)
+    try:
+        with open_folder(resolve_app_data(app_data), LEARNING_FOLDER) as folder:
+            state = parse_json(folder.read(name))
+    except FileNotFoundError:
         return None
     if (
         not isinstance(state, dict)
         or state.get("schema") != WEIGHTS_SCHEMA
         or state.get("version") != SCHEMA_VERSION
-        or not isinstance(state.get("revision"), int)
+        or not is_revision(state.get("revision"))
         or not isinstance(state.get("fits"), dict)
         or "" not in state["fits"]
         or not isinstance(state.get("scales"), list)
         or len(state["scales"]) != kit_space().dim
+        or not all(is_finite_number(scale) and scale > 0 for scale in state["scales"])
     ):
-        raise ValueError(f"{path.name} is not a kit weights document")
+        raise ValueError(f"{name} is not a kit weights document")
     return state
 
 
@@ -812,6 +837,8 @@ __all__ = [
     "compare_genres",
     "evaluate_kit",
     "feature_vector",
+    "is_revision",
+    "is_score",
     "latest_ratings",
     "learn_genre",
     "load_preference",

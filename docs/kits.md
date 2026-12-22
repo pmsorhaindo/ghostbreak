@@ -241,12 +241,23 @@ kits/<kit-id>/samples/      its own copies of the one-shots
 kit-learning/               ratings.jsonl and weights-<genre>.json
 ```
 
+Everything written here is owner-only (folders `0700`, files `0600`). `kits/`
+and `kit-learning/` are opened without following symlinks, and writes and
+deletes are relative to the open folder, so a link in their place is an error
+and cannot redirect them. This needs macOS or Linux.
+
 ### Sample sources
 
 `ghostbreak.samples.sources` scans configured roots **read-only**.
 `discover_sources()` suggests common library folders that exist (Splice,
 Loopcloud, Loopmasters, Native Instruments and the `* Library` folders in the
 macOS shared user folder), but nothing is scanned until it is configured.
+
+A root may be a symlink, but not one that leads to `/` or into app-data. That
+is checked when it is configured and again before each scan and generation,
+because an offline root can come back as something else. Links below a root are
+never followed: files are measured and copied through folders opened one by one
+from the root, so a file or folder swapped for a link after the scan is refused.
 
 A file is kept when it is a WAV or AIFF whose name or nearest telling folder
 does not say loop or stem, whose name or folder gives a drum class, and which
@@ -269,6 +280,12 @@ importer converts once when a kit goes into a project. `kit.json` embeds the
 kit manifest with paths inside the kit folder, so a stored kit loads, evaluates
 and plays with its library offline. The folder name is that manifest's
 `kit_id`; the same request on the same library returns the existing kit.
+If a copy in that kit is missing, changed or a symlink, the samples are copied
+again from the library, `kit.json` is kept, and the kit is listed in `repaired`.
+
+`StoredKit.damaged_roles()` names the roles without an intact copy of their
+own. `list_kits` checks each `kit.json` in full and reports a damaged one as
+unreadable, without hiding the others.
 
 Before the beam search, each role is cut to a shortlist of up to 32 candidates
 ranked by fit plus seeded noise. That bounds the cost on large libraries and
@@ -298,6 +315,11 @@ Percentiles are relative to the user's own library. A score says how well a kit
 fits **given what is available**, not how it would compare with a record, and it
 can move when the library changes.
 
+Calibration anchors can tie, for example when a role has one sample. Tied
+anchors count as one at the percentile nearest 50, so the library median is
+always the 50th percentile. When all three tie there is nothing to measure
+against and every value is a neutral 50. Generation uses the same rule.
+
 ## Learning from kit ratings (#148)
 
 `rate_kit` stores stars (1–5), thumbs or an A/B outcome with the kits'
@@ -316,6 +338,10 @@ style fit: ratings tilt the choice but do not override the genre. Only the four
 core roles are learned from; variants are not.
 
 Kits record the learning revision they were made with, and `score_progress`
-reports mean fit and stars per revision. These files are separate from
+reports mean fit and stars per revision. A rating also records the genre its
+kit was generated for: a House kit rated for DnB teaches DnB, but counts in
+House's progress, without those stars. Malformed ratings are skipped and
+counted in `corrupt_count`. A rating's `pattern_id` may not be a path or an
+audio filename. These files are separate from
 `data/private/kit-weights.json`, which app-data generation does not read. The
 [#36](#privacy-and-36) rule applies: keep them private.

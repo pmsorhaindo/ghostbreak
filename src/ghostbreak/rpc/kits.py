@@ -9,10 +9,11 @@ here reaches a ``.ot``, bank, marker or p-lock writer.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import wraps
 from typing import TYPE_CHECKING, Any
 
+from ghostbreak.appdata import UnsafePath
 from ghostbreak.kits import evaluate, store
 from ghostbreak.kits.subgenres import GENRES, GenreTarget, all_targets, genre_tree, resolve_target
 from ghostbreak.rpc import params as p
@@ -38,7 +39,7 @@ def _store_errors(handler: _Handler) -> _Handler:
             return handler(params, ctx)
         except store.KitNotFound as exc:
             raise RpcError(KIT_NOT_FOUND, data={"detail": str(exc)}) from None
-        except store.StaleLibrary as exc:
+        except (store.StaleLibrary, UnsafePath) as exc:
             raise RpcError(STORE_ERROR, data={"detail": str(exc)}) from None
         except OSError:
             raise RpcError(
@@ -118,7 +119,11 @@ def kits_generate(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
         "requested": result.requested,
         "count": len(result.kits),
         "kits": [
-            {**_detail(kit, ratings), "existing": kit.id in result.existing}
+            {
+                **_detail(kit, ratings),
+                "existing": kit.id in result.existing,
+                "repaired": kit.id in result.repaired,
+            }
             for kit in result.kits
         ],
         "relaxed_gates": dict(result.relaxed_gates),
@@ -153,7 +158,8 @@ def kits_list(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
 def kits_get(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
     p.take(params, {"kit_id"}, set())
     kit = store.get_kit(ctx.app_data, params["kit_id"])
-    return {**_detail(kit, _ratings(ctx)), "damaged_roles": kit.damaged_roles()}
+    damaged = kit.damaged_roles()
+    return {**_detail(kit, _ratings(ctx), damaged), "damaged_roles": damaged}
 
 
 @_store_errors
@@ -297,7 +303,11 @@ def _summary(kit: store.StoredKit, ratings: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
-def _detail(kit: store.StoredKit, ratings: Mapping[str, Any]) -> dict[str, Any]:
+def _detail(
+    kit: store.StoredKit, ratings: Mapping[str, Any], damaged: Collection[str] = ()
+) -> dict[str, Any]:
+    """Everything about a kit. A damaged role gets no path: it must not be played."""
+
     paths = kit.sample_paths()
     return {
         **_summary(kit, ratings),
@@ -306,7 +316,7 @@ def _detail(kit: store.StoredKit, ratings: Mapping[str, Any]) -> dict[str, Any]:
             role: {
                 **{name: value for name, value in sample.items() if name != "descriptors"},
                 "relative_path": sample["path"],
-                "path": str(paths[role]),
+                "path": None if role in damaged else str(paths[role]),
             }
             for role, sample in kit.document["samples"].items()
         },

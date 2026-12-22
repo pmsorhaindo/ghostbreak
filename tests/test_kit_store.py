@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from ghostbreak.appdata import default_app_data, resolve_app_data, write_json
-from ghostbreak.kits import build_kits, kit_id, load_preset, load_presets, solve, store
+from ghostbreak.appdata import (
+    Folder,
+    UnsafePath,
+    default_app_data,
+    open_folder,
+    resolve_app_data,
+    write_json,
+)
+from ghostbreak.kits import build_kits, kit_id, load_preset, load_presets, solve
 from ghostbreak.kits.manifest import CORE_ROLES
 from ghostbreak.kits.presets import STYLES
 from ghostbreak.kits.store import (
@@ -148,6 +156,54 @@ class TestAppData:
             write_json(link, {})
         assert json.loads(path.read_text()) == {"a": 1}
 
+    def test_folder_stays_inside(self, tmp_path) -> None:
+        outside = tmp_path / "outside"
+        (outside / "sub").mkdir(parents=True)
+        (outside / "file").write_text("keep")
+        base = tmp_path / "base"
+        base.mkdir()
+        (base / "link").symlink_to(outside)
+        (base / "file").symlink_to(outside / "file")
+        os.mkfifo(base / "pipe")
+        before = snapshot(outside)
+        with pytest.raises(UnsafePath):
+            open_folder(base, "link", "sub")
+        with pytest.raises(UnsafePath):
+            open_folder(base, "link", create=True)
+        with open_folder(base) as folder:
+            for name in ("", ".", "..", "a/b", "/etc", "link/file"):
+                with pytest.raises(UnsafePath):
+                    folder.read(name)
+            for name in ("file", "link", "pipe"):  # a FIFO must not block either
+                with pytest.raises(UnsafePath):
+                    folder.read(name)
+            with pytest.raises(UnsafePath):
+                folder.append_line("file", "x")
+            with pytest.raises(OSError):
+                folder.write_new("file", b"x")
+            with pytest.raises(OSError):
+                folder.remove_tree("link")
+        assert snapshot(outside) == before
+
+    def test_folder_is_held_open(self, tmp_path) -> None:
+        """Swapping the path for a link after opening does not redirect writes."""
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        with open_folder(tmp_path, "store", create=True) as folder:
+            (tmp_path / "store").rename(tmp_path / "moved")
+            (tmp_path / "store").symlink_to(outside)
+            folder.write_json("a.json", {})
+        assert list(outside.iterdir()) == []
+        assert (tmp_path / "moved" / "a.json").is_file()
+
+    def test_read_limit(self, tmp_path) -> None:
+        (tmp_path / "a").write_bytes(b"12345")
+        with open_folder(tmp_path) as folder:
+            assert folder.read("a", 5) == b"12345"
+            with pytest.raises(UnsafePath, match="larger"):
+                folder.read("a", 4)
+
 
 class TestSourceConfig:
     def test_discovery_reports_only_existing_folders(self, tmp_path) -> None:
@@ -194,6 +250,25 @@ class TestSourceConfig:
             with pytest.raises(ValueError):
                 save_sources(roots, app)
         assert not app.exists()
+
+    def test_alias_of_a_forbidden_root_is_rejected(self, tmp_path) -> None:
+        app = tmp_path / "app"
+        app.mkdir()
+        (tmp_path / "everything").symlink_to("/")
+        (tmp_path / "chain").symlink_to(tmp_path / "everything")
+        (tmp_path / "own").symlink_to(app)
+        for name in ("everything", "chain", "own", "own/kits"):
+            with pytest.raises(ValueError, match="a sample root cannot be"):
+                save_sources([SampleSource(tmp_path / name, name)], app)
+        assert list(app.iterdir()) == []
+
+    def test_alias_of_an_ordinary_folder_works(self, tmp_path) -> None:
+        root = write_library(tmp_path / "library", 1)
+        (tmp_path / "alias").symlink_to(root)
+        app = tmp_path / "app"
+        save_sources([SampleSource(tmp_path / "alias", "A")], app)
+        assert scan_sources(app).measured == 12
+        assert generate_kits(app, "house").kits[0].damaged_roles() == []
 
     def test_corrupt_config_is_an_error(self, tmp_path) -> None:
         (tmp_path / sources.SOURCES_FILE).write_text('{"roots": []}')
@@ -330,6 +405,37 @@ class TestScan:
         assert scan_sources(app).measured == 0
         assert load_library(app)
 
+    @pytest.mark.parametrize("where", ["/", "app"])
+    def test_root_that_comes_back_as_an_alias_is_not_walked(
+        self, tmp_path, monkeypatch, where
+    ) -> None:
+        app, root, _ = scanned(tmp_path, 1)
+        late = tmp_path / "offline"
+        save_sources([SampleSource(root, "L"), SampleSource(late, "late")], app)
+        assert scan_sources(app).roots[1]["available"] is False
+        late.symlink_to("/" if where == "/" else app)
+        monkeypatch.setattr(
+            sources, "_audio_files", lambda *a, **k: pytest.fail("walked a forbidden root")
+        )
+        with pytest.raises(ValueError, match="a sample root cannot be"):
+            scan_sources(app)
+        with pytest.raises(ValueError, match="a sample root cannot be"):
+            load_library(app)
+
+    def test_file_linked_after_listing_is_not_measured(self, tmp_path, monkeypatch) -> None:
+        root, app = write_library(tmp_path / "library", 1), tmp_path / "app"
+        save_sources([SampleSource(root, "L")], app)
+        order = sources._interleave
+
+        def swap(pending):  # runs between the walk and the measuring
+            kick = next(root.rglob("kick_*.wav"))
+            kick.rename(tmp_path / "outside.wav")
+            kick.symlink_to(tmp_path / "outside.wav")
+            return order(pending)
+
+        monkeypatch.setattr(sources, "_interleave", swap)
+        assert scan_sources(app).rejected["unreadable"] == 1
+
     def test_needs_an_enabled_root(self, tmp_path) -> None:
         with pytest.raises(ValueError, match="no enabled"):
             scan_sources(tmp_path)
@@ -426,6 +532,49 @@ class TestGenerate:
         with pytest.raises(StaleLibrary, match="cannot be read"):
             generate_kits(app, "house")
         assert list((app / "kits").iterdir()) == []
+
+    @pytest.mark.parametrize("swap", ["file", "folder"])
+    def test_source_linked_outside_since_scan(self, tmp_path, swap) -> None:
+        """Identical bytes behind a link are still outside the configured root."""
+
+        app, root, _ = scanned(tmp_path, 2)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        for index, folder in enumerate(sorted(root.rglob("Kicks"))):
+            if swap == "folder":
+                folder.rename(outside / str(index))
+                folder.symlink_to(outside / str(index))
+                continue
+            for path in sorted(folder.iterdir()):
+                moved = outside / f"{index}-{path.name}"
+                path.rename(moved)
+                path.symlink_to(moved)
+        before = snapshot(outside)
+        with pytest.raises(StaleLibrary, match="cannot be read"):
+            generate_kits(app, "house")
+        assert list((app / "kits").iterdir()) == []
+        assert snapshot(outside) == before
+
+    def test_source_replaced_by_something_unreadable(self, tmp_path) -> None:
+        app, root, _ = scanned(tmp_path, 2)
+        for path in root.rglob("kick_*.wav"):
+            path.unlink()
+            os.mkfifo(path)  # would block a plain open
+        with pytest.raises(StaleLibrary, match="cannot be read"):
+            generate_kits(app, "house")
+        for path in root.rglob("kick_*.wav"):
+            path.unlink()
+            with path.open("wb") as handle:
+                handle.truncate(sources.MAX_ONE_SHOT_BYTES + 1)
+        with pytest.raises(StaleLibrary, match="cannot be read"):
+            generate_kits(app, "house")
+
+    @pytest.mark.parametrize("relative", ["../outside.wav", "a/../../outside.wav", "/etc/hosts", ""])
+    def test_source_paths_cannot_leave_the_root(self, tmp_path, relative) -> None:
+        (tmp_path / "root" / "a").mkdir(parents=True)
+        (tmp_path / "outside.wav").write_bytes(b"x")
+        with pytest.raises(UnsafePath):
+            sources.read_source(tmp_path / "root", relative, tmp_path / "app")
 
     @pytest.mark.parametrize(
         "options",
@@ -542,11 +691,177 @@ class TestStore:
         paths["hat"].unlink()
         assert made.damaged_roles() == ["hat", "kick"]
 
+    def test_linked_copies_are_damaged(self, kit, tmp_path) -> None:
+        app, _, made = kit
+        kick = made.sample_paths()["kick"]
+        kick.rename(tmp_path / "same-bytes.wav")
+        kick.symlink_to(tmp_path / "same-bytes.wav")
+        assert made.damaged_roles() == ["kick"]
+        kick.unlink()
+        (tmp_path / "same-bytes.wav").rename(kick)
+        assert made.damaged_roles() == []
+        samples = made.folder / "samples"
+        samples.rename(tmp_path / "samples")
+        samples.symlink_to(tmp_path / "samples")
+        assert made.damaged_roles() == sorted(made.document["samples"])
+
+    @pytest.mark.parametrize("damage", ["missing", "changed", "file link", "folder link", "no folder"])
+    def test_reuse_repairs_damaged_copies(self, kit, tmp_path, damage) -> None:
+        app, root, made = kit
+        rename_kit(app, made.id, "Mine")
+        kick, samples = made.sample_paths()["kick"], made.folder / "samples"
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        if damage == "missing":
+            kick.unlink()
+        elif damage == "changed":
+            kick.write_bytes(b"x")
+        elif damage == "file link":
+            kick.rename(outside / "kick.wav")
+            kick.symlink_to(outside / "kick.wav")
+        elif damage == "folder link":
+            samples.rename(outside / "samples")
+            samples.symlink_to(outside / "samples")
+        else:
+            shutil.rmtree(samples)
+        before = snapshot(outside), snapshot(root)
+        again = generate_kits(app, "house", "tech", seed=3)
+        assert again.existing == again.repaired == {made.id}
+        (repaired,) = again.kits
+        assert repaired.name == "Mine"
+        assert repaired.damaged_roles() == []
+        assert not samples.is_symlink()
+        assert all(p.is_file() and not p.is_symlink() for p in repaired.sample_paths().values())
+        assert (snapshot(outside), snapshot(root)) == before
+        assert [p.name for p in (app / "kits").iterdir()] == [made.id]
+        assert generate_kits(app, "house", "tech", seed=3).repaired == frozenset()
+
+    def test_failed_repair_keeps_the_kit(self, kit) -> None:
+        app, root, made = kit
+        made.sample_paths()["kick"].unlink()
+        for path in root.rglob("kick_*.wav"):
+            path.unlink()
+        before = snapshot(app / "kits")
+        with pytest.raises(StaleLibrary):
+            generate_kits(app, "house", "tech", seed=3)
+        assert {k: v[0] for k, v in snapshot(app / "kits").items()} == {
+            k: v[0] for k, v in before.items()
+        }
+
+    def test_linked_kits_folder_is_refused(self, kit, tmp_path) -> None:
+        """Neither writes nor deletes may follow ``app_data/kits`` elsewhere."""
+
+        app, _, made = kit
+        outside = tmp_path / "outside"
+        (app / "kits").rename(outside)
+        sentinel = outside / ("a" * 64)
+        sentinel.mkdir()
+        (sentinel / "keep.txt").write_text("keep")
+        (app / "kits").symlink_to(outside)
+        before = snapshot(outside)
+        for call in (
+            lambda: delete_kit(app, "a" * 64),
+            lambda: delete_kit(app, made.id),
+            lambda: get_kit(app, made.id),
+            lambda: rename_kit(app, made.id, "x"),
+            lambda: list_kits(app),
+            lambda: generate_kits(app, "jungle"),
+            lambda: generate_kits(app, "house", "tech", seed=3),
+        ):
+            with pytest.raises(UnsafePath):
+                call()
+        assert snapshot(outside) == before
+
+    def test_linked_kit_json_is_refused(self, kit, tmp_path) -> None:
+        app, _, made = kit
+        path = made.folder / "kit.json"
+        path.rename(tmp_path / "kit.json")
+        path.symlink_to(tmp_path / "kit.json")
+        with pytest.raises(UnsafePath):
+            get_kit(app, made.id)
+        assert list_kits(app) == ([], [made.id])
+
+    def test_store_is_owner_only(self, tmp_path) -> None:
+        old = os.umask(0o022)
+        try:
+            app, _, _ = scanned(tmp_path, 2)
+            (app / "kits").mkdir(mode=0o755)
+            (kit,) = generate_kits(app, "house").kits
+            kit.sample_paths()["kick"].unlink()
+            assert generate_kits(app, "house").repaired
+            rename_kit(app, kit.id, "x")
+        finally:
+            os.umask(old)
+        assert app.stat().st_mode & 0o777 == 0o700
+        for path in app.rglob("*"):
+            expected = 0o700 if path.is_dir() else 0o600
+            assert path.stat().st_mode & 0o777 == expected, path
+
+    @pytest.mark.parametrize(
+        ("where", "value"),
+        [
+            (["samples", "kick"], None),
+            (["samples", "kick"], []),
+            (["samples"], None),
+            (["samples", "kick", "descriptors"], None),
+            (["samples", "kick", "descriptors", "timbre"], []),
+            (["samples", "kick", "descriptors", "timbre", "band_sub"], 10**400),
+            (["evaluation"], {}),
+            (["evaluation"], None),
+            (["evaluation", "score"], "high"),
+            (["evaluation", "score"], float("nan")),
+            (["evaluation", "score"], 101),
+            (["evaluation", "roles"], {"kick": float("inf")}),
+            (["learned"], {}),
+            (["learned"], 3),
+            (["learned"], {"revision": "1"}),
+            (["scores"], None),
+            (["scores", "total"], None),
+            (["calibration"], {}),
+            (["calibration", "roles", "kick"], None),
+            (["calibration", "roles", "kick", "band_sub"], {"p50": 1}),
+            (["manifest"], None),
+            (["manifest", "seed"], None),
+            (["manifest", "core", "kick"], None),
+            (["name"], None),
+            (["genre"], []),
+            (["subgenre"], {}),
+            (["seed"], "1"),
+            (["created_at"], 5),
+            (["pad_leading"], None),
+        ],
+        ids=repr,
+    )
+    def test_damaged_document_is_isolated(self, kit, where, value) -> None:
+        app, _, made = kit
+        (healthy,) = generate_kits(app, "jungle", seed=9).kits
+        document = json.loads(json.dumps(made.document))
+        *parents, last = where
+        block = document
+        for key in parents:
+            block = block[key]
+        block[last] = value
+        (made.folder / "kit.json").write_text(json.dumps(document))
+        kits, unreadable = list_kits(app)
+        assert ([k.id for k in kits], unreadable) == ([healthy.id], [made.id])
+        with pytest.raises(ValueError):
+            get_kit(app, made.id)
+
+    @pytest.mark.parametrize("text", ["", "null", "[]", "[" * 200_000, "\udcff", None])
+    def test_unparseable_document_is_isolated(self, kit, text) -> None:
+        app, _, made = kit
+        path = made.folder / "kit.json"
+        if text is None:
+            path.unlink()
+        else:
+            path.write_bytes(text.encode("utf-8", "surrogateescape"))
+        assert list_kits(app) == ([], [made.id])
+
     def test_failed_write_leaves_nothing(self, kit, monkeypatch) -> None:
         app, _, made = kit
         def boom(*args, **kwargs):
             raise OSError("disk full")
-        monkeypatch.setattr(store, "write_json", boom)
+        monkeypatch.setattr(Folder, "write_json", boom)
         with pytest.raises(OSError):
             generate_kits(app, "jungle")
         assert [p.name for p in (app / "kits").iterdir()] == [made.id]

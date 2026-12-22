@@ -302,6 +302,18 @@ def test_value_to_percentile_and_style_fit() -> None:
     assert value_to_percentile(10.0, anchors) == pytest.approx(25.0)
     assert 0.0 <= value_to_percentile(5.0, anchors) <= 25.0
 
+    # Tied anchors: the median stays at 50, whichever neighbour it ties with.
+    low = {"p25": 10.0, "p50": 10.0, "p75": 30.0}
+    high = {"p25": 10.0, "p50": 30.0, "p75": 30.0}
+    assert value_to_percentile(10.0, low) == value_to_percentile(30.0, high) == 50.0
+    assert value_to_percentile(30.0, low) == 75.0 and value_to_percentile(10.0, high) == 25.0
+    assert value_to_percentile(20.0, high) == pytest.approx(37.5)
+    # No spread at all, also when only rounding separates the anchors.
+    for flat in ((10.0, 10.0, 10.0), (0.0, 0.0, 0.0), (10.0, 10.0, 10.0 + 2e-15)):
+        tied = dict(zip(("p25", "p50", "p75"), flat, strict=True))
+        for value in (0.0, 9.0, 10.0, 1e6):
+            assert value_to_percentile(value, tied) == 50.0
+
     rows = _synthetic_pool()
     cal = _calibration_for(rows)
     preset = load_preset("DnB")

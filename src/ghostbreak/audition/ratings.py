@@ -55,6 +55,10 @@ _REQUIRED = (
 # Drive letter like C: or c:\ — not kit hex ids (no colon in sha256).
 _DRIVE_LETTER = re.compile(r"^[A-Za-z]:([\\/]|$)")
 
+_AUDIO_NAME = re.compile(
+    r"\.(?:wav|wave|aiff?|aifc|flac|mp3|ogg|m4a|caf|rx2|rex)(?![a-z0-9])", re.IGNORECASE
+)
+
 
 def is_path_like(value: str) -> bool:
     """Return True when ``value`` looks like a filesystem path fragment."""
@@ -68,6 +72,17 @@ def is_path_like(value: str) -> bool:
     if _DRIVE_LETTER.match(value):
         return True
     return False
+
+
+def is_private_name(value: str) -> bool:
+    """True when ``value`` is path-like or contains an audio filename.
+
+    A bare ``kick_01.wav`` has no separator, but still names a private sample.
+    """
+
+    return is_path_like(value) or (
+        isinstance(value, str) and _AUDIO_NAME.search(value) is not None
+    )
 
 
 def validate_rating(record: Mapping[str, Any]) -> dict[str, Any]:

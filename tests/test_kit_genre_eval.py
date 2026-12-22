@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+from ghostbreak.appdata import UnsafePath
 from ghostbreak.kits import evaluate
 from ghostbreak.kits.evaluate import (
     RatedKit,
@@ -24,12 +26,17 @@ from ghostbreak.kits.evaluate import (
 )
 from ghostbreak.kits.manifest import CORE_ROLES
 from ghostbreak.kits.preferences import default_prior, feature_keys, preference_score
-from ghostbreak.kits.solve import _rows_feature_vector
+from ghostbreak.kits.solve import _rows_feature_vector, style_fit_score
 from ghostbreak.kits.store import delete_kit, generate_kits, list_kits
 from ghostbreak.kits.subgenres import all_targets, resolve_target
 from ghostbreak.samples.features import CALIBRATION_FIELDS
-from ghostbreak.samples.sources import load_calibration
-from kit_library import family_of, scanned
+from ghostbreak.samples.sources import (
+    SampleSource,
+    load_calibration,
+    save_sources,
+    scan_sources,
+)
+from kit_library import VOICE_FOLDERS, family_of, scanned, snapshot, write_voice
 
 # Library anchors at 0.25 / 0.5 / 0.75 for every descriptor, so a raw value of
 # 0.3 is the 30th percentile. Descriptors are unit-free here.
@@ -180,7 +187,7 @@ def _kit(name: str, level: float, target=TARGET) -> RatedKit:
 
     rows = _ideal(target)
     rows["hat"]["timbre"]["spectral_centroid_hz"] = level / 100.0
-    return RatedKit(name, rows, 50.0)
+    return RatedKit(name, rows, target, 50.0)
 
 
 # The floors are in Hz, dB and seconds; these unit-free descriptors have none.
@@ -240,6 +247,128 @@ class TestRatings:
         records, corrupt = scan_ratings(tmp_path)
         assert [record["kit_id"] for record in records] == ["a", "b"]
         assert corrupt == 3
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"genre": []},
+            {"genre": {}},
+            {"genre": "polka"},
+            {"subgenre": []},
+            {"subgenre": "deep"},
+            {"subgenre": ...},
+            {"generated_genre": ["dnb"]},
+            {"generated_genre": ...},
+            {"generated_subgenre": {}},
+            {"fit_score": float("nan")},
+            {"fit_score": float("inf")},
+            {"fit_score": 10**400},
+            {"fit_score": 100.5},
+            {"fit_score": -1},
+            {"fit_score": True},
+            {"fit_score": "50"},
+            {"fit_score": None},
+            {"revision": -1},
+            {"revision": 1.5},
+            {"revision": True},
+            {"stars": []},
+            {"stars": True},
+            {"stars": 4.0},
+            {"stars": None},  # rates nothing
+            {"thumbs": []},
+            {"thumbs": "up"},  # as well as stars
+            {"kit_id": 5},
+            {"timestamp": None},
+            {"context": []},
+            {"features": {}},
+            {"features": [10**400] * len(feature_keys())},
+            {"pair": []},
+            {"pair": {"kit_id": "b", "outcome": [], "features": []}},
+        ],
+        ids=repr,
+    )
+    def test_malformed_records_never_raise(self, tmp_path, change) -> None:
+        rate_kit(tmp_path, _kit("a", 50), TARGET, stars=4)
+        path = tmp_path / "kit-learning/ratings.jsonl"
+        record = json.loads(path.read_text())
+        assert evaluate._valid_record(record)
+        record.update(change)
+        record = {key: value for key, value in record.items() if value is not ...}
+        assert evaluate._valid_record(record) is False
+        with path.open("a") as handle:
+            handle.write(json.dumps(record) + "\n")
+        rate_kit(tmp_path, _kit("b", 50), TARGET, stars=2)
+        records, corrupt = scan_ratings(tmp_path)
+        assert ([item["kit_id"] for item in records], corrupt) == (["a", "b"], 1)
+
+    def test_deeply_nested_line_is_corrupt(self, tmp_path) -> None:
+        rate_kit(tmp_path, _kit("a", 50), TARGET, stars=4)
+        with (tmp_path / "kit-learning/ratings.jsonl").open("a") as handle:
+            handle.write("[" * 200_000 + "\n")
+        assert scan_ratings(tmp_path)[1] == 1
+
+    @pytest.mark.parametrize(
+        "name", ["synthetic.aiff", "Synthetic Kick.WAV", "hit.AiF", "a.aifc", "b.wave", "c.wav (1)"]
+    )
+    def test_audio_filenames_are_not_context(self, tmp_path, name) -> None:
+        with pytest.raises(ValueError, match="pattern_id"):
+            rate_kit(tmp_path, _kit("a", 50), TARGET, stars=3, context={"pattern_id": name})
+        assert list(tmp_path.iterdir()) == []
+
+    def test_ordinary_pattern_ids_are_kept(self, tmp_path) -> None:
+        for name in ("dnb-174-003", "v1.2", "take.waves"):
+            record = rate_kit(tmp_path, _kit("a", 50), TARGET, stars=3, context={"pattern_id": name})
+            assert record["context"]["pattern_id"] == name
+
+    def test_files_are_owner_only(self, tmp_path) -> None:
+        folder = tmp_path / "app" / "kit-learning"
+        folder.mkdir(parents=True)
+        folder.chmod(0o755)
+        (folder / "ratings.jsonl").touch(0o644)
+        old = os.umask(0o022)
+        try:
+            rate_kit(tmp_path / "app", _kit("a", 50), TARGET, stars=4)
+            learn_genre(tmp_path / "app", "dnb", CALIBRATION)
+            rate_kit(tmp_path / "fresh", _kit("a", 50), TARGET, stars=4)
+        finally:
+            os.umask(old)
+        for path in (folder, *folder.iterdir(), *(tmp_path / "fresh").rglob("*")):
+            assert path.stat().st_mode & 0o077 == 0, path
+        assert (tmp_path / "fresh").stat().st_mode & 0o077 == 0
+
+    def test_linked_learning_folder_is_refused(self, tmp_path) -> None:
+        app, outside = tmp_path / "app", tmp_path / "outside"
+        rate_kit(outside, _kit("a", 50), TARGET, stars=4)
+        learn_genre(outside, "dnb", CALIBRATION)
+        app.mkdir()
+        (app / "kit-learning").symlink_to(outside / "kit-learning")
+        before = snapshot(outside)
+        for call in (
+            lambda: rate_kit(app, _kit("b", 50), TARGET, stars=4),
+            lambda: scan_ratings(app),
+            lambda: learn_genre(app, "dnb", CALIBRATION),
+            lambda: load_preference(app, TARGET),
+        ):
+            with pytest.raises(UnsafePath):
+                call()
+        assert snapshot(outside) == before
+
+    def test_linked_learning_files_are_refused(self, tmp_path) -> None:
+        rate_kit(tmp_path, _kit("a", 50), TARGET, stars=4)
+        learn_genre(tmp_path, "dnb", CALIBRATION)
+        folder, outside = tmp_path / "kit-learning", tmp_path / "outside"
+        outside.mkdir()
+        for name in ("ratings.jsonl", "weights-dnb.json"):
+            (folder / name).rename(outside / name)
+            (folder / name).symlink_to(outside / name)
+        before = snapshot(outside)
+        with pytest.raises(UnsafePath):
+            rate_kit(tmp_path, _kit("b", 50), TARGET, stars=4)
+        with pytest.raises(UnsafePath):
+            scan_ratings(tmp_path)
+        with pytest.raises(UnsafePath):
+            load_preference(tmp_path, TARGET)
+        assert snapshot(outside) == before
 
 
 @pytest.mark.usefixtures("unit_scales")
@@ -358,7 +487,8 @@ class TestLearn:
 
 def test_progress_counts_deleted_kits() -> None:
     def record(kit_id, revision, stars, fit):
-        return {"genre": "dnb", "kit_id": kit_id, "revision": revision, "fit_score": fit,
+        return {"genre": "dnb", "generated_genre": "dnb", "kit_id": kit_id,
+                "revision": revision, "fit_score": fit,
                 "stars": stars, "thumbs": None}  # fmt: skip
 
     progress = score_progress(
@@ -374,6 +504,96 @@ def test_progress_counts_deleted_kits() -> None:
             {"revision": 1, "kits": 2, "mean_fit": 75.0, "rated": 1, "mean_stars": 5.0},
         ]
     }
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_cross_genre_rating_keeps_its_provenance(tmp_path, deleted) -> None:
+    """A House kit rated for DnB teaches DnB but is House's progress."""
+
+    app, _, _ = scanned(tmp_path, 2)
+    (kit,) = generate_kits(app, "house", "deep").kits
+    dnb = resolve_target("dnb", "liquid")
+    record = rate_kit(app, kit.rated(), dnb, stars=5)
+    assert (record["genre"], record["subgenre"]) == ("dnb", "liquid")
+    assert (record["generated_genre"], record["generated_subgenre"]) == ("house", "deep")
+    assert record["fit_score"] == kit.fit_score
+
+    if deleted:
+        delete_kit(app, kit.id)
+    stored = [
+        {"kit_id": k.id, "genre": k.target.genre, "revision": k.revision, "fit_score": k.fit_score}
+        for k in list_kits(app)[0]
+    ]
+    assert len(stored) == (0 if deleted else 1)
+    entry = {"revision": 0, "kits": 1, "mean_fit": round(kit.fit_score, 1)}
+    assert score_progress(scan_ratings(app)[0], stored) == {
+        "house": [{**entry, "rated": 0, "mean_stars": None}]
+    }
+    rate_kit(app, kit.rated(), kit.target, stars=2)
+    assert score_progress(scan_ratings(app)[0], stored) == {
+        "house": [{**entry, "rated": 1, "mean_stars": 2.0}]
+    }
+    assert learn_genre(app, "dnb", load_calibration(app))["ratings"] == 1
+
+
+def _flat(value: float) -> dict[str, Any]:
+    flat = json.loads(json.dumps(CALIBRATION))
+    for fields in flat["roles"].values():
+        for anchors in fields.values():
+            anchors.update(p25=value, p50=value, p75=value)
+    return flat
+
+
+def test_flat_calibration_is_neutral() -> None:
+    """With no spread, every kit ranks as one at the median of a real library."""
+
+    rows = {role: _row({}) for role in CORE_ROLES}
+    for target in all_targets():
+        flat = evaluate_kit(rows, target, _flat(0.5))
+        median = evaluate_kit(rows, target, CALIBRATION)
+        assert flat.to_dict() == median.to_dict()
+        for role in flat.roles.values():
+            assert {field["percentile"] for field in role["fields"].values()} == {50.0}
+    assert compare_genres(rows, _flat(0.5)) == compare_genres(rows, CALIBRATION)
+    # Nor does a value away from the only anchor count as high or low.
+    fit = evaluate_kit({role: _row({}, 90) for role in CORE_ROLES}, TARGET, _flat(0.5))
+    assert {f["percentile"] for r in fit.roles.values() for f in r["fields"].values()} == {50.0}
+
+
+def test_one_sample_per_role(tmp_path) -> None:
+    root = tmp_path / "library"
+    for voice in ("kick", "snare", "closed_hat", "rim"):
+        write_voice(root / VOICE_FOLDERS[voice] / f"{voice}.wav", voice, 0, "bright-clean")
+    app = tmp_path / "app"
+    save_sources([SampleSource(root, "L")], app)
+    assert scan_sources(app).one_shots == dict.fromkeys(CORE_ROLES, 1)
+    calibration = load_calibration(app)
+
+    (kit,) = generate_kits(app, "techno", "minimal").kits
+    fit = kit.document["evaluation"]
+    core = [fit["roles"][role] for role in CORE_ROLES]
+    assert {field["percentile"] for role in core for field in role["fields"].values()} == {50.0}
+
+    def neutral(target) -> float:
+        fits = [
+            [1 - max(spec["lo"] - 50, 50 - spec["hi"], 0) / 50 for spec in fields.values()]
+            for fields in target.preset.targets.values()
+        ]
+        return 100 * sum(sum(role) / len(role) for role in fits) / len(fits)
+
+    rows = {role: kit.rows[role] for role in CORE_ROLES}
+    for target in all_targets():
+        evaluated = evaluate_kit(rows, target, calibration)
+        assert evaluated.components["role_fit"] == pytest.approx(neutral(target), abs=0.1)
+        for role in CORE_ROLES:  # generation ranks candidates by the same rule
+            assert style_fit_score(rows[role], role, target.preset, calibration) == pytest.approx(
+                evaluated.roles[role]["score"] / 100, abs=0.001
+            )
+    ranked = compare_genres(rows, calibration)
+    by_key = {(t.genre, t.subgenre): neutral(t) for t in all_targets()}
+    order = [by_key[entry["genre"], entry["subgenre"]] for entry in ranked]
+    assert all(a >= b - 0.3 for a, b in zip(order, order[1:]))  # scores are rounded
+    assert all(np.isfinite(entry["score"]) for entry in ranked)
 
 
 @pytest.mark.parametrize("liked", ["dark-lofi", "bright-clean"])

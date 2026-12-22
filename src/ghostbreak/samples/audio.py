@@ -52,14 +52,24 @@ class AudioData:
 def probe(path: Path) -> AudioInfo:
     """Read the header and return the format. Does not decode samples."""
 
-    blob = _read_limited(path)
+    return probe_bytes(_read_limited(path))
+
+
+def probe_bytes(blob: bytes) -> AudioInfo:
+    """:func:`probe` for a file already in memory."""
+
     return _parse(blob).info
 
 
 def read_audio(path: Path) -> AudioData:
     """Decode a WAV or AIFF file to float64."""
 
-    blob = _read_limited(path)
+    return decode_audio(_read_limited(path))
+
+
+def decode_audio(blob: bytes) -> AudioData:
+    """:func:`read_audio` for a file already in memory."""
+
     parsed = _parse(blob)
     samples = _decode(blob, parsed)
     return AudioData(samples=samples, info=parsed.info)

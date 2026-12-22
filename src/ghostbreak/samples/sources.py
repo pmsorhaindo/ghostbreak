@@ -25,18 +25,23 @@ from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ghostbreak.appdata import read_json, resolve_app_data, write_json
-from ghostbreak.samples.audio import probe
+from ghostbreak.appdata import (
+    UnsafePath,
+    open_folder,
+    read_json,
+    resolve_app_data,
+    write_json,
+)
+from ghostbreak.samples.audio import decode_audio, probe_bytes
 from ghostbreak.samples.features import (
     CACHE_VERSION,
     DEFAULT_CYMBAL_MAX_DURATION_S,
     OneShotGate,
     _build_feature_row,
-    _prepare_audio,
+    _to_analysis_rate,
     compute_calibration,
 )
 from ghostbreak.samples.index import _EXTENSIONS, _cue
-from ghostbreak.samples.manifest import sha256_file
 
 SOURCES_SCHEMA = "ghostbreak.sample-sources"
 FEATURES_SCHEMA = "ghostbreak.source-features"
@@ -174,10 +179,7 @@ def save_sources(
     base = resolve_app_data(app_data)
     kept: dict[Path, SampleSource] = {}
     for source in sources:
-        if source.path == Path(source.path.anchor):
-            raise ValueError("a sample root cannot be the whole filesystem")
-        if source.path.resolve().is_relative_to(base):
-            raise ValueError("a sample root cannot be inside the app-data folder")
+        _safe_root(source.path, base)
         if source.path in kept:
             raise ValueError(f"sample root listed twice: {source.label!r}")
         kept[source.path] = source
@@ -191,6 +193,50 @@ def save_sources(
         },
     )
     return result
+
+
+def _safe_root(path: Path, base: Path) -> Path:
+    """The real folder behind a root, refusing the filesystem root and app-data.
+
+    A root may itself be a symlink, for example to another disk, so the check
+    is on where it leads. It is repeated whenever a root is used: an offline
+    root can come back as something else.
+    """
+
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):  # RuntimeError: a symlink loop before Python 3.13
+        raise ValueError("a sample root cannot be resolved") from None
+    anchor = Path(resolved.anchor)
+    if resolved == anchor or _same_folder(resolved, anchor):
+        raise ValueError("a sample root cannot be the whole filesystem")
+    # The second test sees through other spellings on case-insensitive disks.
+    if resolved.is_relative_to(base) or any(
+        _same_folder(folder, base) for folder in (resolved, *resolved.parents)
+    ):
+        raise ValueError("a sample root cannot be inside the app-data folder")
+    return resolved
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
+def read_source(root: Path, relative: str, base: Path) -> bytes:
+    """Read one scanned file, only if it is still a regular file inside ``root``.
+
+    Folders below the root are opened one by one without following symlinks, so
+    a file or folder replaced by a link after the scan is refused unread.
+    """
+
+    parts = PurePosixPath(relative).parts
+    if not parts:
+        raise UnsafePath("a source file needs a path")
+    with open_folder(_safe_root(root, base), *parts[:-1]) as folder:
+        return folder.read(parts[-1], MAX_ONE_SHOT_BYTES)
 
 
 def parse_source(raw: object) -> SampleSource:
@@ -300,20 +346,25 @@ def scan_sources(
     seen: set[Path] = set()
     roots: list[dict[str, Any]] = []
     reused = 0
+    # Check every root before walking any of them.
+    folders = {
+        source.id: _safe_root(source.path, base) for source in sources if source.available
+    }
 
     for source in sources:
-        if not source.available:
+        folder = folders.get(source.id)
+        if folder is None:
             kept = [row for key, row in previous.items() if key[0] == source.id]
             rows.extend(kept)
             roots.append({**source.describe(), "audio_files": 0})
             continue
         count = 0
-        for path, stat in _audio_files(source.path, skip=base):
+        for path, stat in _audio_files(folder, skip=base):
             if path in seen:  # nested roots: the first one configured wins
                 continue
             seen.add(path)
             count += 1
-            relative = path.relative_to(source.path).as_posix()
+            relative = path.relative_to(folder).as_posix()
             if is_loop_path(relative):
                 rejected["loop_name"] += 1
                 continue
@@ -335,12 +386,12 @@ def scan_sources(
                 reused += 1
                 continue
             pending.setdefault((source.id, sample_class), []).append(
-                _Candidate(source, path, relative, sample_class, stat.st_size, stat.st_mtime_ns)
+                _Candidate(source, relative, sample_class, stat.st_size, stat.st_mtime_ns)
             )
         roots.append({**source.describe(), "audio_files": count})
 
     queue = _interleave(pending)
-    rows.extend(_measure(candidate) for candidate in queue[:limit])
+    rows.extend(_measure(candidate, base) for candidate in queue[:limit])
 
     for row in rows:
         if not row["one_shot"]:
@@ -367,8 +418,8 @@ def scan_sources(
 def load_library(app_data: str | Path | None = None) -> list[dict[str, Any]]:
     """Scanned one-shots whose root is configured, enabled and online now.
 
-    One row per distinct file content. Each row gains ``source_path``, the
-    absolute file to copy from.
+    One row per distinct file content. Each row gains ``source_root``, the
+    folder to pass to :func:`read_source` with the row's ``path``.
     """
 
     base = resolve_app_data(app_data)
@@ -377,10 +428,12 @@ def load_library(app_data: str | Path | None = None) -> list[dict[str, Any]]:
         for source in load_sources(base)
         if source.enabled and source.available
     }
+    for source in online.values():
+        _safe_root(source.path, base)
     return [
         {
             **row,
-            "source_path": str(online[row["root_id"]].path / row["path"]),
+            "source_root": str(online[row["root_id"]].path),
             "root_label": online[row["root_id"]].label,
         }
         for row in unique_one_shots(
@@ -411,14 +464,13 @@ def unique_one_shots(rows: Any) -> list[dict[str, Any]]:
 @dataclass(frozen=True)
 class _Candidate:
     source: SampleSource
-    path: Path
     relative: str
     sample_class: str
     size: int
     mtime_ns: int
 
 
-def _measure(candidate: _Candidate) -> dict[str, Any]:
+def _measure(candidate: _Candidate, base: Path) -> dict[str, Any]:
     """Measure one file. Unreadable or long files become rejected rows."""
 
     row: dict[str, Any] = {
@@ -429,13 +481,14 @@ def _measure(candidate: _Candidate) -> dict[str, Any]:
         "cache_version": CACHE_VERSION,
     }
     try:
-        info = probe(candidate.path)
+        payload = read_source(candidate.source.path, candidate.relative, base)
+        info = probe_bytes(payload)
         if info.frames > DEFAULT_CYMBAL_MAX_DURATION_S * info.sample_rate:
             row["one_shot_reason"] = "duration"
         else:
-            samples, rate = _prepare_audio(candidate.path)
+            samples, rate = _to_analysis_rate(decode_audio(payload))
             row = _build_feature_row(
-                digest=sha256_file(candidate.path),
+                digest=hashlib.sha256(payload).hexdigest(),
                 relative=_without_loop_folders(candidate.relative),
                 sample_class=candidate.sample_class,
                 samples=samples,
@@ -542,6 +595,7 @@ __all__ = [
     "load_library",
     "load_sources",
     "parse_source",
+    "read_source",
     "save_sources",
     "scan_sources",
     "unique_one_shots",

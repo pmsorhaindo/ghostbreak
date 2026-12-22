@@ -13,7 +13,8 @@ manifest's ``kit_id``.
 Samples are byte-for-byte copies: nothing is resampled, trimmed or padded
 (``docs/padding-policy.md``). Conversion for the Octatrack happens once, later,
 in the normal importer. Source files are only read, and deleting a kit removes
-only its own folder.
+only its own folder. The store is owner-only and its folders are opened without
+following symlinks (:class:`ghostbreak.appdata.Folder`).
 """
 
 from __future__ import annotations
@@ -21,22 +22,30 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-import shutil
 import statistics
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from tempfile import mkdtemp
 from typing import Any
 
-from ghostbreak.appdata import read_json, resolve_app_data, write_json
+from ghostbreak.appdata import (
+    Folder,
+    UnsafePath,
+    is_finite_number,
+    open_folder,
+    parse_json,
+    resolve_app_data,
+)
 from ghostbreak.generator.patterns import Break, generate_bank
 from ghostbreak.kits.evaluate import (
     GenreFit,
     LearnedPreference,
     RatedKit,
     evaluate_kit,
+    is_revision,
+    is_score,
     load_preference,
 )
 from ghostbreak.kits.manifest import CORE_ROLES, Kit, KitEntry, kit_id, role_class
@@ -50,10 +59,14 @@ from ghostbreak.kits.solve import (
     style_fit_score,
 )
 from ghostbreak.kits.subgenres import GenreTarget, resolve_target
-from ghostbreak.samples.audio import probe
+from ghostbreak.samples.audio import AudioInfo, probe_bytes
 from ghostbreak.samples.features import CALIBRATION_FIELDS
-from ghostbreak.samples.manifest import sha256_file
-from ghostbreak.samples.sources import load_calibration, load_library
+from ghostbreak.samples.sources import (
+    MAX_ONE_SHOT_BYTES,
+    load_calibration,
+    load_library,
+    read_source,
+)
 
 KIT_SCHEMA = "ghostbreak.stored-kit"
 SCHEMA_VERSION = 1
@@ -62,6 +75,7 @@ KIT_FILE = "kit.json"
 SAMPLES_FOLDER = "samples"
 MAX_KITS = 8
 MAX_NAME = 120
+_MAX_DOCUMENT_BYTES = 4 * 1024 * 1024  # a real kit.json is about 30 kB
 
 _KIT_ID = re.compile(r"[0-9a-f]{64}")
 _SAMPLE_PATH = re.compile(rf"{SAMPLES_FOLDER}/[a-z_]+\.[a-z]+")
@@ -140,20 +154,33 @@ class StoredKit:
         }
 
     def damaged_roles(self) -> list[str]:
-        """Roles whose copied sample is missing or no longer matches its hash."""
+        """Roles without an intact copy in this folder.
 
+        A missing or changed file is damaged. So is a symlink, even one to
+        identical bytes: the kit must not depend on files outside itself.
+        """
+
+        samples = self.document["samples"]
+        try:
+            folder = open_folder(
+                self.folder.parents[1], KITS_FOLDER, self.folder.name, SAMPLES_FOLDER
+            )
+        except OSError:
+            return sorted(samples)
         damaged = []
-        for role, path in self.sample_paths().items():
-            try:
-                intact = sha256_file(path) == self.document["samples"][role]["sha256"]
-            except OSError:
-                intact = False
-            if not intact:
-                damaged.append(role)
+        with folder:
+            for role, sample in samples.items():
+                try:
+                    payload = folder.read(Path(sample["path"]).name, MAX_ONE_SHOT_BYTES)
+                except OSError:
+                    damaged.append(role)
+                    continue
+                if hashlib.sha256(payload).hexdigest() != sample["sha256"]:
+                    damaged.append(role)
         return sorted(damaged)
 
     def rated(self) -> RatedKit:
-        return RatedKit(self.id, self.rows, self.fit_score, self.revision)
+        return RatedKit(self.id, self.rows, self.target, self.fit_score, self.revision)
 
 
 @dataclass(frozen=True)
@@ -161,7 +188,8 @@ class GenerateResult:
     """Kits from :func:`generate_kits`, best first.
 
     ``existing`` ids were already stored: the same library, target, seed and
-    learned weights make the same kit. ``relaxed_gates`` maps a role to the
+    learned weights make the same kit. ``repaired`` are the existing ones whose
+    samples were damaged and have been copied again. ``relaxed_gates`` maps a role to the
     decay-gate factor it needed when the preset's own left nothing.
     """
 
@@ -169,6 +197,7 @@ class GenerateResult:
     existing: frozenset[str]
     relaxed_gates: Mapping[str, float]
     requested: int
+    repaired: frozenset[str] = frozenset()
 
 
 def generate_kits(
@@ -226,27 +255,37 @@ def generate_kits(
     index_hash = _index_hash(library)
     stored: dict[str, StoredKit] = {}
     existing: set[str] = set()
-    for number, candidate in enumerate(built.kits, start=1):
-        rows = {
-            role: by_sha[entry.sha256]
-            for role, entry in {**candidate.kit.core, **candidate.kit.variants}.items()
-        }
-        kit = _localize(candidate.kit, rows, index_hash)
-        identifier = kit_id(kit)
-        if identifier in stored:
-            continue
-        if (base / KITS_FOLDER / identifier).exists():
-            existing.add(identifier)
-            stored[identifier] = get_kit(base, identifier)
-            continue
-        if name is None:
-            title = f"{target.label} {identifier[:6]}"
-        else:
-            title = name if len(built.kits) == 1 else f"{name} {number}"
-        stored[identifier] = _store(
-            base, kit, rows, candidate, target, calibration, learned, title
-        )
-    return GenerateResult(tuple(stored.values()), frozenset(existing), relaxed, count)
+    repaired: set[str] = set()
+    with open_folder(base, KITS_FOLDER, create=True) as kits:
+        for number, candidate in enumerate(built.kits, start=1):
+            rows = {
+                role: by_sha[entry.sha256]
+                for role, entry in {**candidate.kit.core, **candidate.kit.variants}.items()
+            }
+            kit = _localize(candidate.kit, rows, index_hash)
+            identifier = kit_id(kit)
+            if identifier in stored:
+                continue
+            if kits.exists(identifier):
+                if not kits.is_folder(identifier):
+                    raise UnsafePath("a stored kit is a symlink or not a folder")
+                found = get_kit(base, identifier)
+                if found.damaged_roles():
+                    _repair(kits, found, rows, base)
+                    repaired.add(identifier)
+                existing.add(identifier)
+                stored[identifier] = found
+                continue
+            if name is None:
+                title = f"{target.label} {identifier[:6]}"
+            else:
+                title = name if len(built.kits) == 1 else f"{name} {number}"
+            stored[identifier] = _store(
+                kits, base, kit, rows, candidate, target, calibration, learned, title
+            )
+    return GenerateResult(
+        tuple(stored.values()), frozenset(existing), relaxed, count, frozenset(repaired)
+    )
 
 
 def list_kits(app_data: str | Path | None = None) -> tuple[list[StoredKit], list[str]]:
@@ -267,31 +306,31 @@ def list_kits(app_data: str | Path | None = None) -> tuple[list[StoredKit], list
 def get_kit(app_data: str | Path | None, identifier: str) -> StoredKit:
     """Load one stored kit. Needs only the kit's own folder."""
 
-    folder = _kit_folder(app_data, identifier)
-    document = read_json(folder / KIT_FILE)
-    _check_document(document, identifier)
-    return StoredKit(folder, document)
+    with _open_store(app_data, identifier) as kits, kits.child(identifier) as folder:
+        return StoredKit(folder.path, _read_document(folder, identifier))
 
 
 def rename_kit(app_data: str | Path | None, identifier: str, name: str) -> StoredKit:
     """Change the display name. The id and folder stay the same."""
 
-    kit = get_kit(app_data, identifier)
-    document = {**kit.document, "name": _check_name(name)}
-    write_json(kit.folder / KIT_FILE, document)
-    return StoredKit(kit.folder, document)
+    name = _check_name(name)
+    with _open_store(app_data, identifier) as kits, kits.child(identifier) as folder:
+        document = {**_read_document(folder, identifier), "name": name}
+        folder.write_json(KIT_FILE, document)
+        return StoredKit(folder.path, document)
 
 
 def delete_kit(app_data: str | Path | None, identifier: str) -> None:
     """Remove one kit's folder and nothing else, even if its JSON is damaged."""
 
-    folder = _kit_folder(app_data, identifier)
-    # Out of the listing in one step, then removed. rmtree never follows links.
-    doomed = Path(mkdtemp(prefix=".deleted-", dir=folder.parent))
-    try:
-        folder.rename(doomed / identifier)
-    finally:
-        shutil.rmtree(doomed)
+    with _open_store(app_data, identifier) as kits:
+        # Out of the listing in one step, then removed.
+        doomed = kits.make_temporary(".deleted-")
+        try:
+            with kits.child(doomed) as target:
+                kits.rename(identifier, target, identifier)
+        finally:
+            kits.remove_tree(doomed)
 
 
 def evaluate_stored(
@@ -450,6 +489,7 @@ def _sample_path(role: str, row: Mapping[str, Any]) -> str:
 
 
 def _store(
+    kits: Folder,
     base: Path,
     kit: Kit,
     rows: Mapping[str, Mapping[str, Any]],
@@ -462,102 +502,144 @@ def _store(
     """Assemble the folder under a temporary name, then move it into place."""
 
     identifier = kit_id(kit)
-    root = base / KITS_FOLDER
-    root.mkdir(parents=True, exist_ok=True)
-    staging = Path(mkdtemp(prefix=".new-", dir=root))
+    staging = kits.make_temporary(".new-")
     try:
-        (staging / SAMPLES_FOLDER).mkdir()
-        samples = {}
-        for role, row in sorted(rows.items()):
-            relative = _sample_path(role, row)
-            _copy_sample(row, staging / relative)
-            info = probe(staging / relative)
-            samples[role] = {
-                "path": relative,
-                "sha256": row["sha256"],
-                "subrole": row["subrole"],
-                "sample_rate": info.sample_rate,
-                "channels": info.channels,
-                "bit_depth": info.bits,
-                "frames": info.frames,
-                "source": {
-                    "root_id": row["root_id"],
-                    "root_label": row["root_label"],
-                    "path": row["path"],
-                },
-                "descriptors": {
-                    "class": role_class(role),
+        with kits.child(staging) as folder:
+            samples = {}
+            for role, info in _copy_samples(folder, rows, base).items():
+                row = rows[role]
+                samples[role] = {
+                    "path": _sample_path(role, row),
+                    "sha256": row["sha256"],
                     "subrole": row["subrole"],
-                    "timbre": {k: v for k, v in row["timbre"].items() if k != "undefined"},
-                    "envelope": dict(row["envelope"]),
+                    "sample_rate": info.sample_rate,
+                    "channels": info.channels,
+                    "bit_depth": info.bits,
+                    "frames": info.frames,
+                    "source": {
+                        "root_id": row["root_id"],
+                        "root_label": row["root_label"],
+                        "path": row["path"],
+                    },
+                    "descriptors": {
+                        "class": role_class(role),
+                        "subrole": row["subrole"],
+                        "timbre": {k: v for k, v in row["timbre"].items() if k != "undefined"},
+                        "envelope": dict(row["envelope"]),
+                    },
+                }
+            scores = built.scores
+            document = {
+                "schema": KIT_SCHEMA,
+                "version": SCHEMA_VERSION,
+                "kit_id": identifier,
+                "name": name,
+                "genre": target.genre,
+                "subgenre": target.subgenre,
+                "seed": kit.seed,
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
+                "pad_leading": False,
+                "manifest": kit.to_json(),
+                "samples": samples,
+                "scores": {
+                    "total": scores.total,
+                    "style_fit": scores.style_fit,
+                    "cohesion": scores.cohesion,
+                    "pack_bonus": scores.pack_bonus,
+                    "masking": scores.masking,
+                    "preference": scores.details.get("preference", 0.0),
                 },
+                "learned": None if learned is None else learned.describe(),
+                "calibration": {
+                    **calibration,
+                    "roles": {role: calibration["roles"][role] for role in CORE_ROLES},
+                },
+                "evaluation": evaluate_kit(rows, target, calibration).to_dict(),
             }
-        scores = built.scores
-        document = {
-            "schema": KIT_SCHEMA,
-            "version": SCHEMA_VERSION,
-            "kit_id": identifier,
-            "name": name,
-            "genre": target.genre,
-            "subgenre": target.subgenre,
-            "seed": kit.seed,
-            "created_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
-            "pad_leading": False,
-            "manifest": kit.to_json(),
-            "samples": samples,
-            "scores": {
-                "total": scores.total,
-                "style_fit": scores.style_fit,
-                "cohesion": scores.cohesion,
-                "pack_bonus": scores.pack_bonus,
-                "masking": scores.masking,
-                "preference": scores.details.get("preference", 0.0),
-            },
-            "learned": None if learned is None else learned.describe(),
-            "calibration": {
-                **calibration,
-                "roles": {role: calibration["roles"][role] for role in CORE_ROLES},
-            },
-            "evaluation": evaluate_kit(rows, target, calibration).to_dict(),
-        }
-        write_json(staging / KIT_FILE, document)
-        staging.chmod(0o755)  # mkdtemp makes it 0700
-        folder = staging.rename(root / identifier)
+            folder.write_json(KIT_FILE, document)
+        kits.rename(staging, kits, identifier)
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        with suppress(OSError):
+            kits.remove_tree(staging)
         raise
-    return StoredKit(folder, document)
+    return StoredKit(kits.path / identifier, document)
 
 
-def _copy_sample(row: Mapping[str, Any], destination: Path) -> None:
+def _repair(
+    kits: Folder, kit: StoredKit, rows: Mapping[str, Mapping[str, Any]], base: Path
+) -> None:
+    """Replace a kit's samples folder with fresh copies. ``kit.json`` is kept.
+
+    The old folder is moved aside, not written into: it may be a link.
+    """
+
+    staging = kits.make_temporary(".new-")
+    try:
+        with kits.child(staging) as fresh, kits.child(kit.id) as folder:
+            _copy_samples(fresh, rows, base)
+            if folder.exists(SAMPLES_FOLDER):
+                folder.rename(SAMPLES_FOLDER, fresh, "replaced")
+            fresh.rename(SAMPLES_FOLDER, folder, SAMPLES_FOLDER)
+    finally:
+        kits.remove_tree(staging)
+
+
+def _copy_samples(
+    folder: Folder, rows: Mapping[str, Mapping[str, Any]], base: Path
+) -> dict[str, AudioInfo]:
     """Copy the bytes that were scanned, or fail; never store something else."""
 
+    copied = {}
+    with folder.child(SAMPLES_FOLDER, create=True) as samples:
+        for role, row in sorted(rows.items()):
+            try:
+                payload = read_source(Path(row["source_root"]), row["path"], base)
+            except (OSError, ValueError):
+                raise StaleLibrary(
+                    "a chosen source sample cannot be read; scan again"
+                ) from None
+            if hashlib.sha256(payload).hexdigest() != row["sha256"]:
+                raise StaleLibrary("a chosen source sample changed since the scan; scan again")
+            samples.write_new(Path(_sample_path(role, row)).name, payload)
+            copied[role] = probe_bytes(payload)
+    return copied
+
+
+def _stored_ids(base: Path) -> list[str]:
     try:
-        payload = Path(row["source_path"]).read_bytes()
-    except OSError as exc:
-        raise StaleLibrary("a chosen source sample cannot be read; scan again") from exc
-    if hashlib.sha256(payload).hexdigest() != row["sha256"]:
-        raise StaleLibrary("a chosen source sample changed since the scan; scan again")
-    destination.write_bytes(payload)
+        kits = open_folder(base, KITS_FOLDER)
+    except FileNotFoundError:
+        return []
+    with kits:
+        return [name for name in kits.names() if _KIT_ID.fullmatch(name) and kits.is_folder(name)]
 
 
-def _stored_ids(base: Path) -> Iterator[str]:
-    root = base / KITS_FOLDER
-    if root.is_dir():
-        for path in sorted(root.iterdir()):
-            if _KIT_ID.fullmatch(path.name) and path.is_dir() and not path.is_symlink():
-                yield path.name
-
-
-def _kit_folder(app_data: str | Path | None, identifier: object) -> Path:
-    """The existing folder for a kit id. An id is a hash, so it cannot leave the store."""
+def _open_store(app_data: str | Path | None, identifier: object) -> Folder:
+    """The open kits folder, after checking that it holds a kit with this id."""
 
     if not isinstance(identifier, str) or not _KIT_ID.fullmatch(identifier):
         raise ValueError("a kit id is 64 lowercase hex digits")
-    folder = resolve_app_data(app_data) / KITS_FOLDER / identifier
-    if folder.is_symlink() or not folder.is_dir():
-        raise KitNotFound("no stored kit has this id")
-    return folder
+    try:
+        kits = open_folder(resolve_app_data(app_data), KITS_FOLDER)
+    except FileNotFoundError:
+        raise KitNotFound("no stored kit has this id") from None
+    if not kits.is_folder(identifier):
+        with kits:
+            raise KitNotFound("no stored kit has this id")
+    return kits
+
+
+def _read_document(folder: Folder, identifier: str) -> dict[str, Any]:
+    """Load and check ``kit.json``. Whatever is wrong with it is a ``ValueError``."""
+
+    try:
+        document = parse_json(folder.read(KIT_FILE, _MAX_DOCUMENT_BYTES))
+        _check_document(document, identifier)
+    except FileNotFoundError:
+        raise ValueError(f"{KIT_FILE} is missing") from None
+    except (AttributeError, KeyError, OverflowError, RecursionError, TypeError) as exc:
+        raise ValueError(f"{KIT_FILE} is malformed") from exc
+    return document
 
 
 def _check_document(document: Any, identifier: str) -> None:
@@ -569,8 +651,8 @@ def _check_document(document: Any, identifier: str) -> None:
     ):
         raise ValueError(f"{KIT_FILE} is not a version {SCHEMA_VERSION} stored kit")
     required = {
-        "name", "genre", "subgenre", "seed", "created_at", "manifest", "samples",
-        "scores", "learned", "calibration", "evaluation",
+        "name", "genre", "subgenre", "seed", "created_at", "pad_leading", "manifest",
+        "samples", "scores", "learned", "calibration", "evaluation",
     }  # fmt: skip
     if missing := required - set(document):
         raise ValueError(f"{KIT_FILE} is missing {sorted(missing)}")
@@ -584,11 +666,63 @@ def _check_document(document: Any, identifier: str) -> None:
         raise ValueError(f"{KIT_FILE} samples do not match its manifest")
     for role, entry in entries.items():
         if (
-            samples[role].get("path") != entry.relative_path
+            not isinstance(samples[role], dict)
+            or samples[role].get("path") != entry.relative_path
             or samples[role].get("sha256") != entry.sha256
             or not _SAMPLE_PATH.fullmatch(entry.relative_path)
+            or not _valid_descriptors(samples[role].get("descriptors"))
         ):
             raise ValueError(f"{KIT_FILE} has a bad {role} sample entry")
+
+    learned, scores = document["learned"], document["scores"]
+    valid = {
+        "name": isinstance(document["name"], str),
+        "seed": type(document["seed"]) is int,
+        "created_at": isinstance(document["created_at"], str),
+        "pad_leading": isinstance(document["pad_leading"], bool),
+        "learned": learned is None
+        or (isinstance(learned, dict) and is_revision(learned.get("revision"))),
+        "scores": isinstance(scores, dict) and all(map(is_finite_number, scores.values())),
+        "calibration": _valid_calibration(document["calibration"]),
+        "evaluation": _valid_evaluation(document["evaluation"]),
+    }
+    if bad := [name for name, good in valid.items() if not good]:
+        raise ValueError(f"{KIT_FILE} has a bad {', '.join(bad)}")
+
+
+def _valid_descriptors(value: Any) -> bool:
+    return isinstance(value, dict) and all(
+        isinstance(block := value.get(name), dict)
+        and all(is_finite_number(v) for v in block.values() if type(v) in (int, float))
+        for name in ("timbre", "envelope")
+    )
+
+
+def _valid_calibration(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and isinstance(roles := value.get("roles"), dict)
+        and set(CORE_ROLES) <= set(roles)
+        and all(
+            isinstance(fields, dict)
+            and all(
+                isinstance(anchors, dict)
+                and {"p25", "p50", "p75"} <= set(anchors)
+                and all(map(is_finite_number, anchors.values()))
+                for anchors in fields.values()
+            )
+            for fields in roles.values()
+        )
+    )
+
+
+def _valid_evaluation(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and is_score(value.get("score"))
+        and all(isinstance(value.get(name), dict) for name in ("components", "roles"))
+        and all(isinstance(value.get(name), list) for name in ("strengths", "warnings"))
+    )
 
 
 def _check_name(name: object) -> str:

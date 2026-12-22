@@ -6,8 +6,8 @@ response. EOF on stdin ends the loop with exit status 0.
 
 Diagnostics go to stderr as JSON lines. Log records carry only method names
 from the method table, numeric or non-path ids, status codes and timings.
-Anything path-like is redacted, tracebacks and exception messages are never
-logged, and result paths (``pattern.render``, ``kit.chain_preview``,
+Paths and audio filenames are redacted (the response still echoes its id),
+tracebacks and exception messages are never logged, and result paths (``pattern.render``, ``kit.chain_preview``,
 ``rating.pair``, ``generate.candidates`` previews, ``process.preview``,
 ``process.commit``, ``kits.*``) are never logged.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
 from ghostbreak.appdata import APP_DATA_ENV
-from ghostbreak.audition.ratings import is_path_like
+from ghostbreak.audition.ratings import is_private_name
 from ghostbreak.rpc.errors import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
@@ -46,10 +46,10 @@ _log = logging.getLogger(LOGGER_NAME)
 
 
 def scrub(value: Any) -> Any:
-    """Return ``value`` with every path-like string replaced by a placeholder."""
+    """Return ``value`` with every path or audio filename replaced by a placeholder."""
 
     if isinstance(value, str):
-        return REDACTED if is_path_like(value) else value
+        return REDACTED if is_private_name(value) else value
     if isinstance(value, Mapping):
         return {scrub(str(key)): scrub(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -58,7 +58,7 @@ def scrub(value: Any) -> Any:
 
 
 class _PathSafeFilter(logging.Filter):
-    """Last line of defence: nothing path-like leaves through the handler."""
+    """Last line of defence: no path or audio filename leaves through the handler."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = scrub(record.getMessage())
