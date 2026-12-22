@@ -38,6 +38,22 @@ python -m ghostbreak.project.preflight "<card-folder>/GHOST" --patterns 16 \
 **Stop on any FAIL.** Keep the Flex filenames, trig LEDs and SHA-256
 table from this run. The checker returns a nonzero exit code on failure.
 
+### Custom banks
+
+For a set from `banks.build` or `write_custom_bank`, take `before.json` before
+building and `after.json` after it. Then check the set with `--custom`, its
+pattern count and its tempo. Without `--custom`, a one-pattern set is compared
+with the milestone break and fails.
+
+```sh
+python -m ghostbreak.project.preflight "<card-folder>/<set>" --custom \
+  --patterns 1 --bpm 124 \
+  --parent-listing-before "<card-folder>/before.json" \
+  --parent-listing-after "<card-folder>/after.json"
+```
+
+### Results
+
 | Step | Check before copying | Date | OS shown | PASS / FAIL |
 | --- | --- | --- | --- | --- |
 | 1 | AUDIO contains 44.1 kHz WAV copies. The project has 26 `.work` files and no `.strd`. | ______ | N/A | ______ |

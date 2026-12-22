@@ -15,6 +15,14 @@ Every key is optional. Tracks without a voice stay silent. Without ``tracks``,
 ``render_pattern`` voices all eight tracks (:data:`FULL_TRACK_ROLES`);
 ``synthetic_kit`` alone keeps the four core tracks, which is what
 ``kit.chain_preview`` builds its chain from.
+
+``kit_dir`` replaces the synthetic voices with the one-shots of a stored kit
+(:mod:`ghostbreak.kits.stored`).
+
+``FILL`` trigs are silent and ``!FILL`` trigs sound unless FILL mode is on:
+``fill_active`` turns it on throughout, ``fill_last_bar`` for the last bar of
+each loop. Other trig conditions depend on playback history or chance, which
+this renderer does not model, so those trigs always play.
 """
 
 from __future__ import annotations
@@ -29,7 +37,14 @@ from typing import Any
 
 import numpy as np
 
-from ghostbreak.audition.render import RENDER_VERSION, SAMPLE_RATE, SCALES, render
+from ghostbreak.audition.render import (
+    RENDER_VERSION,
+    SAMPLE_RATE,
+    SCALES,
+    check_render_length,
+    render,
+)
+from ghostbreak.kits.stored import load_stored_kit
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.project.breakbeat import Hit
 from ghostbreak.samples.audio import encode_wav
@@ -54,6 +69,7 @@ AUX_TRACK_ROLES: Mapping[int, str] = {
 FULL_TRACK_ROLES: Mapping[int, str] = {**DEFAULT_TRACK_ROLES, **AUX_TRACK_ROLES}
 KIT_KEYS = ("kind", "family", "seed", "tracks")
 MAX_SEED = 2**31 - 1
+STEPS_PER_BAR: Mapping[str, int] = {"1X": 16, "1/2X": 8, "1/4X": 4}
 
 
 @dataclass(frozen=True)
@@ -73,6 +89,9 @@ class PatternRender:
     rms: float
     peak: float
     render_version: int
+    fill_active: bool = False
+    fill_last_bar: bool = False
+    kit_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +108,9 @@ class PatternRender:
             "rms": self.rms,
             "peak": self.peak,
             "render_version": self.render_version,
+            "fill_active": self.fill_active,
+            "fill_last_bar": self.fill_last_bar,
+            "kit_id": self.kit_id,
         }
 
 
@@ -158,15 +180,30 @@ def render_pattern_audio(
     *,
     tempo: float | None = None,
     scale: str = "1X",
+    fill_active: bool = False,
+    fill_last_bar: bool = False,
 ) -> np.ndarray:
     """Render ``document`` with the reference renderer to float stereo."""
 
     if not isinstance(document, PatternDocument):
         raise TypeError("document must be a PatternDocument")
+    for name, value in (("fill_active", fill_active), ("fill_last_bar", fill_last_bar)):
+        if not isinstance(value, bool):
+            raise TypeError(f"{name} must be a boolean")
+    if scale not in SCALES:
+        raise ValueError(f"scale must be one of {SCALES}")
+    fill_from = document.length + 1
+    if fill_active:
+        fill_from = 1
+    elif fill_last_bar:
+        # The bar that ends the pattern, which is short when length is not whole bars.
+        bar = STEPS_PER_BAR[scale]
+        fill_from = (document.length - 1) // bar * bar + 1
     ordered = sorted(
         (step.seq, Hit(track.index, step.step, step.velocity))
         for track in document.tracks
         for step in track.steps
+        if step.plays(fill=step.step >= fill_from)
     )
     break_ = _DocumentBreak(document.length, tuple(hit for _, hit in ordered))
     return render(
@@ -196,20 +233,45 @@ def render_pattern(
     tempo: float | None = None,
     scale: str = "1X",
     cache_dir: str | Path | None = None,
+    kit_dir: str | Path | None = None,
+    fill_active: bool = False,
+    fill_last_bar: bool = False,
 ) -> PatternRender:
     """Render ``document`` to ``<cache_dir>/<sha256>.wav`` and describe it.
 
-    ``kit`` is a synthetic kit spec (see the module docstring). ``tempo``
+    ``kit`` is a synthetic kit spec (see the module docstring). ``kit_dir`` is
+    a stored kit folder whose WAVs are used instead; give one or the other.
+    ``fill_active`` and ``fill_last_bar`` turn on FILL mode. ``tempo``
     defaults to the document's ``bpm_hint``. ``cache_dir`` defaults to
     ``data/private/studio-cache``. The same inputs give the same file, so an
     existing file with that name is kept when its content hash matches and
-    rewritten otherwise.
+    rewritten otherwise. A render over ``MAX_RENDER_SECONDS`` is refused before
+    any voice is decoded.
     """
 
+    if not isinstance(document, PatternDocument):
+        raise TypeError("document must be a PatternDocument")
     if scale not in SCALES:
         raise ValueError(f"scale must be one of {SCALES}")
-    voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
-    audio = render_pattern_audio(document, voices, tempo=tempo, scale=scale)
+    played = float(document.bpm_hint) if tempo is None else _tempo(tempo)
+    check_render_length(document.length, played, scale)
+    kit_id = None
+    if kit_dir is not None:
+        if kit is not None:
+            raise ValueError("give either kit or kit_dir, not both")
+        stored = load_stored_kit(kit_dir)
+        kit_id = stored.kit_id
+        voices = stored.voices()
+    else:
+        voices = synthetic_kit(kit, default_roles=FULL_TRACK_ROLES)
+    audio = render_pattern_audio(
+        document,
+        voices,
+        tempo=tempo,
+        scale=scale,
+        fill_active=fill_active,
+        fill_last_bar=fill_last_bar,
+    )
     data = encode_render(audio)
     digest = hashlib.sha256(data).hexdigest()
 
@@ -219,7 +281,7 @@ def render_pattern(
         path=target,
         sha256=digest,
         pattern_id=document.id,
-        tempo=float(document.bpm_hint if tempo is None else tempo),
+        tempo=played,
         scale=scale,
         frames=int(audio.shape[0]),
         sample_rate=SAMPLE_RATE,
@@ -229,6 +291,9 @@ def render_pattern(
         rms=decoded[1],
         peak=decoded[0],
         render_version=RENDER_VERSION,
+        fill_active=fill_active,
+        fill_last_bar=fill_last_bar,
+        kit_id=kit_id,
     )
 
 
@@ -287,7 +352,10 @@ def _track_key(key: object) -> int:
 def _tempo(tempo: object) -> float:
     if isinstance(tempo, bool) or not isinstance(tempo, (int, float)):
         raise TypeError("tempo must be a number")
-    return float(tempo)
+    try:
+        return float(tempo)
+    except OverflowError:
+        raise ValueError("tempo is out of range") from None
 
 
 def _write_atomic(target: Path, data: bytes) -> None:

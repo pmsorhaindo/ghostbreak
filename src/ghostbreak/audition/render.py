@@ -27,6 +27,9 @@ RENDER_VERSION = 1
 SAMPLE_RATE = TARGET_RATE  # 44.1 kHz
 FADE_S = 0.002  # 2 ms monophonic cut
 LOOPS = 2
+# Longest render before voice tails, about 212 MB of mix. The longest pattern at
+# the slowest project tempo (64 steps, 1/4X, 30 BPM) takes 256 s.
+MAX_RENDER_SECONDS = 300.0
 
 # Seconds of one step at BPM=1 for each Normal scale (#66).
 _STEP_SECONDS_PER_BPM: dict[str, float] = {
@@ -101,6 +104,20 @@ def tick_duration_s(tempo: float) -> float:
     return 60.0 / (float(tempo) * 96.0)
 
 
+def check_render_length(steps: int, tempo: float, scale: str = "1X") -> None:
+    """Raise when :data:`LOOPS` loops exceed :data:`MAX_RENDER_SECONDS`.
+
+    Cheap, so callers run it before they decode or synthesise any voice.
+    """
+
+    seconds = LOOPS * steps * step_duration_s(tempo, scale)
+    if not seconds <= MAX_RENDER_SECONDS:
+        raise ValueError(
+            f"the render would last {seconds:.4g} s, over the {MAX_RENDER_SECONDS:g} s limit; "
+            "use a faster tempo, a faster scale or fewer steps"
+        )
+
+
 def amp_vol_to_gain_approximate(amp_vol: int) -> float:
     """Approximate amp VOL (0–64) → linear gain.
 
@@ -157,6 +174,7 @@ def render(
         raise ValueError(f"sample_rate must be {SAMPLE_RATE}")
     if scale not in _STEP_SECONDS_PER_BPM:
         raise ValueError(f"scale must be one of {SCALES}")
+    check_render_length(steps, tempo, scale)
     if not isinstance(kit, Mapping) or not kit:
         raise ValueError("kit must be a non-empty mapping of track → samples")
 

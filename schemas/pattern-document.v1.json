@@ -148,6 +148,17 @@
           "minimum": 1,
           "type": "integer"
         },
+        "trig_condition": {
+          "anyOf": [
+            {
+              "pattern": "^(?:!?(?:FILL|PRE|NEI|1ST)|[1-9][0-9]?%|[1-8]:[2-8])$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "trig_count": {
           "maximum": 8,
           "minimum": 1,
@@ -201,7 +212,7 @@
   "$id": "https://github.com/pmsorhaindo/ghostbreak/schemas/pattern-document.v1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "One ghostbreak pattern. id is the SHA-256 hex digest of the canonical JSON (sorted keys, compact separators) without id and meta. JSON Schema cannot express every rule. The Python loader also requires: unique track indexes in ascending order, step seq values forming 0..n-1 across the document, every step <= length, id equal to the content hash, and integer fields written without a fractional part (draft 2020-12 accepts 120.0 as an integer). Consumers that only run JSON Schema must check these themselves.",
+  "description": "One ghostbreak pattern. id is the SHA-256 hex digest of the canonical JSON (sorted keys, compact separators) without id and meta. JSON Schema cannot express every rule. The Python loader also requires: unique track indexes in ascending order, step seq values forming 0..n-1 across the document, every step <= length, A <= B in an A:B trig_condition, id equal to the content hash, and integer fields written without a fractional part (draft 2020-12 accepts 120.0 as an integer). Consumers that only run JSON Schema must check these themselves.",
   "properties": {
     "bpm_hint": {
       "maximum": 2147483647,

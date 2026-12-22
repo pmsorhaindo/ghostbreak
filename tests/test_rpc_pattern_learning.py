@@ -57,6 +57,17 @@ LEGACY_METHODS = {
     "process.preview",
     "process.commit",
 }
+LIBRARY_METHODS = {
+    "patterns.generate_family",
+    "patterns.list",
+    "patterns.get",
+    "patterns.delete",
+    "patterns.audition",
+    "combo.rate",
+    "combo.ratings",
+    "banks.preview_plan",
+    "banks.build",
+}
 
 
 @pytest.fixture()
@@ -127,7 +138,7 @@ class TestMethodTable:
     def test_new_methods_registered_and_legacy_kept(self) -> None:
         assert NEW_METHODS <= set(METHODS)
         assert LEGACY_METHODS <= set(METHODS)
-        assert set(METHODS) == NEW_METHODS | LEGACY_METHODS
+        assert set(METHODS) == NEW_METHODS | LEGACY_METHODS | LIBRARY_METHODS
 
     def test_targets_are_public_python_functions(self) -> None:
         assert METHODS["rating.pair"].target is render_matched_pair

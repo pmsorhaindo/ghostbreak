@@ -46,6 +46,15 @@ LEGACY_METHODS = {
     "prefs.get",
     "prefs.reload",
     "generate.candidates",
+    "patterns.generate_family",
+    "patterns.list",
+    "patterns.get",
+    "patterns.delete",
+    "patterns.audition",
+    "combo.rate",
+    "combo.ratings",
+    "banks.preview_plan",
+    "banks.build",
 }
 
 HPF = {
