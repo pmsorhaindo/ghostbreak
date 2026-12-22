@@ -21,6 +21,14 @@ export interface AudioContextLike {
   decodeAudioData(bytes: ArrayBuffer): Promise<AudioBufferLike>;
   createBufferSource(): SourceLike;
   resume(): Promise<void>;
+  /** Releases the audio device. Browsers cap how many contexts can be open. */
+  close?(): Promise<void>;
+}
+
+function closeContext(ctx: AudioContextLike): void {
+  ctx.close?.().catch(() => {
+    // Already closed.
+  });
 }
 
 export type PlayState =
@@ -61,7 +69,13 @@ export class SlicePlayer {
     this.buffer = null;
     this.playback = playback;
     const generation = this.generation;
-    const buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    let buffer: AudioBufferLike;
+    try {
+      buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    } catch (error) {
+      if (generation !== this.generation) return null;
+      throw error;
+    }
     if (generation !== this.generation) return null;
     this.buffer = buffer;
     return buffer;
@@ -79,8 +93,10 @@ export class SlicePlayer {
 
   /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
   dispose(): void {
+    if (this.disposed) return;
     this.stop();
     this.disposed = true;
+    closeContext(this.ctx);
   }
 
   stop(): void {
@@ -110,7 +126,11 @@ export class SlicePlayer {
     if (!this.buffer) throw new Error("no chain loaded");
     this.stop();
     const generation = this.generation;
-    await this.ctx.resume();
+    try {
+      await this.ctx.resume();
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
     if (generation !== this.generation) return;
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffer;
@@ -156,6 +176,8 @@ export class WavPlayer {
   private generation = 0;
   private disposed = false;
   private durationS = 0;
+  /** Context time at which the playing WAV's first frame sounded, or would have. */
+  private originS = 0;
   private listeners = new Set<(state: WavPlayState) => void>();
 
   constructor(
@@ -175,7 +197,13 @@ export class WavPlayer {
     this.buffer = null;
     this.durationS = durationS;
     const generation = this.generation;
-    const buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    let buffer: AudioBufferLike;
+    try {
+      buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+    } catch (error) {
+      if (generation !== this.generation) return null;
+      throw error;
+    }
     if (generation !== this.generation) return null;
     this.buffer = buffer;
     return buffer;
@@ -186,8 +214,47 @@ export class WavPlayer {
     if (!this.buffer) throw new Error("no audio loaded");
     this.stop();
     const generation = this.generation;
-    await this.ctx.resume();
+    try {
+      await this.ctx.resume();
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
     if (generation !== this.generation) return;
+    this.begin(label, 0);
+  }
+
+  /**
+   * Plays another render of the same timeline from the current position, or from the start when
+   * nothing plays. The old render sounds until the new one is decoded. Resolves to false when a later
+   * call superseded this one, or after `dispose()`.
+   */
+  async swap(url: string, durationS: number, label: string): Promise<boolean> {
+    if (this.disposed) return false;
+    const generation = ++this.generation;
+    let buffer: AudioBufferLike;
+    try {
+      buffer = await this.ctx.decodeAudioData(await this.fetchBytes(url));
+      if (generation === this.generation) await this.ctx.resume();
+    } catch (error) {
+      if (generation !== this.generation) return false;
+      throw error;
+    }
+    if (generation !== this.generation) return false;
+    const position = this.state.mode === "playing" ? Math.max(0, this.ctx.currentTime - this.originS) : 0;
+    this.stop();
+    this.buffer = buffer;
+    this.durationS = durationS;
+    // The two renders' tails differ in length, so the new one may already be over.
+    this.begin(label, position < durationS ? position : 0);
+    return true;
+  }
+
+  /** Abandons a pending load, play or swap. What already plays goes on. */
+  cancelPending(): void {
+    this.generation += 1;
+  }
+
+  private begin(label: string, offsetS: number): void {
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffer;
     source.connect(this.ctx.destination);
@@ -198,14 +265,17 @@ export class WavPlayer {
       }
     };
     this.source = source;
-    source.start(0, 0, this.durationS);
+    this.originS = this.ctx.currentTime - offsetS;
+    source.start(0, offsetS, this.durationS - offsetS);
     this.set({ mode: "playing", label });
   }
 
   /** Stops for good: later loads and plays do nothing. For work still pending when a view closes. */
   dispose(): void {
+    if (this.disposed) return;
     this.stop();
     this.disposed = true;
+    closeContext(this.ctx);
   }
 
   stop(): void {

@@ -25,12 +25,21 @@ Views so far:
   `process.commit`. Recipe presets and `KitFlags.recipe` JSON load into the
   builder; DSP stays in Python. `pad_leading` remains off by default
   ([padding-policy.md](../docs/padding-policy.md)).
+- **Pattern & kit library** (#152) lists stored pattern families next to the kits
+  in app data and generates new families (`patterns.*`, `kits.*`). Any pattern
+  plays on any kit's own one-shots; the FILL toggle and the kit can change while
+  it plays, at the same position. Patterns, kits and pairs get separate star
+  ratings (`combo.*`), which filter and sort both lists. Up to 16 patterns become
+  slots A01 to A16 of a custom bank (`banks.*`), and unwanted patterns, families
+  and kits can be deleted after a confirmation. See
+  [pattern-library.md](../docs/pattern-library.md).
 
 Octatrack binary marker writes (`markers.work` / `.ot`) remain gated until
 hardware capture (#110 / #111). Layout and slice playback are plan-only or
 read-only; pattern rating only appends the private ratings log and writes the
 weights JSON; the recipe editor only caches preview WAVs and (on commit) writes
-one pool file with `ProcessingRecord` provenance. The app says so.
+one pool file with `ProcessingRecord` provenance. Exporting a custom bank writes a
+new set on the test card, without trig conditions until #110. The app says so.
 
 ## Run it
 
@@ -55,6 +64,15 @@ GHOSTBREAK_RPC=/path/to/.venv/bin/ghostbreak-rpc npm start
 GHOSTBREAK_RPC="python3 -m ghostbreak.rpc" npm start
 ```
 
+Exporting a custom bank needs a test card folder. The sidecar writes nowhere
+else, and refuses to export without one:
+
+```bash
+GHOSTBREAK_TEST_CARD=/path/to/test-card npm start
+```
+
+`GHOSTBREAK_APP_DATA` points the library at another folder than the default.
+
 The app passes `--cache-dir` itself (`<userData>/studio-cache`). Cached WAVs are
 stored there under their SHA-256 and played through a `gb-audio://` protocol
 that serves only regular `<sha256>.wav` files from that folder (no symlinks) and
@@ -69,9 +87,10 @@ npm test            # Vitest: unit, component (jsdom) and real-sidecar tests
 npm run typecheck   # tsc over src and test
 ```
 
-`test/sidecar.integration.test.ts` runs the real `ghostbreak-rpc`, so it needs
-the Python install above. Without it the file is skipped, unless
-`GHOSTBREAK_REQUIRE_RPC=1` is set (CI does). It compares live responses with
+`test/sidecar.integration.test.ts` and `test/patternBank.integration.test.ts` run
+the real `ghostbreak-rpc`, so they need the Python install above. Without it they
+are skipped, unless
+`GHOSTBREAK_REQUIRE_RPC=1` is set (CI does). The first compares live responses with
 the fixtures in `test/fixtures/` and checks that the chain preview's slice
 offsets equal `kit.layout`'s chain placements. If a Python change alters a
 response, regenerate the fixtures:
