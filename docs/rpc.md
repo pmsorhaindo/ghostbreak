@@ -7,7 +7,7 @@ gets one array back. Notifications (no `id`) get nothing. EOF on stdin exits
 with status 0.
 
 ```
-ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--app-data DIR] [--quiet]
+ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--app-data DIR] [--test-card DIR] [--quiet]
 python -m ghostbreak.rpc
 ```
 
@@ -34,6 +34,12 @@ four application codes from the JSON-RPC server range, listed under
   `$GHOSTBREAK_APP_DATA`, then the per-user data folder), also a server setting.
   Results do name sample roots and stored kit files, because the app shows and
   plays them.
+- The pattern library (`--app-data`, then `$GHOSTBREAK_APP_DATA`, then the
+  per-user data folder) is a server setting as well. Patterns, families and kits
+  are named by id. A link at or below `patterns/`, `kits/` or `ratings/` that
+  leads out of the library is refused.
+- The test card (`--test-card`, then `$GHOSTBREAK_TEST_CARD`) is a server
+  setting with no default. `banks.build` writes only within it.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
   Path-like strings and audio filenames (`audition.ratings.is_private_name`)
@@ -48,7 +54,7 @@ Each method calls one public Python function and only converts JSON.
 
 | Method | Python function | Params | Result |
 | --- | --- | --- | --- |
-| `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`) | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version` |
+| `pattern.render` | `ghostbreak.audition.pattern_render.render_pattern` | `pattern` (PatternDocument v1), optional `kit` or `kit_id`, `tempo`, `scale` (`1X`, `1/2X`, `1/4X`), `fill_active`, `fill_last_bar` | `path`, `sha256`, `pattern_id`, `tempo`, `scale`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version`, `fill_active`, `fill_last_bar`, `kit_id` |
 | `generate.bank` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed` (0), `count` (16), `styles`, `groove` (`{seed, intensity}`) | `count`, `patterns` (PatternDocument v1 objects) |
 | `locks.registry` | `ghostbreak.project.lockregistry.lock_registry` | none | `schema`, `source`, `record`, `statuses`, `counts`, `locks` (index, key, page, label, status, source, range, writer, document_field) |
 | `kit.layout` | `ghostbreak.project.kitlayout.plan_layout` (`compare_layouts` for `"compare"`) | `kits`, optional `layout` (`"one-slot-per-hit"`), `slot_type`, `guard_frames`, `max_slices`, `flex_ram_budget_mb`, `flex_ram_margin` | a `ghostbreak.kit-layout` plan, or a `ghostbreak.kit-layout-comparison` |
@@ -64,14 +70,21 @@ Each method calls one public Python function and only converts JSON.
 | `process.preview` | `ghostbreak.samples.recipe_preview.preview_recipe` | `source`, optional `recipe`, `bit_depth` (24) | cached preview WAV, before/after metrics, recipe provenance |
 | `process.commit` | `ghostbreak.samples.recipe_preview.commit_recipe` | `source`, `audio_pool`, optional `recipe`, `bit_depth`, `container`, `dither_seed` | one imported pool file with `ProcessingRecord` provenance |
 | `kits.*` | see [Stored kits](#stored-kits-147-148) | | |
+| `patterns.*`, `combo.*`, `banks.*` | see [Pattern library](#pattern-library-149-150) | | |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
-tracks without a voice are silent. WAVs are 44.1 kHz, 24-bit, stereo, peak
-limited to full scale, undithered, so the same request gives the same bytes.
+tracks without a voice are silent. Two loops may last at most 300 s and a stored
+kit sample at most 60 s; longer requests are `-32602`, checked before any audio
+is decoded. The limit covers slow scales and a slow `bpm_hint`. WAVs are
+44.1 kHz, 24-bit, stereo, peak limited to full scale, undithered, so the same
+request gives the same bytes.
 
 The reference renderer plays each step once. `trig_count`, `sample_lock`,
 `slice` and `locks` in a document are ignored by `pattern.render` for now.
+`FILL` and `!FILL` trig conditions are honoured: `fill_active` turns FILL mode on
+throughout and `fill_last_bar` for the last bar of each loop. Trigs with any
+other condition always play.
 
 A synthetic kit spec (no paths) is
 `{"kind": "synthetic", "family": "bright-clean", "seed": 0, "tracks": {"0": "kick"}}`.
@@ -586,6 +599,42 @@ Errors: `-32602` for bad params, an empty library or a role with no usable
 one-shots; `-32004` when app-data cannot be read or written, or a source sample
 changed since the scan, or a symlink stands where a stored folder should be;
 `-32005` when no stored kit has the id.
+
+## Pattern library (#149, #150)
+
+Behaviour is described in [pattern-library.md](pattern-library.md).
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `patterns.generate_family` | `genre`, optional `subgenre`, `seed` (0), `count` (4, from 2 to 8), `name`, `bpm`, `groove_intensity` (0), `save` (true) | `saved`, `family`, `patterns` (PatternDocuments in bank order) |
+| `patterns.list` | optional `group` (`"family"` or `"flat"`), `genre`, `subgenre`, `family_id`, `kit_id`, `min_rating`, `sort` (`"newest"`, `"name"`, `"rating"`) | `total`, `unreadable`, then `families` and `ungrouped`, or `patterns` |
+| `patterns.get` | `pattern_id` | metadata, `rating`, `pattern` |
+| `patterns.delete` | `pattern_id` or `family_id` | `deleted` ids, `count` |
+| `patterns.audition` | `pattern_id`, optional `kit_id` or `kit`, `tempo`, `scale`, `fill_active`, `fill_last_bar` | as `pattern.render`, plus `name` |
+| `combo.rate` | `pattern_id`, `kit_id`, any of `pattern_rating`, `kit_rating`, `combo_rating` (1 to 5), optional `notes` | `recorded`, then `pattern`, `kit` and `combo` statistics |
+| `combo.ratings` | optional `pattern_id`, `kit_id` | `total`, `corrupt_count`, `patterns`, `kits`, `combos`, best first |
+| `banks.preview_plan` | `slots`, optional `kit_id`, `bpm`, `micro_timing` (false), `flex_ram_budget_mb` (64) | the plan: `ready`, `slots`, `flex_slots`, `flex_ram`, `issues` |
+| `banks.build` | as above, plus `set_name`, `project_name`, optional `card`, `os_version` | `set_dir`, `project_dir`, `samples`, `bank_checksum`, `preflight`, `plan` |
+
+A slot is `{"pattern_id": id}` or `{"family_id": id}`, which adds the whole
+family. A request holds at most 16 slots and 16 patterns. Either kind may carry
+its own `kit_id`; otherwise the top-level one applies.
+With `kit_id` set, `patterns.list` sorts and filters by the combination's rating
+instead of the pattern's own.
+
+`banks.preview_plan` writes nothing. `banks.build` refuses a plan that is not
+`ready`. It writes to the server's `--test-card` folder and is `-32602` without
+one. `card` can name a folder within the test card; a path or link that resolves
+outside it, or inside the library, is refused. The set must not exist yet.
+
+`preflight` is `{"passed": false, "listing": "passed", "project": "passed",
+"parent": "pending", "files": n}`. A set that fails the listing or project check
+is removed and never returned. `passed` stays false because comparing the card's
+parent folder is manual ([run sheet](full-bank-run-sheet.md#custom-banks)).
+
+An unknown kit is `-32005`, an unknown pattern or family is `-32006`, and a
+library that cannot be read or written, or is reached through a link, is
+`-32004`.
 
 ## Golden fixtures
 

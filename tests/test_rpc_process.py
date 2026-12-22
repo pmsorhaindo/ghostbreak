@@ -57,6 +57,15 @@ LEGACY_METHODS = {
     "kits.evaluate",
     "kits.rate",
     "kits.learn",
+    "patterns.generate_family",
+    "patterns.list",
+    "patterns.get",
+    "patterns.delete",
+    "patterns.audition",
+    "combo.rate",
+    "combo.ratings",
+    "banks.preview_plan",
+    "banks.build",
 }
 
 HPF = {

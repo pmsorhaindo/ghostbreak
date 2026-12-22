@@ -3,7 +3,8 @@
 ``pattern_feature_vector(doc)`` maps a :class:`~ghostbreak.model.pattern_doc.PatternDocument`
 to a fixed-order vector over :data:`PATTERN_FEATURE_SPACE`, the
 :class:`~ghostbreak.learning.bt.FeatureSpace` that ``learning.bt.fit`` consumes.
-Features are pure functions of the document's trigs: no audio, no files, no
+Features describe the pattern as it plays outside FILL mode, so FILL trigs are
+left out and !FILL trigs count. They are pure functions of the trigs: no audio, no files, no
 randomness, and no ``meta``, ``style`` or ``bpm_hint`` (so a rating cannot
 leak private names or learn a style label). See docs/pattern-features.md.
 
@@ -179,7 +180,7 @@ def _active_trigs(doc: PatternDocument) -> list[tuple[int, Step]]:
         (track.index, step)
         for track in doc.tracks
         for step in track.steps
-        if step.velocity > 0
+        if step.velocity > 0 and step.plays()
     ]
 
 

@@ -9,7 +9,8 @@ from the method table, numeric or non-path ids, status codes and timings.
 Paths and audio filenames are redacted (the response still echoes its id),
 tracebacks and exception messages are never logged, and result paths (``pattern.render``, ``kit.chain_preview``,
 ``rating.pair``, ``generate.candidates`` previews, ``process.preview``,
-``process.commit``, ``kits.*``) are never logged.
+``process.commit``, ``kits.*``, ``patterns.audition``, ``banks.build``) are
+never logged.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from ghostbreak.rpc.methods import METHODS, Context
 
 LOGGER_NAME = "ghostbreak.rpc"
 CACHE_ENV = "GHOSTBREAK_STUDIO_CACHE"
+TEST_CARD_ENV = "GHOSTBREAK_TEST_CARD"
 REDACTED = "<redacted>"
 JSONRPC = "2.0"
 
@@ -106,14 +108,18 @@ class RpcServer:
         ratings_path: str | Path | None = None,
         weights_path: str | Path | None = None,
         app_data: str | Path | None = None,
+        test_card: str | Path | None = None,
     ) -> None:
         if cache_dir is None and os.environ.get(CACHE_ENV):
             cache_dir = os.environ[CACHE_ENV]
+        test_card = test_card or os.environ.get(TEST_CARD_ENV) or None
         self.context = Context(
             cache_dir=None if cache_dir is None else Path(cache_dir),
             ratings_path=None if ratings_path is None else Path(ratings_path),
             weights_path=None if weights_path is None else Path(weights_path),
             app_data=None if app_data is None else Path(app_data),
+            # Resolved once: a link swapped in later cannot move the boundary.
+            test_card=None if test_card is None else Path(test_card).expanduser().resolve(),
         )
 
     def handle_line(self, line: bytes | str) -> str | None:
@@ -299,9 +305,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "folder for kits.*: sample sources, stored kits and kit ratings "
+            "library folder for patterns, kits, sample sources and ratings "
             f"(default ${APP_DATA_ENV} or the per-user data folder)"
         ),
+    )
+    parser.add_argument(
+        "--test-card",
+        type=Path,
+        default=None,
+        help=f"the only folder banks.build may write in (default ${TEST_CARD_ENV}; unset disables banks.build)",
     )
     parser.add_argument("--quiet", action="store_true", help="only log warnings")
     return parser
@@ -314,7 +326,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Keep stray prints from libraries off the protocol channel.
     sys.stdout = sys.stderr
     try:
-        server = RpcServer(args.cache_dir, args.ratings, args.weights, args.app_data)
+        server = RpcServer(
+            args.cache_dir, args.ratings, args.weights, args.app_data, args.test_card
+        )
         return server.serve(sys.stdin.buffer, out)
     except KeyboardInterrupt:
         return 130

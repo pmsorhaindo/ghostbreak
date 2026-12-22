@@ -16,6 +16,12 @@ changes the identity.
 without loss. Micro-timing is not part of a Break, so it travels as
 per-step ``micro_ticks`` and comes back out through ``offsets()``, in the
 ``{(track, step): ticks}`` form the bank writer takes.
+
+A step may carry ``trig_condition``, one Octatrack TRIG CONDITION token (MKII
+manual OS 1.40C §12.13; see :data:`TRIG_CONDITION_PATTERN`). It is left out of
+the JSON when unset, so documents written before it existed keep their id. The
+document is where conditions live for now: the bytes that store them in a bank
+file are unverified (#110), so no writer emits them.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ import argparse
 import copy
 import hashlib
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -51,6 +58,14 @@ MAX_LOCK_VALUE = 127
 BREAK_STEPS = 64
 MAX_STEPS = 64
 
+FILL = "FILL"
+NOT_FILL = "!FILL"
+# FILL, PRE, NEI and 1ST with their "!" negations, a percentage, or A:B (the
+# pattern's A-th play out of every B). The manual names these forms but does
+# not list the percentages the unit offers, so 1% to 99% are all accepted.
+TRIG_CONDITION_PATTERN = r"^(?:!?(?:FILL|PRE|NEI|1ST)|[1-9][0-9]?%|[1-8]:[2-8])$"
+_TRIG_CONDITION = re.compile(TRIG_CONDITION_PATTERN)
+
 GROOVE_SOURCES = ("none", "generated", "explicit")
 
 _TRACK_NAMES = {0: "kick", 1: "snare", 2: "hat", 3: "perc"}
@@ -70,6 +85,26 @@ def _int_in(name: str, value: object, low: int, high: int) -> int:
 
 def _optional_int_in(name: str, value: object, low: int, high: int) -> int | None:
     return None if value is None else _int_in(name, value, low, high)
+
+
+def check_trig_condition(value: object) -> str | None:
+    """Return ``value`` when it is a TRIG CONDITION token or ``None``, else raise."""
+
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("trig_condition must be a string or null")
+    # fullmatch, because "$" alone would let a trailing newline through.
+    valid = _TRIG_CONDITION.fullmatch(value) is not None
+    if valid and ":" in value:
+        first, _, every = value.partition(":")
+        valid = int(first) <= int(every)
+    if not valid:
+        raise ValueError(
+            f"unknown trig_condition {value!r}; expected FILL, !FILL, PRE, !PRE, NEI, "
+            "!NEI, 1ST, !1ST, a percentage such as 50% or A:B such as 1:2"
+        )
+    return value
 
 
 def _optional_str(name: str, value: object) -> str | None:
@@ -124,6 +159,7 @@ class Step:
     sample_lock: int | None = None
     slice: int | None = None
     locks: Mapping[str, int] = field(default_factory=dict)
+    trig_condition: str | None = None
 
     def __post_init__(self) -> None:
         _int_in("step", self.step, 1, MAX_STEPS)
@@ -143,9 +179,23 @@ class Step:
                 raise ValueError("lock names must not be empty")
             locks[key] = _int_in(f"lock {key}", value, 0, MAX_LOCK_VALUE)
         object.__setattr__(self, "locks", MappingProxyType(locks))
+        check_trig_condition(self.trig_condition)
+
+    def plays(self, *, fill: bool = False) -> bool:
+        """Whether the trig sounds with FILL mode on (``fill``) or off.
+
+        Only FILL and !FILL are decided here. Every other condition depends on
+        playback history or chance and counts as playing.
+        """
+
+        if self.trig_condition == FILL:
+            return fill
+        if self.trig_condition == NOT_FILL:
+            return not fill
+        return True
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "step": self.step,
             "velocity": self.velocity,
             "seq": self.seq,
@@ -155,6 +205,11 @@ class Step:
             "slice": self.slice,
             "locks": dict(self.locks),
         }
+        # Left out when unset so documents written before trig_condition
+        # existed keep their content hash.
+        if self.trig_condition is not None:
+            data["trig_condition"] = self.trig_condition
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Step:
@@ -162,7 +217,7 @@ class Step:
             "step",
             data,
             {"step", "velocity", "seq"},
-            {"micro_ticks", "trig_count", "sample_lock", "slice", "locks"},
+            {"micro_ticks", "trig_count", "sample_lock", "slice", "locks", "trig_condition"},
         )
         return cls(
             step=data["step"],
@@ -173,6 +228,7 @@ class Step:
             sample_lock=data.get("sample_lock"),
             slice=data.get("slice"),
             locks=data.get("locks", {}),
+            trig_condition=data.get("trig_condition"),
         )
 
 
@@ -482,6 +538,8 @@ class PatternDocument:
                     raise ValueError("Break cannot hold trig_count or sample_lock")
                 if step.slice is not None or step.locks:
                     raise ValueError("Break cannot hold slice or locks")
+                if step.trig_condition is not None:
+                    raise ValueError("Break cannot hold trig_condition")
                 ordered.append((step.seq, Hit(track.index, step.step, step.velocity)))
         ordered.sort(key=lambda pair: pair[0])
         return Break(self.style, self.bpm_hint, tuple(hit for _, hit in ordered))
@@ -539,6 +597,9 @@ def pattern_json_schema() -> dict[str, Any]:
                 "propertyNames": {"minLength": 1},
                 "additionalProperties": ranged(0, MAX_LOCK_VALUE),
             },
+            "trig_condition": nullable(
+                {"type": "string", "pattern": TRIG_CONDITION_PATTERN}
+            ),
         },
     }
     track = {
@@ -581,6 +642,7 @@ def pattern_json_schema() -> dict[str, Any]:
             "JSON Schema cannot express every rule. The Python loader also "
             "requires: unique track indexes in ascending order, step seq "
             "values forming 0..n-1 across the document, every step <= length, "
+            "A <= B in an A:B trig_condition, "
             "id equal to the content hash, and integer fields written without "
             "a fractional part (draft 2020-12 accepts 120.0 as an integer). "
             "Consumers that only run JSON Schema must check these themselves."

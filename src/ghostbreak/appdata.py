@@ -8,6 +8,8 @@ learned kit weights live under one app-data folder outside the repository::
     <app_data>/feature-calibration.json  library percentiles
     <app_data>/kits/<kit-id>/            stored kits
     <app_data>/kit-learning/             ratings log and learned weights
+    <app_data>/patterns/<pattern-id>/    stored patterns (#150)
+    <app_data>/ratings/                  pattern, kit and combination ratings (#150)
 
 The folder is, in order: an explicit argument, ``$GHOSTBREAK_APP_DATA``, then
 the platform's per-user data folder. Nothing is created until something is

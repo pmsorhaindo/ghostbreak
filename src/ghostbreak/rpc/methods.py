@@ -29,6 +29,12 @@ RPC method                Python function
 ``kits.evaluate``         ``ghostbreak.kits.evaluate.evaluate_kit``
 ``kits.rate``             ``ghostbreak.kits.evaluate.rate_kit``
 ``kits.learn``            ``ghostbreak.kits.evaluate.learn_genre``
+``patterns.*``            ``ghostbreak.patterns.store.PatternStore`` and
+                          ``ghostbreak.generator.variations.generate_family``
+``combo.rate``            ``ghostbreak.patterns.combo_ratings.append_combo_ratings``
+``combo.ratings``         ``ghostbreak.patterns.combo_ratings.scan_combo_ratings``
+``banks.preview_plan``    ``ghostbreak.project.custom_bank.plan_custom_bank``
+``banks.build``           ``ghostbreak.project.custom_bank.write_custom_bank``
 ========================  ==============================================
 
 Handlers only convert JSON params to arguments and results back to JSON.
@@ -49,6 +55,11 @@ file through ``import_samples``. ``pad_leading`` stays opt-in.
 ``kits.*`` generate, store, evaluate and rate kits (#147, #148). They write only
 below the app-data folder, which is a server setting, and read source samples
 without changing them.
+
+``patterns.*``, ``combo.*`` and ``banks.*`` are the pattern library (#149,
+#150). Patterns, kits and ratings live under the server's app-data folder and
+are named by id. ``banks.build`` is the one method that writes Octatrack files:
+a new set within the server's test card (``--test-card``), never an existing one.
 """
 
 from __future__ import annotations
@@ -62,8 +73,10 @@ from typing import Any
 from ghostbreak.audition.chain_preview import render_chain_preview
 from ghostbreak.audition.pattern_render import render_pattern
 from ghostbreak.audition.pattern_session import render_matched_pair
+from ghostbreak.generator.variations import generate_family
 from ghostbreak.model.generate import generate_pattern_bank
 from ghostbreak.model.pattern_doc import PatternDocument
+from ghostbreak.project.custom_bank import plan_custom_bank, write_custom_bank
 from ghostbreak.project.kitbanks import LAYOUTS
 from ghostbreak.project.kitlayout import (
     DEFAULT_LAYOUT,
@@ -71,17 +84,19 @@ from ghostbreak.project.kitlayout import (
     compare_layouts,
     plan_layout,
 )
+from ghostbreak.patterns.combo_ratings import append_combo_ratings, scan_combo_ratings
 from ghostbreak.patterns.learn import load_pattern_fit
 from ghostbreak.patterns.ratings import (
     append_pattern_rating,
     fit_pattern_preferences,
     scan_pattern_ratings,
 )
+from ghostbreak.patterns.store import PatternStore
 from ghostbreak.kits.evaluate import evaluate_kit, learn_genre, rate_kit
 from ghostbreak.kits.store import delete_kit, generate_kits, get_kit, list_kits
 from ghostbreak.kits.subgenres import genre_tree
 from ghostbreak.project.lockregistry import lock_registry
-from ghostbreak.rpc import kits as kits_rpc, pattern_learning, process as process_rpc
+from ghostbreak.rpc import kits as kits_rpc, library, pattern_learning, process as process_rpc
 from ghostbreak.rpc.errors import invalid_params
 from ghostbreak.rpc.params import take
 from ghostbreak.samples.recipe_preview import commit_recipe, preview_recipe
@@ -96,6 +111,7 @@ class Context:
     ratings_path: Path | None = None
     weights_path: Path | None = None
     app_data: Path | None = None
+    test_card: Path | None = None
     learning: pattern_learning.LearningState = field(
         default_factory=pattern_learning.LearningState, compare=False, repr=False
     )
@@ -115,16 +131,8 @@ _take = take
 
 
 def _pattern_render(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
-    _take(params, {"pattern"}, {"kit", "tempo", "scale"})
-    document = PatternDocument.from_dict(params["pattern"])
-    result = render_pattern(
-        document,
-        params.get("kit"),
-        tempo=params.get("tempo"),
-        scale=params.get("scale", "1X"),
-        cache_dir=ctx.cache_dir,
-    )
-    return result.to_dict()
+    _take(params, {"pattern"}, library.RENDER_PARAMS)
+    return library.render(PatternDocument.from_dict(params["pattern"]), params, ctx)
 
 
 def _generate_bank(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
@@ -239,5 +247,14 @@ METHODS: dict[str, Method] = {
         Method("kits.evaluate", evaluate_kit, kits_rpc.kits_evaluate),
         Method("kits.rate", rate_kit, kits_rpc.kits_rate),
         Method("kits.learn", learn_genre, kits_rpc.kits_learn),
+        Method("patterns.generate_family", generate_family, library.patterns_generate_family),
+        Method("patterns.list", PatternStore.list, library.patterns_list),
+        Method("patterns.get", PatternStore.load, library.patterns_get),
+        Method("patterns.delete", PatternStore.delete, library.patterns_delete),
+        Method("patterns.audition", render_pattern, library.patterns_audition),
+        Method("combo.rate", append_combo_ratings, library.combo_rate),
+        Method("combo.ratings", scan_combo_ratings, library.combo_ratings),
+        Method("banks.preview_plan", plan_custom_bank, library.banks_preview_plan),
+        Method("banks.build", write_custom_bank, library.banks_build),
     )
 }
