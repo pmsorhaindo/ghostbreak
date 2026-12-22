@@ -229,6 +229,8 @@ export interface PatternRenderResult {
 export interface GrooveParams {
   seed?: number;
   intensity?: number;
+  /** A style, subgenre or learned template id, as listed by `groove.list`. */
+  template?: string | null;
 }
 
 export interface CandidatePreviewParams {

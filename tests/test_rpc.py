@@ -294,6 +294,13 @@ class TestParity:
             "combo.ratings",
             "banks.preview_plan",
             "banks.build",
+            "reference.analyze",
+            "groove.list",
+            "groove.get",
+            "groove.save",
+            "groove.delete",
+            "groove.apply",
+            "groove.match_kits",
         }
 
     def test_methods_target_public_functions(self) -> None:

@@ -66,6 +66,7 @@ from ghostbreak.rpc.errors import (
     RpcError,
     invalid_params,
 )
+from ghostbreak.rpc.groove_params import parse_groove
 
 if TYPE_CHECKING:
     from ghostbreak.rpc.methods import Context
@@ -423,7 +424,7 @@ def generate_candidates(params: Mapping[str, Any], ctx: Context) -> dict[str, An
     count = p.integer(params, "count", CANDIDATES_DEFAULT)
     rank = p.boolean(params, "rank", True)
     groove = p.mapping(params, "groove") or {}
-    p.take(groove, set(), {"seed", "intensity"})
+    choice = parse_groove(groove, DEFAULT_GROOVE_INTENSITY)
     preview = p.mapping(params, "preview")
     if preview is not None:
         p.take(preview, set(), {"kit", "tempo", "scale"})
@@ -431,8 +432,9 @@ def generate_candidates(params: Mapping[str, Any], ctx: Context) -> dict[str, An
         seed,
         count,
         params.get("styles"),
-        groove_seed=groove.get("seed"),
-        groove_intensity=groove.get("intensity", DEFAULT_GROOVE_INTENSITY),
+        groove_seed=choice.seed,
+        groove_intensity=choice.intensity,
+        groove_template=choice.template,
     )
 
     warnings: list[str] = []

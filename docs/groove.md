@@ -76,34 +76,69 @@ keep their ids.
 
 Only existing hits with non-zero offsets appear, keyed by zero-based track
 and one-based step. The groove RNG uses its own seed and the zero-based
-destination pattern index. It leaves rhythm, velocities and samples alone.
+destination pattern index. It never changes rhythm or samples, and only a
+template with a feel changes velocities.
 
-Pass `groove=0.5`, `micro_timing=True` and optionally `groove_seed=37` to
-[`write_bank`](bank-writer.md) or [`write_existing`](existing-project.md).
-Micro-timing bytes are unverified until #19 is hardware-confirmed, so the
-writers refuse a nonzero `groove` without the explicit `micro_timing=True`
-opt-in (`--micro-timing` on `ghostbreak-banks`). Default output has no
-micro-timing offsets. `groove` defaults to `0.0` (on grid) and the writers use
-`seed` when `groove_seed` is omitted. `write_existing` adds `bank number - 1` to the chosen seed.
-With `groove_seed=37`, bank 3 uses 39 whether filled alone
-or alongside other banks. Only picked patterns receive groove. The fixed
-`write_bank(count=1)` milestone validates both options and stays on the grid.
+## Writing it to a bank
 
-## Hardware listening check (Michael, pending)
+Pass `groove=0.5`, `micro_timing=True` and optionally `groove_seed=37` and
+`groove_template=find_template("jungle-chopped")` to [`write_bank`](bank-writer.md),
+`write_kit_banks` or [`write_existing`](existing-project.md). Both command lines
+take the same settings:
+
+```sh
+ghostbreak-banks "<card-folder>" --set GROOVE --project BREAKS --pool "<pool>" --seed 39 \
+  --groove 0.7 --groove-seed 37 --groove-template jungle-chopped --micro-timing
+```
+
+- `groove` defaults to `0.0`. At 0 the output is byte-identical to a bank
+  written without any of these options, whatever the template.
+- A nonzero `groove` is refused without `micro_timing=True` (`--micro-timing`).
+  The encoding is confirmed for the cases below, and the opt-in stays because
+  the listed unknowns do.
+- Without a template each pattern uses its own style. A template replaces that
+  for every pattern. `--groove-template` takes a style, a subgenre or an id
+  [you mined](groove-mining.md), and a mined id wins over a built-in one.
+- A template with a feel also changes the amp VOL locks. Samples are still
+  chosen from the generated velocities, so a softened backbeat keeps its own
+  snare instead of the ghost variant.
+- The writers use `seed` when `groove_seed` is omitted. `write_existing` adds
+  `bank number - 1` to the chosen seed: with `groove_seed=37`, bank 3 uses 39
+  whether filled alone or alongside other banks. Only picked patterns receive
+  groove.
+- The fixed `write_bank(count=1)` milestone validates the options and stays on
+  the grid. `bars=8` and `bars=16` refuse groove: their steps are not sixteenths.
+
+`generate_family(..., groove_intensity=0.7, groove_template=…)` does the same for
+a [variation family](pattern-library.md). `groove_document(document, template,
+intensity=0.7)` grooves a stored PatternDocument and gives the same result as
+generating it with that template. It refuses a pattern that already carries
+dynamics or hand-set timing, because dynamics cannot be applied twice.
+
+## Hardware
 
 The [#19 capture](https://github.com/pmsorhaindo/ghostbreak/issues/19#issuecomment-7680485490)
 confirmed the [encoding](research/microtiming-encoding.md) for −23, −12,
 −1, +1, +2, +12 and +23 ticks at 1X on 16-step patterns on MKII OS 1.40C
 (Modwerk 0.8.5 build). The capture did not record the project's OS stamp.
 
-Still unknown on 1.40C are playback beyond 16 steps, a negative offset on
-step 1, a positive offset crossing the pattern end, and offsets combined
-with amp VOL locks, trig counts or conditions. The writers put an amp VOL
-lock on every hit.
+**Listening check: passed** (Michael, MKII OS 1.40C, Modwerk 0.8.5, reported in
+[#65](https://github.com/pmsorhaindo/ghostbreak/issues/65)). One project held
+DnB, jungle, house and techno at intensity 0, 0.5 and 1, at 165 BPM with offsets
+from −2 to +7 ticks. The intensities were audibly different in every style. That
+project used the four style defaults with an amp VOL lock on every hit.
 
-Under `<card-folder>`, write three fresh sets with the same seed, kit and
-tempo at intensities 0, 0.5 and 1, passing `micro_timing=True` (or `--micro-timing`
-on `ghostbreak-banks`) for the nonzero ones. Follow the [bank run sheet](full-bank-run-sheet.md)
-on the spare card. Compare the same patterns by ear. Check the loop from
-step 64 to step 1, verify offsets on pages 2–4 of each 64-step pattern
-and listen for the same accents and quiet hits from the velocity locks.
+Not reported separately, so still unknown on 1.40C:
+
+- a negative offset on step 1 and a positive offset crossing the pattern end.
+  The edge rules keep both out of every bank;
+- whether offsets sit exactly right on pages 2–4 of a 64-step pattern;
+- offsets combined with trig counts or conditions;
+- templates with a feel, and which intensity suits each style.
+
+To repeat the check, write three fresh sets under `<card-folder>` with the same
+seed, kit and tempo at intensities 0, 0.5 and 1, with `--micro-timing` for the
+nonzero ones and `--groove-template` for a feel. Follow the
+[bank run sheet](full-bank-run-sheet.md) on the spare card. Compare the same
+patterns by ear. Listen to the loop from step 64 to step 1, to pages 2–4, and
+for the accents and quiet hits from the velocity locks.

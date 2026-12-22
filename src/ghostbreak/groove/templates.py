@@ -22,10 +22,13 @@ from ghostbreak.generator.groove import (
     GrooveFeel, GrooveTemplate,
 )
 from ghostbreak.groove.analyzer import MAX_TICKS, ROLES, TICKS_PER_STEP, LoopAnalysis
-from ghostbreak.groove.private import private_json
+from ghostbreak.groove.private import private_json, private_root
 from ghostbreak.groove.texture import TEXTURE_FIELDS, LoopTexture
 
 POOL_SCHEMA = "ghostbreak.groove-pool.v1"
+POOL_FILE = Path("groove", "templates.json")
+"""The learned templates, relative to the private root."""
+
 KINDS = ("break", "toploop", "hybrid")
 ORIGINS = ("mined", "design")
 SHAREABLE_LOOPS = 5
@@ -652,14 +655,46 @@ def subgenres_for(style: str) -> tuple[GrooveProfile, ...]:
     return tuple(profile for profile in SUBGENRES.values() if profile.style == style)
 
 
+def style_profiles() -> dict[str, GrooveProfile]:
+    """The four style defaults as profiles, so every template can be listed alike."""
+
+    return {
+        style: GrooveProfile(template, kind="hybrid", origin="design", style=style)
+        for style, template in BUILTIN_TEMPLATES.items()
+    }
+
+
+def find_profile(
+    template_id: str, pool: Mapping[str, GrooveProfile] | None = None
+) -> GrooveProfile:
+    """Look an id up in ``pool``, then the subgenres, then the style defaults.
+
+    The message for a malformed id does not repeat it: it may be a private path.
+    """
+
+    _check_id(template_id)
+    for profiles in (pool or {}, SUBGENRES, style_profiles()):
+        if template_id in profiles:
+            return profiles[template_id]
+    raise ValueError(f"unknown groove template: {template_id}")
+
+
 def find_template(
     template_id: str, pool: Mapping[str, GrooveProfile] | None = None
 ) -> GrooveTemplate:
-    """Look an id up in ``pool``, then the subgenres, then the style defaults."""
+    """The template of :func:`find_profile`."""
 
-    for profiles in (pool or {}, SUBGENRES):
-        if template_id in profiles:
-            return profiles[template_id].template
-    if template_id in BUILTIN_TEMPLATES:
-        return BUILTIN_TEMPLATES[template_id]
-    raise ValueError(f"unknown groove template: {template_id}")
+    return find_profile(template_id, pool).template
+
+
+def private_pool_path() -> Path:
+    """Where learned templates live: ``data/private/groove/templates.json``."""
+
+    return private_json(private_root() / POOL_FILE)
+
+
+def read_private_pool() -> dict[str, GrooveProfile]:
+    """Read the learned templates. Empty when nothing was mined yet."""
+
+    path = private_pool_path()
+    return read_pool(path) if path.exists() else {}

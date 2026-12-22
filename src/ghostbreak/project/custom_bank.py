@@ -65,6 +65,7 @@ class Pattern(Protocol):
 
     length: int
     bpm_hint: int
+    groove: Any
     meta: Mapping[str, Any]
     tracks: Sequence[Any]
 
@@ -80,6 +81,8 @@ class BankEntry:
 
     pattern: Pattern
     kit: StoredKit
+    pattern_id: str | None = None
+    """The library id, when ``pattern`` is a grooved copy of the stored one."""
 
 
 @dataclass(frozen=True)
@@ -132,11 +135,12 @@ class CustomBankPlan:
             slots.append(
                 {
                     "slot": slot_name(index),
-                    "pattern_id": entry.pattern.id,
+                    "pattern_id": entry.pattern_id or entry.pattern.id,
                     "name": meta.get("name"),
                     "family_id": meta.get("family_id"),
                     "variation_label": meta.get("variation_label"),
                     "bpm_hint": entry.pattern.bpm_hint,
+                    "groove": _groove_summary(entry.pattern),
                     "kit_id": entry.kit.kit_id,
                     "kit_name": entry.kit.name,
                     "trigs_written": len(_bank_hits(entry)),
@@ -377,6 +381,13 @@ def write_custom_bank(
 
 def _steps(pattern: Pattern) -> list[tuple[int, Any]]:
     return [(track.index, step) for track in pattern.tracks for step in track.steps]
+
+
+def _groove_summary(pattern: Pattern) -> dict[str, Any] | None:
+    groove = pattern.groove
+    if groove.source == "none":
+        return None
+    return {"template": groove.template_id, "intensity": groove.intensity, "seed": groove.seed}
 
 
 def _tracks(pattern: Pattern) -> set[int]:

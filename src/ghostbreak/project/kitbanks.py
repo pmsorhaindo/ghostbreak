@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from ghostbreak.generator import Break, generate_bank, generate_phrase_bank, groove_offsets
+from ghostbreak.generator import Break, GrooveTemplate, generate_bank, generate_phrase_bank
 from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.kits.adapter import kit_to_variant_inputs
 from ghostbreak.kits.manifest import Kit
@@ -26,11 +26,13 @@ from ghostbreak.project.bank import seal_bank
 from ghostbreak.project.bankwrite import (
     MODWERK_OS_VERSION,
     _check_groove,
+    _groove_breaks,
     _timing_seed,
     write_bank,
 )
-from ghostbreak.project.breakbeat import four_bar_break
+from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
+from ghostbreak.project.groove_args import add_groove_arguments, groove_options
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
 from ghostbreak.project.samplelocks import set_sample_lock
 from ghostbreak.samples import ImportedSample
@@ -200,6 +202,7 @@ def write_kit_banks(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    groove_template: GrooveTemplate | None = None,
     micro_timing: bool = False,
     kit_manifests: Sequence[Kit] | None = None,
     variants: bool = False,
@@ -227,9 +230,9 @@ def write_kit_banks(
     if isinstance(kits, bool) or not isinstance(kits, int) or not 1 <= kits <= MAX_KITS:
         raise ValueError(f"kits must be an integer from 1 to {MAX_KITS}")
 
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing)
-    patterns, micro = _patterns(
-        seed, count, styles, bars, groove, timing_seed
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing, groove_template)
+    patterns, hits, micro = _patterns(
+        seed, count, styles, bars, groove, timing_seed, groove_template
     )
 
     # ``kits=1`` lock-free without manifests stays byte-identical to write_bank,
@@ -253,6 +256,7 @@ def write_kit_banks(
             bars=bars,
             groove=groove,
             groove_seed=groove_seed,
+            groove_template=groove_template,
             micro_timing=micro_timing,
         )
 
@@ -288,7 +292,7 @@ def write_kit_banks(
             }
             payload = _break_bank(
                 bpm,
-                (pattern.hits for pattern in patterns),
+                hits,
                 track_slots,
                 bars=bars,
                 micro=micro,
@@ -314,7 +318,12 @@ def _patterns(
     bars: int,
     groove: float,
     timing_seed: int,
-) -> tuple[list[Break], list[Mapping[tuple[int, int], int]] | None]:
+    template: GrooveTemplate | None,
+) -> tuple[
+    list[Break], list[tuple[Hit, ...]], list[dict[tuple[int, int], int]] | None
+]:
+    """Return the generated breaks, the hits to write and their tick offsets."""
+
     from dataclasses import replace
 
     _check_groove(bars, groove)
@@ -327,12 +336,12 @@ def _patterns(
     micro = None
     if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
-    elif bars == 4:
-        micro = [
-            groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=i)
-            for i, p in enumerate(patterns)
-        ]
-    return patterns, micro
+    hits = [p.hits for p in patterns]
+    if bars == 4 and not milestone:
+        hits, micro = _groove_breaks(
+            patterns, range(count), seed=timing_seed, intensity=groove, template=template
+        )
+    return patterns, hits, micro
 
 
 def _plan_from_manifest(kit: Kit, *, variants: bool) -> tuple[tuple[Path, ...], dict[str, Path]]:
@@ -710,12 +719,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--count", type=int, default=16, help="patterns per bank (1–16)")
     parser.add_argument("--bpm", type=int, default=165, help="project tempo")
     parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4)
-    parser.add_argument("--groove", type=float, default=0.0)
-    parser.add_argument(
-        "--micro-timing",
-        action="store_true",
-        help="allow --groove to write micro-timing bytes (unverified on hardware, #19)",
-    )
+    add_groove_arguments(parser)
     parser.add_argument(
         "--variants",
         action="store_true",
@@ -747,8 +751,7 @@ def main(argv: list[str] | None = None) -> int:
             count=args.count,
             bpm=args.bpm,
             bars=args.bars,
-            groove=args.groove,
-            micro_timing=args.micro_timing,
+            **groove_options(args),
             variants=args.variants,
             flex_ram_budget_mb=args.flex_ram_mb,
             os_version=args.os_version,

@@ -19,6 +19,7 @@ from ghostbreak.audition.pattern_render import render_pattern
 from ghostbreak.contained import LinkedPathError
 from ghostbreak.generator.variations import DEFAULT_VARIATIONS, generate_family, resolve_genre
 from ghostbreak.kits.stored import StoredKit, StoredKitNotFound, find_stored_kit
+from ghostbreak.model.generate import groove_document
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.patterns.combo_ratings import (
     TARGETS,
@@ -54,12 +55,13 @@ from ghostbreak.rpc.errors import (
     RpcError,
     invalid_params,
 )
+from ghostbreak.rpc.groove_params import parse_groove
 
 if TYPE_CHECKING:
     from ghostbreak.rpc.methods import Context
 
 RENDER_PARAMS = {"kit", "kit_id", "tempo", "scale", "fill_active", "fill_last_bar"}
-_PLAN_PARAMS = {"kit_id", "bpm", "micro_timing", "flex_ram_budget_mb"}
+_PLAN_PARAMS = {"kit_id", "groove", "bpm", "micro_timing", "flex_ram_budget_mb"}
 _SORTS = ("newest", "name", "rating")
 
 
@@ -119,9 +121,18 @@ def patterns_generate_family(params: Mapping[str, Any], ctx: Context) -> dict[st
     p.take(
         params,
         {"genre"},
-        {"subgenre", "seed", "count", "name", "bpm", "groove_intensity", "save"},
+        {"subgenre", "seed", "count", "name", "bpm", "groove_intensity", "groove_template",
+         "save"},
     )
     save = p.boolean(params, "save", True)
+    groove = parse_groove(
+        {
+            name: params[f"groove_{name}"]
+            for name in ("intensity", "template")
+            if f"groove_{name}" in params
+        },
+        0.0,
+    )
     family = generate_family(
         params["genre"],
         subgenre=params.get("subgenre"),
@@ -129,7 +140,8 @@ def patterns_generate_family(params: Mapping[str, Any], ctx: Context) -> dict[st
         count=params.get("count", DEFAULT_VARIATIONS),
         name=params.get("name"),
         bpm=params.get("bpm"),
-        groove_intensity=params.get("groove_intensity", 0.0),
+        groove_intensity=groove.intensity,
+        groove_template=groove.template,
     )
     if save:
         with _library_errors():
@@ -429,7 +441,7 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
         for index, slot in enumerate(raw):
             if not isinstance(slot, Mapping):
                 raise invalid_params("each slot must be an object")
-            p.take(slot, set(), {"pattern_id", "family_id", "kit_id"})
+            p.take(slot, set(), {"pattern_id", "family_id", "kit_id", "groove"})
             if ("pattern_id" in slot) == ("family_id" in slot):
                 raise invalid_params("each slot needs either pattern_id or family_id")
             kit_id = slot.get("kit_id", params.get("kit_id"))
@@ -444,7 +456,19 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
             # Each selection still to come adds at least one more pattern.
             if len(entries) + len(patterns) + len(raw) - index - 1 > BANK_SLOTS:
                 raise invalid_params(too_many)
-            entries.extend(BankEntry(item.document, kits[kit_id]) for item in patterns)
+            groove = p.mapping(slot if "groove" in slot else params, "groove")
+            choice = None if groove is None else parse_groove(groove, None)
+            for item in patterns:
+                document = item.document
+                if choice is not None:
+                    try:
+                        document = groove_document(
+                            document, choice.template, intensity=choice.intensity,
+                            seed=choice.seed,
+                        )
+                    except (TypeError, ValueError) as exc:
+                        raise invalid_params(f"slots[{index}]: {exc}") from None
+                entries.append(BankEntry(document, kits[kit_id], item.pattern_id))
     return plan_custom_bank(
         entries,
         bpm=params.get("bpm"),

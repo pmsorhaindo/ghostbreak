@@ -35,6 +35,13 @@ RPC method                Python function
 ``combo.ratings``         ``ghostbreak.patterns.combo_ratings.scan_combo_ratings``
 ``banks.preview_plan``    ``ghostbreak.project.custom_bank.plan_custom_bank``
 ``banks.build``           ``ghostbreak.project.custom_bank.write_custom_bank``
+``reference.analyze``     ``ghostbreak.groove.mining.mine_loops``
+``groove.list``           ``ghostbreak.groove.templates.read_private_pool``
+``groove.get``            ``ghostbreak.groove.templates.find_profile``
+``groove.save``           ``ghostbreak.groove.templates.write_pool``
+``groove.delete``         ``ghostbreak.groove.templates.write_pool``
+``groove.apply``          ``ghostbreak.model.generate.groove_document``
+``groove.match_kits``     ``ghostbreak.groove.match.rank_kits``
 ========================  ==============================================
 
 Handlers only convert JSON params to arguments and results back to JSON.
@@ -60,6 +67,11 @@ without changing them.
 #150). Patterns, kits and ratings live under the server's app-data folder and
 are named by id. ``banks.build`` is the one method that writes Octatrack files:
 a new set within the server's test card (``--test-card``), never an existing one.
+
+``reference.analyze`` and ``groove.*`` measure loops and manage groove templates
+(#108, F2-H). Loops are only read, and no result, stored template or log record
+names one. ``groove.save`` and ``groove.delete`` write the learned templates
+under ``data/private/`` only.
 """
 
 from __future__ import annotations
@@ -74,7 +86,10 @@ from ghostbreak.audition.chain_preview import render_chain_preview
 from ghostbreak.audition.pattern_render import render_pattern
 from ghostbreak.audition.pattern_session import render_matched_pair
 from ghostbreak.generator.variations import generate_family
-from ghostbreak.model.generate import generate_pattern_bank
+from ghostbreak.groove.match import rank_kits
+from ghostbreak.groove.mining import mine_loops
+from ghostbreak.groove.templates import find_profile, read_private_pool, write_pool
+from ghostbreak.model.generate import generate_pattern_bank, groove_document
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.project.custom_bank import plan_custom_bank, write_custom_bank
 from ghostbreak.project.kitbanks import LAYOUTS
@@ -96,8 +111,11 @@ from ghostbreak.kits.evaluate import evaluate_kit, learn_genre, rate_kit
 from ghostbreak.kits.store import delete_kit, generate_kits, get_kit, list_kits
 from ghostbreak.kits.subgenres import genre_tree
 from ghostbreak.project.lockregistry import lock_registry
-from ghostbreak.rpc import kits as kits_rpc, library, pattern_learning, process as process_rpc
+from ghostbreak.rpc import (
+    groove as groove_rpc, kits as kits_rpc, library, pattern_learning, process as process_rpc,
+)
 from ghostbreak.rpc.errors import invalid_params
+from ghostbreak.rpc.groove_params import parse_groove
 from ghostbreak.rpc.params import take
 from ghostbreak.samples.recipe_preview import commit_recipe, preview_recipe
 from ghostbreak.samples.sources import load_sources, save_sources, scan_sources
@@ -142,13 +160,14 @@ def _generate_bank(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
         groove = {}
     if not isinstance(groove, Mapping):
         raise invalid_params("groove must be an object or null")
-    _take(groove, set(), {"seed", "intensity"})
+    choice = parse_groove(groove, 0.0)
     documents = generate_pattern_bank(
         params.get("seed", 0),
         params.get("count", 16),
         params.get("styles"),
-        groove_seed=groove.get("seed"),
-        groove_intensity=groove.get("intensity", 0.0),
+        groove_seed=choice.seed,
+        groove_intensity=choice.intensity,
+        groove_template=choice.template,
     )
     return {"count": len(documents), "patterns": [doc.to_dict() for doc in documents]}
 
@@ -256,5 +275,12 @@ METHODS: dict[str, Method] = {
         Method("combo.ratings", scan_combo_ratings, library.combo_ratings),
         Method("banks.preview_plan", plan_custom_bank, library.banks_preview_plan),
         Method("banks.build", write_custom_bank, library.banks_build),
+        Method("reference.analyze", mine_loops, groove_rpc.reference_analyze),
+        Method("groove.list", read_private_pool, groove_rpc.groove_list),
+        Method("groove.get", find_profile, groove_rpc.groove_get),
+        Method("groove.save", write_pool, groove_rpc.groove_save),
+        Method("groove.delete", write_pool, groove_rpc.groove_delete),
+        Method("groove.apply", groove_document, groove_rpc.groove_apply),
+        Method("groove.match_kits", rank_kits, groove_rpc.groove_match_kits),
     )
 }

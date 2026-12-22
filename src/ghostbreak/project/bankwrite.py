@@ -6,9 +6,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ghostbreak.generator import Break, generate_bank, generate_phrase_bank, groove_offsets
+from ghostbreak.generator import (
+    Break, GrooveTemplate, apply_groove, generate_bank, generate_phrase_bank,
+)
 from ghostbreak.generator.groove import _validate_groove
-from ghostbreak.project.breakbeat import four_bar_break
+from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
 from ghostbreak.project.project_text import DEFAULT_OS_VERSION
 from ghostbreak.samples import ImportedSample
@@ -38,13 +40,35 @@ def _check_micro_timing(groove: float, micro_timing: bool) -> None:
 
 
 def _timing_seed(
-    seed: int, groove_seed: int | None, bars: int, groove: float, micro_timing: bool = False
+    seed: int, groove_seed: int | None, bars: int, groove: float, micro_timing: bool = False,
+    template: GrooveTemplate | None = None,
 ) -> int:
     _check_groove(bars, groove)
     timing_seed = seed if groove_seed is None else groove_seed
     _validate_groove(timing_seed, groove)
     _check_micro_timing(groove, micro_timing)
+    if template is not None and not isinstance(template, GrooveTemplate):
+        raise TypeError("groove_template must be a GrooveTemplate or None")
     return timing_seed
+
+
+def _groove_breaks(
+    patterns: Iterable[Break], indexes: Iterable[int], *, seed: int, intensity: float,
+    template: GrooveTemplate | None,
+) -> tuple[list[tuple[Hit, ...]], list[dict[tuple[int, int], int]]]:
+    """Return each pattern's hits with the template's dynamics, and its tick offsets.
+
+    Pick samples from the generated patterns, not from these hits: a changed
+    velocity must not turn a backbeat into a ghost note.
+    """
+
+    grooved = [
+        apply_groove(
+            pattern, seed=seed, intensity=intensity, pattern_index=index, template=template
+        )
+        for pattern, index in zip(patterns, indexes, strict=True)
+    ]
+    return [pattern.hits for pattern, _ in grooved], [offsets for _, offsets in grooved]
 
 
 @dataclass(frozen=True)
@@ -86,6 +110,7 @@ def write_bank(
     bars: int = 4,
     groove: float = 0.0,
     groove_seed: int | None = None,
+    groove_template: GrooveTemplate | None = None,
     micro_timing: bool = False,
     kits: int = 1,
     variants: bool = False,
@@ -98,6 +123,8 @@ def write_bank(
     Four-bar groove defaults to the bank seed. The milestone break stays on the grid.
     Micro-timing bytes are unverified on hardware (#19), so a nonzero ``groove``
     needs ``micro_timing=True``; the default output has no micro-timing offsets.
+    ``groove_template`` replaces the per-style defaults on every pattern. One with
+    a ``feel`` also shapes the amp VOL locks. It does nothing while ``groove`` is 0.
 
     Pass ``kits`` > 1 to write the same breaks into banks 1..N with one kit
     per bank (#82). ``kits=1`` keeps today's single-bank byte layout.
@@ -123,12 +150,13 @@ def write_bank(
             bars=bars,
             groove=groove,
             groove_seed=groove_seed,
+            groove_template=groove_template,
             micro_timing=micro_timing,
             variants=variants,
             flex_ram_budget_mb=flex_ram_budget_mb,
         )
 
-    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing)
+    timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing, groove_template)
     if type(bars) is int and bars == 4:
         patterns = generate_bank(seed, count=count, styles=styles)
     else:
@@ -137,11 +165,11 @@ def write_bank(
     micro = None
     if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
-    elif bars == 4:
-        micro = [
-            groove_offsets(p, seed=timing_seed, intensity=groove, pattern_index=i)
-            for i, p in enumerate(patterns)
-        ]
+    hits = [p.hits for p in patterns]
+    if bars == 4 and not milestone:
+        hits, micro = _groove_breaks(
+            patterns, range(count), seed=timing_seed, intensity=groove, template=groove_template
+        )
     if os_version is None:
         os_version = DEFAULT_OS_VERSION if milestone else MODWERK_OS_VERSION
 
@@ -150,7 +178,7 @@ def write_bank(
             [_representative(patterns)], rows, source_pool, audio_dir, seed=seed
         )
         track_slots = {item.track: item.slot for item in plan.breaks[0].tracks}
-        bank = _break_bank(bpm, (p.hits for p in patterns), track_slots, bars=bars, micro=micro,
+        bank = _break_bank(bpm, hits, track_slots, bars=bars, micro=micro,
             micro_timing=micro_timing,
         )
         return plan.slots, bank
