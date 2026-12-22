@@ -5,6 +5,8 @@ export interface ViewContext {
   api: StudioApi;
   createPlayer(sampleRate: number): SlicePlayer;
   createWavPlayer(sampleRate: number): WavPlayer;
+  /** Aborted when the view closes, so its background work can stop. */
+  signal?: AbortSignal;
 }
 
 export interface StudioView {

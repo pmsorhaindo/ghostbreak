@@ -1,4 +1,4 @@
-import type { RpcEnvelope, StudioBridge } from "../shared/protocol.js";
+import type { AllowedMethod, RpcEnvelope, StudioBridge } from "../shared/protocol.js";
 import type {
   ChainPreviewParams,
   GenerateCandidatesParams,
@@ -56,6 +56,19 @@ export async function fetchAudioBytes(
 /** Typed wrappers over allow-listed RPC methods. No DSP or Bradley–Terry maths here. */
 export class StudioApi {
   constructor(private readonly bridge: StudioBridge) {}
+
+  /** One allow-listed call, for typed wrappers kept in their own module (see `kitApi.ts` and `patternBankApi.ts`). */
+  async call<T>(method: AllowedMethod, params: object = {}): Promise<T> {
+    return unwrap<T>(await this.bridge.rpc(method, params));
+  }
+
+  get canPickFolder(): boolean {
+    return this.bridge.pickFolder !== undefined;
+  }
+
+  async pickFolder(): Promise<string | null> {
+    return (await this.bridge.pickFolder?.()) ?? null;
+  }
 
   async kitLayoutCompare(params: Omit<KitLayoutParams, "layout">): Promise<LayoutComparison> {
     const result = unwrap<LayoutComparison>(await this.bridge.rpc("kit.layout", { ...params, layout: "compare" }));

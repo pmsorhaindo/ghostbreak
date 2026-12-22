@@ -1,10 +1,11 @@
-import { app, BrowserWindow, ipcMain, protocol } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, protocol } from "electron";
 import { join } from "node:path";
 import { serveAudioRequest } from "./audioProtocol.js";
+import { pickFolder } from "./folderPicker.js";
 import { createRpcHandler } from "./ipc.js";
 import { RpcCallError, TRANSPORT_CLOSED } from "./rpcClient.js";
 import { SidecarManager, resolveSidecarCommand, startSidecar, stopSidecarOnQuit } from "./sidecar.js";
-import { AUDIO_SCHEME, RPC_CHANNEL } from "../shared/protocol.js";
+import { AUDIO_SCHEME, FOLDER_CHANNEL, RPC_CHANNEL } from "../shared/protocol.js";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: AUDIO_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -41,6 +42,10 @@ app.whenReady().then(async () => {
     },
   }));
   ipcMain.handle(RPC_CHANNEL, (_event, method: unknown, params: unknown) => handler(method, params));
+  ipcMain.handle(FOLDER_CHANNEL, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    return pickFolder((options) => (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)));
+  });
   await createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) void createWindow();
