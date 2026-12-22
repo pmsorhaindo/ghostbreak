@@ -37,24 +37,24 @@ export class KitApi {
   }
 
   async genres(): Promise<GenreInfo[]> {
-    return (await this.api.request<KitGenresResult>("kits.genres")).genres;
+    return (await this.api.call<KitGenresResult>("kits.genres")).genres;
   }
 
   sources(): Promise<KitSourcesResult> {
-    return this.api.request("kits.sources.list");
+    return this.api.call("kits.sources.list");
   }
 
   /** Replaces the whole list. */
   setSources(roots: SampleSourceInput[]): Promise<KitSourcesResult> {
-    return this.api.request("kits.sources.set", { roots });
+    return this.api.call("kits.sources.set", { roots });
   }
 
   scan(limit: number = SCAN_LIMIT): Promise<KitScanResult> {
-    return this.api.request("kits.sources.scan", { limit });
+    return this.api.call("kits.sources.scan", { limit });
   }
 
   generate(params: KitGenerateParams): Promise<KitGenerateResult> {
-    return this.api.request("kits.generate", params);
+    return this.api.call("kits.generate", params);
   }
 
   /** Every stored kit, newest first, and the ids of kits whose files cannot be read. */
@@ -62,7 +62,7 @@ export class KitApi {
     const kits = new Map<string, KitSummary>();
     let offset = 0;
     for (;;) {
-      const page = await this.api.request<KitListResult>("kits.list", { limit: LIST_PAGE, offset });
+      const page = await this.api.call<KitListResult>("kits.list", { limit: LIST_PAGE, offset });
       for (const kit of page.kits) kits.set(kit.kit_id, kit);
       offset += page.kits.length;
       if (page.kits.length === 0 || offset >= page.total) {
@@ -72,23 +72,23 @@ export class KitApi {
   }
 
   get(kitId: string): Promise<KitGetResult> {
-    return this.api.request("kits.get", { kit_id: kitId });
+    return this.api.call("kits.get", { kit_id: kitId });
   }
 
   delete(kitId: string): Promise<KitDeleteResult> {
-    return this.api.request("kits.delete", { kit_id: kitId });
+    return this.api.call("kits.delete", { kit_id: kitId });
   }
 
   evaluate(params: KitEvaluateParams): Promise<KitEvaluateResult> {
-    return this.api.request("kits.evaluate", params);
+    return this.api.call("kits.evaluate", params);
   }
 
   rate(params: KitRateParams): Promise<KitRateResult> {
-    return this.api.request("kits.rate", params);
+    return this.api.call("kits.rate", params);
   }
 
   learn(): Promise<KitLearnResult> {
-    return this.api.request("kits.learn");
+    return this.api.call("kits.learn");
   }
 
   /**

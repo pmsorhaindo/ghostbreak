@@ -61,7 +61,7 @@ describe("app shell", () => {
     expect(recipe.textContent).toBe("Recipe editor");
     recipe.click();
     expect(root.querySelector("section[data-view='recipe']")).not.toBeNull();
-    expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating", "recipe", "kits"]);
+    expect(VIEWS.filter((v) => !v.planned).map((v) => v.id)).toEqual(["layout", "playback", "rating", "recipe", "pattern-bank", "kits"]);
   });
 
   it("opens the kits tab and tells a view when it closes", () => {

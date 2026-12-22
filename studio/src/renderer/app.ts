@@ -1,12 +1,13 @@
 import { clear, h } from "./dom.js";
 import { kitView } from "./views/kitView.js";
 import { layoutView } from "./views/layoutView.js";
+import { patternBankView } from "./views/patternBankView.js";
 import { playbackView } from "./views/playbackView.js";
 import { ratingView } from "./views/ratingView.js";
 import { recipeView } from "./views/recipeView.js";
 import type { StudioView, ViewContext } from "./views/types.js";
 
-export const VIEWS: StudioView[] = [layoutView, playbackView, ratingView, recipeView, kitView];
+export const VIEWS: StudioView[] = [layoutView, playbackView, ratingView, recipeView, patternBankView, kitView];
 
 export function mountApp(root: HTMLElement, ctx: ViewContext, views: StudioView[] = VIEWS): void {
   const nav = h("nav", { className: "tabs", role: "tablist" });

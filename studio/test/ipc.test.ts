@@ -12,7 +12,7 @@ describe("createRpcHandler", () => {
     expect(call).toHaveBeenCalledWith("kit.layout", { a: 1 });
   });
 
-  it("exposes Frontier 3/1/5 and kit studio methods and refuses the rest", () => {
+  it("exposes only the methods the studio views use and refuses the rest", () => {
     expect([...ALLOWED_METHODS]).toEqual([
       "kit.layout",
       "kit.chain_preview",
@@ -38,6 +38,14 @@ describe("createRpcHandler", () => {
       "kits.evaluate",
       "kits.rate",
       "kits.learn",
+      "patterns.generate_family",
+      "patterns.list",
+      "patterns.delete",
+      "patterns.audition",
+      "combo.rate",
+      "combo.ratings",
+      "banks.preview_plan",
+      "banks.build",
     ]);
     expect(isAllowedMethod("pattern.render")).toBe(true);
     expect(isAllowedMethod("process.preview")).toBe(true);
@@ -51,6 +59,27 @@ describe("createRpcHandler", () => {
     const envelope = await handler("generate.bank", {});
     expect(envelope).toMatchObject({ ok: false, error: { code: -32600 } });
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("forwards the pattern bank calls unchanged and passes their error details back", async () => {
+    const call = vi.fn().mockResolvedValue({ deleted: ["p"], count: 1 });
+    const handler = createRpcHandler(() => ({ call }));
+    for (const [method, params] of [
+      ["patterns.audition", { pattern_id: "p", kit_id: "k", fill_active: true }],
+      ["combo.rate", { pattern_id: "p", kit_id: "k", combo_rating: 5 }],
+      ["banks.build", { slots: [], set_name: "S", project_name: "P" }],
+      ["patterns.delete", { family_id: "f" }],
+    ] as const) {
+      expect((await handler(method, params)).ok).toBe(true);
+      expect(call).toHaveBeenLastCalledWith(method, params);
+    }
+    const missing = createRpcHandler(() => ({
+      call: () => Promise.reject(new RpcCallError({ code: -32005, message: "Kit not found", detail: "no stored kit k" })),
+    }));
+    await expect(missing("kits.delete", { kit_id: "k" })).resolves.toEqual({
+      ok: false,
+      error: { code: -32005, message: "Kit not found", detail: "no stored kit k" },
+    });
   });
 
   it("maps RpcCallError to an error envelope and hides other failures", async () => {

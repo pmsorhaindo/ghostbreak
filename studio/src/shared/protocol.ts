@@ -28,6 +28,14 @@ export const ALLOWED_METHODS = [
   "kits.evaluate",
   "kits.rate",
   "kits.learn",
+  "patterns.generate_family",
+  "patterns.list",
+  "patterns.delete",
+  "patterns.audition",
+  "combo.rate",
+  "combo.ratings",
+  "banks.preview_plan",
+  "banks.build",
 ] as const;
 
 export type AllowedMethod = (typeof ALLOWED_METHODS)[number];

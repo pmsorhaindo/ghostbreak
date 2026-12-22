@@ -57,8 +57,8 @@ export async function fetchAudioBytes(
 export class StudioApi {
   constructor(private readonly bridge: StudioBridge) {}
 
-  /** For method groups with their own wrapper module, such as `kitApi.ts`. */
-  async request<T>(method: AllowedMethod, params: unknown = {}): Promise<T> {
+  /** One allow-listed call, for typed wrappers kept in their own module (see `kitApi.ts` and `patternBankApi.ts`). */
+  async call<T>(method: AllowedMethod, params: object = {}): Promise<T> {
     return unwrap<T>(await this.bridge.rpc(method, params));
   }
 
