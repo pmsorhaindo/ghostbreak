@@ -7,7 +7,7 @@ gets one array back. Notifications (no `id`) get nothing. EOF on stdin exits
 with status 0.
 
 ```
-ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--app-data DIR] [--quiet]
+ghostbreak-rpc [--cache-dir DIR] [--ratings FILE] [--weights FILE] [--app-data DIR] [--test-card DIR] [--quiet]
 python -m ghostbreak.rpc
 ```
 
@@ -32,7 +32,10 @@ four application codes from the JSON-RPC server range, listed under
   settings too. No param names either file, and no result returns their location.
 - The pattern library (`--app-data`, then `$GHOSTBREAK_APP_DATA`, then the
   per-user data folder) is a server setting as well. Patterns, families and kits
-  are named by id.
+  are named by id. A link at or below `patterns/`, `kits/` or `ratings/` that
+  leads out of the library is refused.
+- The test card (`--test-card`, then `$GHOSTBREAK_TEST_CARD`) is a server
+  setting with no default. `banks.build` writes only within it.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
   Path-like strings (the `audition.ratings.is_path_like` rule that
@@ -65,8 +68,11 @@ Each method calls one public Python function and only converts JSON.
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
 the tempo unless `tempo` is given, micro-timing comes from `micro_ticks`, and
-tracks without a voice are silent. WAVs are 44.1 kHz, 24-bit, stereo, peak
-limited to full scale, undithered, so the same request gives the same bytes.
+tracks without a voice are silent. Two loops may last at most 300 s and a stored
+kit sample at most 60 s; longer requests are `-32602`, checked before any audio
+is decoded. The limit covers slow scales and a slow `bpm_hint`. WAVs are
+44.1 kHz, 24-bit, stereo, peak limited to full scale, undithered, so the same
+request gives the same bytes.
 
 The reference renderer plays each step once. `trig_count`, `sample_lock`,
 `slice` and `locks` in a document are ignored by `pattern.render` for now.
@@ -563,17 +569,27 @@ Behaviour is described in [pattern-library.md](pattern-library.md).
 | `combo.rate` | `pattern_id`, `kit_id`, any of `pattern_rating`, `kit_rating`, `combo_rating` (1 to 5), optional `notes` | `recorded`, then `pattern`, `kit` and `combo` statistics |
 | `combo.ratings` | optional `pattern_id`, `kit_id` | `total`, `corrupt_count`, `patterns`, `kits`, `combos`, best first |
 | `banks.preview_plan` | `slots`, optional `kit_id`, `bpm`, `micro_timing` (false), `flex_ram_budget_mb` (64) | the plan: `ready`, `slots`, `flex_slots`, `flex_ram`, `issues` |
-| `banks.build` | as above, plus `card`, `set_name`, `project_name`, optional `os_version` | `set_dir`, `project_dir`, `samples`, `bank_checksum`, `preflight`, `plan` |
+| `banks.build` | as above, plus `set_name`, `project_name`, optional `card`, `os_version` | `set_dir`, `project_dir`, `samples`, `bank_checksum`, `preflight`, `plan` |
 
 A slot is `{"pattern_id": id}` or `{"family_id": id}`, which adds the whole
-family. Either may carry its own `kit_id`; otherwise the top-level one applies.
+family. A request holds at most 16 slots and 16 patterns. Either kind may carry
+its own `kit_id`; otherwise the top-level one applies.
 With `kit_id` set, `patterns.list` sorts and filters by the combination's rating
 instead of the pattern's own.
 
 `banks.preview_plan` writes nothing. `banks.build` refuses a plan that is not
-`ready`. `card` must be an existing folder outside the library, and the set must
-not exist yet. An unknown kit is `-32005`, an unknown pattern or family is
-`-32006`, and a library that cannot be read or written is `-32004`.
+`ready`. It writes to the server's `--test-card` folder and is `-32602` without
+one. `card` can name a folder within the test card; a path or link that resolves
+outside it, or inside the library, is refused. The set must not exist yet.
+
+`preflight` is `{"passed": false, "listing": "passed", "project": "passed",
+"parent": "pending", "files": n}`. A set that fails the listing or project check
+is removed and never returned. `passed` stays false because comparing the card's
+parent folder is manual ([run sheet](full-bank-run-sheet.md#custom-banks)).
+
+An unknown kit is `-32005`, an unknown pattern or family is `-32006`, and a
+library that cannot be read or written, or is reached through a link, is
+`-32004`.
 
 ## Golden fixtures
 

@@ -37,7 +37,13 @@ from typing import Any
 
 import numpy as np
 
-from ghostbreak.audition.render import RENDER_VERSION, SAMPLE_RATE, SCALES, render
+from ghostbreak.audition.render import (
+    RENDER_VERSION,
+    SAMPLE_RATE,
+    SCALES,
+    check_render_length,
+    render,
+)
 from ghostbreak.kits.stored import load_stored_kit
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.project.breakbeat import Hit
@@ -239,11 +245,16 @@ def render_pattern(
     defaults to the document's ``bpm_hint``. ``cache_dir`` defaults to
     ``data/private/studio-cache``. The same inputs give the same file, so an
     existing file with that name is kept when its content hash matches and
-    rewritten otherwise.
+    rewritten otherwise. A render over ``MAX_RENDER_SECONDS`` is refused before
+    any voice is decoded.
     """
 
+    if not isinstance(document, PatternDocument):
+        raise TypeError("document must be a PatternDocument")
     if scale not in SCALES:
         raise ValueError(f"scale must be one of {SCALES}")
+    played = float(document.bpm_hint) if tempo is None else _tempo(tempo)
+    check_render_length(document.length, played, scale)
     kit_id = None
     if kit_dir is not None:
         if kit is not None:
@@ -270,7 +281,7 @@ def render_pattern(
         path=target,
         sha256=digest,
         pattern_id=document.id,
-        tempo=float(document.bpm_hint if tempo is None else tempo),
+        tempo=played,
         scale=scale,
         frames=int(audio.shape[0]),
         sample_rate=SAMPLE_RATE,
@@ -341,7 +352,10 @@ def _track_key(key: object) -> int:
 def _tempo(tempo: object) -> float:
     if isinstance(tempo, bool) or not isinstance(tempo, (int, float)):
         raise TypeError("tempo must be a number")
-    return float(tempo)
+    try:
+        return float(tempo)
+    except OverflowError:
+        raise ValueError("tempo is out of range") from None
 
 
 def _write_atomic(target: Path, data: bytes) -> None:

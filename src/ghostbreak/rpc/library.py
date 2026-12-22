@@ -2,8 +2,9 @@
 
 The library lives under one app-data folder, a server setting (``--app-data``)
 that no param names and no result returns. Patterns, families and kits are
-addressed by id. ``banks.build`` takes the card folder as a param, the way
-``process.commit`` takes its pool, and creates a new set inside it.
+addressed by id. ``banks.build`` creates a new set inside the test card, which
+is a server setting too (``--test-card``). Its ``card`` param can only pick a
+folder within that one.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ghostbreak.appdata import resolve_app_data
 from ghostbreak.audition.pattern_render import render_pattern
+from ghostbreak.contained import LinkedPathError
 from ghostbreak.generator.variations import DEFAULT_VARIATIONS, generate_family, resolve_genre
 from ghostbreak.kits.stored import StoredKit, StoredKitNotFound, find_stored_kit
 from ghostbreak.model.pattern_doc import PatternDocument
@@ -36,12 +38,14 @@ from ghostbreak.patterns.store import (
 )
 from ghostbreak.project.card import CardWriteError
 from ghostbreak.project.custom_bank import (
+    BANK_SLOTS,
     BankEntry,
     CustomBankPlan,
     plan_custom_bank,
     write_custom_bank,
 )
 from ghostbreak.project.kitbanks import DEFAULT_FLEX_RAM_MB
+from ghostbreak.project.preflight import Report
 from ghostbreak.rpc import params as p
 from ghostbreak.rpc.errors import (
     KIT_NOT_FOUND,
@@ -69,6 +73,8 @@ def _library_errors() -> Iterator[None]:
         raise RpcError(PATTERN_NOT_FOUND, data={"detail": str(exc)}) from None
     except StoredKitNotFound as exc:
         raise RpcError(KIT_NOT_FOUND, data={"detail": str(exc)}) from None
+    except LinkedPathError as exc:
+        raise RpcError(STORE_ERROR, data={"detail": str(exc)}) from None
     except OSError:
         raise RpcError(
             STORE_ERROR, data={"detail": "the library could not be read or written"}
@@ -352,11 +358,8 @@ def banks_preview_plan(params: Mapping[str, Any], ctx: Context) -> dict[str, Any
 
 
 def banks_build(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
-    p.take(params, {"slots", "card", "set_name", "project_name"}, _PLAN_PARAMS | {"os_version"})
-    card = p.text(params, "card", None)
-    assert card is not None
-    if Path(card).resolve().is_relative_to(_app_data(ctx)):
-        raise invalid_params("card must be outside the library folder")
+    p.take(params, {"slots", "set_name", "project_name"}, _PLAN_PARAMS | {"card", "os_version"})
+    card = _card(params, ctx)
     options = {}
     if "os_version" in params:
         options["os_version"] = p.text(params, "os_version", None)
@@ -375,8 +378,40 @@ def banks_build(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
         "project_dir": str(result.written.project_dir),
         "samples": len(result.written.samples),
         "bank_checksum": result.written.bank_checksums[0],
-        "preflight": {"passed": True, "files": len(result.hashes)},
+        "preflight": _preflight(result.report),
         "plan": plan.to_dict(),
+    }
+
+
+def _card(params: Mapping[str, Any], ctx: Context) -> Path:
+    """The resolved destination, which must be within the server's test card.
+
+    Folders beside the test card hold real backups (README), so a path or link
+    that leads there is refused before anything is listed or written.
+    """
+
+    root = ctx.test_card
+    if root is None:
+        raise invalid_params("banks.build needs the server's --test-card setting")
+    card = Path(p.text(params, "card", None) or root).resolve()
+    if not card.is_relative_to(root):
+        raise invalid_params("card must be within the server's test card folder")
+    if card.is_relative_to(_app_data(ctx)):
+        raise invalid_params("card must be outside the library folder")
+    if not card.is_dir():
+        raise invalid_params("the card folder does not exist")
+    return card
+
+
+def _preflight(report: Report) -> dict[str, Any]:
+    """The checks a build can run. Comparing the parent folder stays manual."""
+
+    return {
+        "passed": report.passed,
+        "listing": "failed" if report.listing else "passed",
+        "project": "failed" if report.project else "passed",
+        "parent": "pending",
+        "files": len(report.hashes),
     }
 
 
@@ -384,11 +419,14 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
     raw = params["slots"]
     if not isinstance(raw, list) or not raw:
         raise invalid_params("slots must be a non-empty list")
+    too_many = f"a bank holds at most {BANK_SLOTS} patterns"
+    if len(raw) > BANK_SLOTS:
+        raise invalid_params(too_many)
     store = _store(ctx)
     kits: dict[Any, StoredKit] = {}
     entries: list[BankEntry] = []
     with _library_errors():
-        for slot in raw:
+        for index, slot in enumerate(raw):
             if not isinstance(slot, Mapping):
                 raise invalid_params("each slot must be an object")
             p.take(slot, set(), {"pattern_id", "family_id", "kit_id"})
@@ -403,6 +441,9 @@ def _plan(params: Mapping[str, Any], ctx: Context) -> CustomBankPlan:
                 patterns = store.family(p.text(slot, "family_id", None) or "").patterns
             else:
                 patterns = (store.load(slot["pattern_id"]),)
+            # Each selection still to come adds at least one more pattern.
+            if len(entries) + len(patterns) + len(raw) - index - 1 > BANK_SLOTS:
+                raise invalid_params(too_many)
             entries.extend(BankEntry(item.document, kits[kit_id]) for item in patterns)
     return plan_custom_bank(
         entries,

@@ -44,7 +44,7 @@ file through ``import_samples``. ``pad_leading`` stays opt-in.
 ``patterns.*``, ``combo.*`` and ``banks.*`` are the pattern library (#149,
 #150). Patterns, kits and ratings live under the server's app-data folder and
 are named by id. ``banks.build`` is the one method that writes Octatrack files:
-a new set in the card folder it is given, never an existing one.
+a new set within the server's test card (``--test-card``), never an existing one.
 """
 
 from __future__ import annotations
@@ -92,6 +92,7 @@ class Context:
     ratings_path: Path | None = None
     weights_path: Path | None = None
     app_data: Path | None = None
+    test_card: Path | None = None
     learning: pattern_learning.LearningState = field(
         default_factory=pattern_learning.LearningState, compare=False, repr=False
     )

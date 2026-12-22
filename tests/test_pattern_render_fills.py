@@ -9,12 +9,14 @@ import numpy as np
 import pytest
 
 from audio_factory import sine, write_pcm_wav
+from ghostbreak.audition import pattern_render
 from ghostbreak.audition.pattern_render import (
     FULL_TRACK_ROLES,
     render_pattern,
     render_pattern_audio,
     synthetic_kit,
 )
+from ghostbreak.audition.render import check_render_length
 from ghostbreak.generator import generate_bank
 from ghostbreak.generator.variations import generate_family
 from ghostbreak.kits.stored import (
@@ -24,6 +26,9 @@ from ghostbreak.kits.stored import (
     load_stored_kit,
 )
 from ghostbreak.model.pattern_doc import PatternDocument, Step, Track
+from ghostbreak.patterns.store import PatternStore
+from ghostbreak.rpc import RpcServer
+from ghostbreak.rpc.errors import INVALID_PARAMS
 
 
 def _doc(*steps: Step, length: int = 64) -> PatternDocument:
@@ -175,3 +180,60 @@ class TestStoredKitRender:
         (tmp_path / "kits" / "alias").symlink_to(folder, target_is_directory=True)
         with pytest.raises(StoredKitNotFound):
             find_stored_kit(tmp_path, "alias")
+
+
+class TestRenderLimit:
+    """Over-long renders are refused before voices are decoded or a mix allocated."""
+
+    @pytest.fixture(autouse=True)
+    def no_audio(self, monkeypatch) -> None:
+        def fail(*args, **kwargs):
+            pytest.fail("audio was decoded or allocated")
+
+        monkeypatch.setattr(pattern_render, "load_stored_kit", fail)
+        monkeypatch.setattr(pattern_render, "synthetic_kit", fail)
+        monkeypatch.setattr(np, "zeros", fail)
+
+    SLOW = (
+        (120, {"tempo": 0.01}),
+        (120, {"tempo": 1e-320}),
+        (120, {"tempo": 25, "scale": "1/4X"}),
+        (120, {"tempo": 6}),
+        (1, {}),  # the document's own tempo
+        (20, {"scale": "1/4X"}),
+    )
+
+    @pytest.mark.parametrize("bpm,options", SLOW)
+    def test_shared_path(self, tmp_path: Path, bpm: int, options: dict) -> None:
+        doc = PatternDocument("house", bpm, (Track(0, (Step(1, 127, 0),)),))
+        for extra in ({}, {"kit_dir": tmp_path}):
+            with pytest.raises(ValueError, match="300 s limit"):
+                render_pattern(doc, cache_dir=tmp_path, **options, **extra)
+        with pytest.raises(ValueError, match="300 s limit"):
+            render_pattern_audio(doc, {0: np.ones(8)}, **options)
+
+    @pytest.mark.parametrize("bpm,options", SLOW)
+    def test_rpc(self, tmp_path: Path, bpm: int, options: dict) -> None:
+        doc = PatternDocument("house", bpm, (Track(0, (Step(1, 127, 0),)),))
+        PatternStore(tmp_path / "app").save([doc])
+        _stored_kit(tmp_path / "app")
+        server = RpcServer(cache_dir=tmp_path / "cache", app_data=tmp_path / "app")
+        for method, params in (
+            ("patterns.audition", {"pattern_id": doc.id}),
+            ("patterns.audition", {"pattern_id": doc.id, "kit_id": "k1"}),
+            ("pattern.render", {"pattern": doc.to_dict()}),
+        ):
+            request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, **options}}
+            response = json.loads(server.handle_line(json.dumps(request)) or "")
+            assert response["error"]["code"] == INVALID_PARAMS
+            assert "300 s limit" in response["error"]["data"]["detail"]
+
+    def test_huge_integer_tempo(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="out of range"):
+            render_pattern(_doc(Step(1, 127, 0)), tempo=10**400, cache_dir=tmp_path)
+
+    def test_the_slowest_project_tempo_is_allowed(self) -> None:
+        check_render_length(64, 30, "1/4X")
+        check_render_length(64, 6.4, "1X")
+        with pytest.raises(ValueError):
+            check_render_length(64, 6.39, "1X")

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ghostbreak.appdata import resolve_app_data
+from ghostbreak.contained import contained
 from ghostbreak.kits.stored import StoredKitError, check_kit_id
 from ghostbreak.patterns.ratings import LineError, RatingScan, _write_all, utc_timestamp
 from ghostbreak.patterns.store import PatternStoreError, check_pattern_id
@@ -67,7 +68,9 @@ class RatingStats:
 
 
 def combo_ratings_path(app_data: str | Path | None = None) -> Path:
-    return resolve_app_data(app_data) / RATINGS_FOLDER / COMBO_FILE
+    """The log's path. Raises when the log or its folder is a link."""
+
+    return contained(resolve_app_data(app_data), RATINGS_FOLDER, COMBO_FILE)
 
 
 def make_rating(
@@ -144,8 +147,6 @@ def append_combo_ratings(
     if not lines:
         raise ComboRatingError("give at least one rating")
     target = combo_ratings_path(app_data)
-    if target.is_symlink():
-        raise ComboRatingError("refusing to write ratings through a symlink")
     target.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(target, flags, 0o600)

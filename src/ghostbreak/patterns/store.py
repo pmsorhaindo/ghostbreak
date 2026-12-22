@@ -9,7 +9,8 @@ genre come from the document's ``meta``, so there is one copy of each fact.
 Saving the same document again keeps its original ``created_at``.
 
 Deleting removes only that pattern's own folder. Ids are checked before they
-become paths and symlinks are refused, so nothing else can be reached.
+become paths, and a link anywhere below app data is refused, including the
+``patterns`` folder itself, so nothing else can be reached.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from ghostbreak.appdata import resolve_app_data, write_json
+from ghostbreak.contained import contained
 from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.patterns.ratings import utc_timestamp
 
@@ -146,7 +148,13 @@ class PatternStore:
     """Save, list, load and delete patterns below one app-data folder."""
 
     def __init__(self, app_data: str | Path | None = None) -> None:
-        self.root = resolve_app_data(app_data) / PATTERNS_FOLDER
+        self.app_data = resolve_app_data(app_data)
+
+    @property
+    def root(self) -> Path:
+        """The library folder. Raises when it is a link, so check it on each use."""
+
+        return contained(self.app_data, PATTERNS_FOLDER)
 
     def save(self, documents: Iterable[PatternDocument]) -> tuple[StoredPattern, ...]:
         """Save all ``documents``, or none of the new ones if any write fails."""
@@ -155,12 +163,13 @@ class PatternStore:
         if not all(isinstance(doc, PatternDocument) for doc in documents):
             raise TypeError("documents must be PatternDocuments")
         now = utc_timestamp()
-        self.root.mkdir(parents=True, exist_ok=True)
+        root = self.root
+        root.mkdir(parents=True, exist_ok=True)
         saved: list[StoredPattern] = []
         created: list[Path] = []
         try:
             for doc in documents:
-                folder = self.root / doc.id
+                folder = root / doc.id
                 if folder.is_symlink():
                     raise PatternStoreError("refusing to write through a symlink")
                 try:
@@ -188,10 +197,8 @@ class PatternStore:
 
     def load(self, pattern_id: str) -> StoredPattern:
         folder = self._folder(pattern_id)
-        path = folder / PATTERN_FILE
-        if path.is_symlink():
-            raise PatternStoreError(f"stored pattern {pattern_id} is unreadable")
         try:
+            path = contained(folder, PATTERN_FILE)
             data = json.loads(path.read_text(encoding="utf-8"))
             if data["schema"] != STORE_SCHEMA or not isinstance(data["created_at"], str):
                 raise ValueError("unsupported record")
@@ -207,7 +214,8 @@ class PatternStore:
 
         patterns: list[StoredPattern] = []
         unreadable: list[str] = []
-        for entry in sorted(self.root.iterdir()) if self.root.is_dir() else ():
+        root = self.root
+        for entry in sorted(root.iterdir()) if root.is_dir() else ():
             try:
                 patterns.append(self.load(check_pattern_id(entry.name)))
             except PatternNotFound:

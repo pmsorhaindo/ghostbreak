@@ -40,7 +40,7 @@ from ghostbreak.project.kitbanks import (
     _import_named_batch,
     check_pre_import_budgets,
 )
-from ghostbreak.project.preflight import CONDITIONAL_TRIGS_PENDING, Expectations, check_set
+from ghostbreak.project.preflight import CONDITIONAL_TRIGS_PENDING, Expectations, Report, check_set
 from ghostbreak.project.samplelocks import set_sample_lock
 from ghostbreak.samples import ImportedSample
 from ghostbreak.samples.process import short_names
@@ -168,11 +168,15 @@ class CustomBankPlan:
 
 @dataclass(frozen=True)
 class CustomBankResult:
-    """A written set that passed preflight, and the plan it came from."""
+    """A written set, the plan it came from and its preflight report.
+
+    The report's listing and project checks passed. Its parent comparison is
+    still to be done by hand, so ``report.passed`` is false.
+    """
 
     plan: CustomBankPlan
     written: WrittenSet
-    hashes: Mapping[str, str]
+    report: Report
 
 
 def slot_name(index: int) -> str:
@@ -183,24 +187,37 @@ def arrange_entries(entries: Sequence[BankEntry]) -> tuple[BankEntry, ...]:
     """Bring families together, each at its first member's place, in family order.
 
     A family chosen on two kits stays one block: A to D on the first kit, then A
-    to D on the second.
+    to D on the second, whatever order they were chosen in. When every variation
+    has one kit of its own, the family is a single pass in family order.
     """
 
-    blocks: dict[object, list[tuple[int, int, BankEntry]]] = {}
-    seen: Counter[tuple[object, str]] = Counter()
+    blocks: dict[object, list[BankEntry]] = {}
     for index, entry in enumerate(entries):
         family = entry.pattern.meta.get("family_id")
         key = family if isinstance(family, str) and family else index
+        blocks.setdefault(key, []).append(entry)
+    return tuple(entry for block in blocks.values() for entry in _family_passes(block))
+
+
+def _family_passes(block: Sequence[BankEntry]) -> list[BankEntry]:
+    """Order one family's entries so that no pass changes kit halfway."""
+
+    kits: dict[str, set[str]] = {}
+    kit_rank: dict[str, int] = {}
+    for entry in block:
+        kits.setdefault(entry.pattern.id, set()).add(entry.kit.kit_id)
+        kit_rank.setdefault(entry.kit.kit_id, len(kit_rank))
+    by_kit = any(len(used) > 1 for used in kits.values())
+    seen: Counter[tuple[str, str]] = Counter()
+    keyed: list[tuple[tuple[int, int, int], BankEntry]] = []
+    for entry in block:
         order = entry.pattern.meta.get("bank_order_hint")
         order = order if isinstance(order, int) else 0
-        repeat = seen[key, entry.pattern.id]
-        seen[key, entry.pattern.id] += 1
-        blocks.setdefault(key, []).append((repeat, order, entry))
-    return tuple(
-        entry
-        for block in blocks.values()
-        for _, _, entry in sorted(block, key=lambda item: item[:2])
-    )
+        pair = (entry.pattern.id, entry.kit.kit_id)
+        rank = kit_rank[entry.kit.kit_id] if by_kit else 0
+        keyed.append(((rank, seen[pair], order), entry))
+        seen[pair] += 1
+    return [entry for _, entry in sorted(keyed, key=lambda item: item[0])]
 
 
 def plan_custom_bank(
@@ -355,7 +372,7 @@ def write_custom_bank(
     except BaseException:
         shutil.rmtree(written.set_dir, ignore_errors=True)
         raise
-    return CustomBankResult(plan, written, dict(report.hashes))
+    return CustomBankResult(plan, written, report)
 
 
 def _steps(pattern: Pattern) -> list[tuple[int, Any]]:

@@ -46,6 +46,9 @@ kit taxonomy (#147). Every pattern has a fill in bar 4: `snare-roll`,
 <app_data>/ratings/combo.jsonl
 ```
 
+The app-data folder may be a link. The folders and files above may not lead
+out of it: such links are refused for reads, writes and deletes.
+
 Ratings are 1 to 5 stars for a pattern, a kit, or the two together, and are
 never mixed. They sort and filter the library. They do not train the A/B
 preference model in [pattern-ratings.md](pattern-ratings.md). Deleting a pattern
@@ -55,6 +58,9 @@ keeps its ratings in the log.
 
 Up to 16 patterns, each with its own kit, become bank A of a **new** set. A
 family stays adjacent, in family order, at the place of its first chosen member.
+A family chosen on two kits plays through once per kit, first-chosen kit first.
+
+Over RPC the set goes to the server's `--test-card` folder and nowhere else.
 
 | Plan issue | Level | Meaning |
 | --- | --- | --- |
@@ -76,5 +82,6 @@ patterns keep their conditions, so banks can be rebuilt once the encoding is kno
 
 Pattern-to-Part links stay at Part 1. Samples are imported without a recipe, so
 nothing is padded ([padding policy](padding-policy.md)). The finished set runs
-through preflight and is removed if that fails. Preflight's parent-listing check
-stays manual ([run sheet](full-bank-run-sheet.md)).
+through preflight's listing and project checks and is removed if either fails.
+Preflight's parent-listing check stays manual, with `--custom`
+([run sheet](full-bank-run-sheet.md#custom-banks)).

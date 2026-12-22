@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,9 @@ import numpy as np
 import pytest
 
 from audio_factory import sine, write_pcm_wav
+from ghostbreak.contained import LinkedPathError, contained
 from ghostbreak.generator.variations import generate_family
-from ghostbreak.kits.stored import load_stored_kit
+from ghostbreak.kits.stored import StoredKitError, find_stored_kit, load_stored_kit
 from ghostbreak.model.pattern_doc import PatternDocument, Step
 from ghostbreak.patterns.combo_ratings import (
     ComboRatingError,
@@ -36,6 +38,7 @@ from ghostbreak.project.custom_bank import (
     write_custom_bank,
 )
 from ghostbreak.project.preflight import Expectations, check_set
+from ghostbreak.project.preflight import main as preflight_main
 from ghostbreak.project.samplelocks import get_sample_lock
 from ghostbreak.rpc import RpcServer
 from ghostbreak.rpc import server as rpc_server
@@ -73,6 +76,38 @@ def card(tmp_path: Path) -> Path:
     folder = tmp_path / "volume" / "card"
     folder.mkdir(parents=True)
     return folder
+
+
+def _link_out(app_data: Path, name: str, outside: Path) -> Path:
+    """Move ``<app_data>/<name>`` to ``outside`` and leave a link in its place."""
+
+    (app_data / name).rename(outside)
+    (app_data / name).symlink_to(outside, target_is_directory=True)
+    return outside
+
+
+class TestContained:
+    def test_plain_paths_and_a_linked_root(self, tmp_path: Path) -> None:
+        real = tmp_path / "real"
+        (real / "a").mkdir(parents=True)
+        (tmp_path / "root").symlink_to(real, target_is_directory=True)
+        assert contained(tmp_path / "root", "a", "new.json") == real.resolve() / "a" / "new.json"
+
+    @pytest.mark.parametrize("name", ["", ".", "..", "a/b", "../x", "/etc"])
+    def test_names_are_single_components(self, tmp_path: Path, name: str) -> None:
+        with pytest.raises(LinkedPathError):
+            contained(tmp_path, name)
+
+    def test_links_at_any_depth_are_refused(self, tmp_path: Path) -> None:
+        root, outside = tmp_path / "root", tmp_path / "outside"
+        root.mkdir()
+        (outside / "b").mkdir(parents=True)
+        (root / "a").symlink_to(outside, target_is_directory=True)
+        (root / "dangling").symlink_to(tmp_path / "gone")
+        for names in (("a",), ("a", "b"), ("a", "b", "new"), ("dangling",)):
+            with pytest.raises(LinkedPathError) as caught:
+                contained(root, *names)
+            assert str(tmp_path) not in str(caught.value)
 
 
 class TestStore:
@@ -128,6 +163,40 @@ class TestStore:
         with pytest.raises(PatternStoreError):
             store.save([doc])
         assert [p.name for p in victim.iterdir()] == ["keep.txt"]
+
+    def test_a_linked_library_folder_is_never_followed(self, app: Path, tmp_path: Path) -> None:
+        store = PatternStore(app)
+        family = generate_family("dnb", seed=1)
+        store.save(family.patterns)
+        outside = _link_out(app, "patterns", tmp_path / "outside")
+        before = _tree(outside)
+        for act in (
+            lambda: store.delete(family.patterns[0].id),
+            lambda: store.delete_family(family.family_id),
+            lambda: store.load(family.patterns[0].id),
+            lambda: store.save(generate_family("house", seed=1).patterns),
+            store.list,
+        ):
+            with pytest.raises(LinkedPathError) as caught:
+                act()
+            assert str(tmp_path) not in str(caught.value)
+        assert _tree(outside) == before and len(before) == 4
+
+    def test_a_linked_pattern_file_is_unreadable(self, app: Path, tmp_path: Path) -> None:
+        store = PatternStore(app)
+        (doc,) = generate_family("dnb", seed=1).patterns[:1]
+        store.save([doc])
+        path = app / "patterns" / doc.id / "pattern.json"
+        outside = path.rename(tmp_path / "outside.json")
+        content = outside.read_bytes()
+        path.symlink_to(outside)
+        with pytest.raises(PatternStoreError, match="unreadable"):
+            store.load(doc.id)
+        assert store.list().unreadable == (doc.id,)
+        with pytest.raises(ValueError, match="symlink"):
+            store.save([doc])
+        store.delete(doc.id)  # removes the link, not its target
+        assert outside.read_bytes() == content
 
     def test_damaged_patterns_are_reported_and_deletable(self, app: Path) -> None:
         store = PatternStore(app)
@@ -224,6 +293,73 @@ class TestComboRatings:
             append_combo_ratings([good, {**good, "rating": 9}], app)
         assert not combo_ratings_path(app).exists()
 
+    @pytest.mark.parametrize("linked", ["ratings", "ratings/combo.jsonl"])
+    def test_links_are_not_read_or_appended_to(self, app: Path, tmp_path: Path, linked: str) -> None:
+        rating = make_rating("kit", 5, kit_id="k1")
+        append_combo_ratings([rating], app)
+        outside = _link_out(app, linked, tmp_path / "outside")
+        log = outside / "combo.jsonl" if outside.is_dir() else outside
+        before = log.read_bytes()
+        with pytest.raises(LinkedPathError):
+            append_combo_ratings([rating], app)
+        with pytest.raises(LinkedPathError):
+            scan_combo_ratings(app)
+        assert log.read_bytes() == before
+
+    def test_a_linked_empty_folder_gains_no_log(self, app: Path, tmp_path: Path) -> None:
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (app / "ratings").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(LinkedPathError):
+            append_combo_ratings([make_rating("kit", 5, kit_id="k1")], app)
+        assert list(outside.iterdir()) == []
+
+
+class TestStoredKitContainment:
+    def test_linked_manifest(self, app: Path, tmp_path: Path) -> None:
+        manifest = _kit(app, "k1").folder / "kit.json"
+        outside = manifest.rename(tmp_path / "outside.json")
+        manifest.symlink_to(outside)
+        with pytest.raises(StoredKitError, match="link") as caught:
+            find_stored_kit(app, "k1")
+        assert str(tmp_path) not in str(caught.value)
+        outside.unlink()  # a dangling link must not fall back to listing samples/
+        with pytest.raises(StoredKitError, match="link"):
+            find_stored_kit(app, "k1")
+
+    def test_linked_kits_folder(self, app: Path, tmp_path: Path) -> None:
+        _kit(app, "k1")
+        _link_out(app, "kits", tmp_path / "outside")
+        with pytest.raises(LinkedPathError):
+            find_stored_kit(app, "k1")
+
+    @pytest.mark.parametrize("manifest", [True, False])
+    def test_linked_samples_folder(self, app: Path, tmp_path: Path, monkeypatch, manifest: bool) -> None:
+        folder = _kit(app, "k1").folder
+        _link_out(folder, "samples", tmp_path / "outside")
+        if not manifest:
+            (folder / "kit.json").unlink()
+        listed: list[Path] = []
+        real = Path.glob
+
+        def spy(self: Path, *args: Any, **kwargs: Any) -> Any:
+            listed.append(self)
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "glob", spy)
+        with pytest.raises(StoredKitError):
+            find_stored_kit(app, "k1")
+        assert listed == []
+
+    def test_long_samples_are_refused_before_decoding(self, app: Path, monkeypatch) -> None:
+        from ghostbreak.kits import stored
+
+        kit = _kit(app, "k1")
+        monkeypatch.setattr(stored, "MAX_SAMPLE_SECONDS", 0.01)
+        monkeypatch.setattr(stored, "read_audio", lambda path: pytest.fail("decoded"))
+        with pytest.raises(StoredKitError, match="longer than 0.01 s"):
+            kit.voices()
+
 
 class TestCustomBank:
     def test_families_are_kept_adjacent(self, app: Path) -> None:
@@ -235,6 +371,18 @@ class TestCustomBank:
         assert [(e.pattern, e.kit) for e in arrange_entries(twice)] == [
             (a[0], one), (a[1], one), (a[0], two), (a[1], two),
         ]
+        # Crossed choices must not change kit halfway through a pass.
+        crossed = [BankEntry(a[0], one), BankEntry(a[1], two), BankEntry(a[0], two), BankEntry(a[1], one)]
+        assert [(e.pattern, e.kit) for e in arrange_entries(crossed)] == [
+            (a[0], one), (a[1], one), (a[0], two), (a[1], two),
+        ]
+        late = [BankEntry(a[1], two), BankEntry(b[0], one), BankEntry(a[1], one), BankEntry(a[0], two)]
+        assert [(e.pattern, e.kit) for e in arrange_entries(late)] == [
+            (a[0], two), (a[1], two), (a[1], one), (b[0], one),
+        ]
+        # One kit per variation is a single pass, repeated whole.
+        own = [BankEntry(a[0], one), BankEntry(a[1], two)] * 2
+        assert list(arrange_entries(own)) == own
         plan = plan_custom_bank(mixed)
         assert [slot["slot"] for slot in plan.to_dict()["slots"]] == ["A01", "A02", "A03", "A04"]
         assert "families-grouped" in {issue.code for issue in plan.issues}
@@ -292,7 +440,31 @@ class TestCustomBank:
 
     def test_single_pattern_bank(self, app: Path, card: Path) -> None:
         plan = plan_custom_bank([BankEntry(generate_family("house", seed=1).patterns[0], _kit(app, "k1"))])
-        assert write_custom_bank(plan, card, "ONE", "BANK").written.set_dir.is_dir()
+        result = write_custom_bank(plan, card, "ONE", "BANK")
+        assert result.written.set_dir.is_dir()
+        assert result.report.listing == result.report.project == []
+        assert result.report.parent and not result.report.passed
+
+    def test_single_pattern_bank_passes_the_preflight_cli(self, app: Path, card: Path, capsys) -> None:
+        (doc, *_) = generate_family("house", seed=1, bpm=124).patterns
+        plan = plan_custom_bank([BankEntry(doc, _kit(app, "k1"))])
+        before, after = card / "before.json", card / "after.json"
+        assert preflight_main([str(card), "--snapshot", str(before)]) == 0
+        written = write_custom_bank(plan, card, "ONE", "BANK").written
+        assert preflight_main([str(card), "--snapshot", str(after)]) == 0
+        args = [
+            str(written.set_dir), "--patterns", "1", "--bpm", "124",
+            "--parent-listing-before", str(before), "--parent-listing-after", str(after),
+        ]
+        capsys.readouterr()
+        assert preflight_main([*args, "--custom"]) == 0
+        output = capsys.readouterr().out
+        assert "FAIL" not in output and "Trig LEDs" in output
+        # The milestone check still applies without the option.
+        assert preflight_main(args) == 1
+        assert "trigs differ from the four-bar break" in capsys.readouterr().out
+        # --custom does not excuse a missing parent comparison.
+        assert preflight_main([*args[:5], "--custom"]) == 1
 
     def test_each_pattern_plays_its_own_kit(self, app: Path, card: Path) -> None:
         one, two = _kit(app, "k1", roles=("kick", "snare", "hat")), _kit(app, "k2", base=130)
@@ -402,8 +574,8 @@ class TestCustomBank:
 
 
 @pytest.fixture()
-def server(tmp_path: Path, app: Path) -> RpcServer:
-    return RpcServer(cache_dir=tmp_path / "cache", app_data=app)
+def server(tmp_path: Path, app: Path, card: Path) -> RpcServer:
+    return RpcServer(cache_dir=tmp_path / "cache", app_data=app, test_card=card)
 
 
 def _raw(server: RpcServer, method: str, **params: Any) -> dict[str, Any]:
@@ -455,7 +627,11 @@ class TestRpc:
         built = _call(
             server, "banks.build", slots=slots, kit_id="k1", card=str(card), set_name="RAIN", project_name="ONE"
         )
-        assert built["preflight"]["passed"] and built["plan"] == plan
+        files = len(_tree(Path(built["set_dir"])))
+        assert built["preflight"] == {
+            "passed": False, "listing": "passed", "project": "passed", "parent": "pending", "files": files,
+        }
+        assert built["plan"] == plan
         assert Path(built["project_dir"], "bank01.work").is_file()
 
         assert _call(server, "patterns.delete", pattern_id=ids[0])["deleted"] == [ids[0]]
@@ -569,3 +745,130 @@ class TestRpc:
         _call(server, "banks.build", slots=slots, card=str(card), set_name="SECRETSET", project_name="P")
         assert "banks.build" in stream.getvalue()
         assert "SECRET" not in stream.getvalue() and str(card) not in stream.getvalue()
+
+
+class TestRpcContainment:
+    """Links and paths that leave the library or the test card."""
+
+    def test_linked_library_folders(self, server: RpcServer, app: Path, tmp_path: Path) -> None:
+        _kit(app, "k1")
+        made = _call(server, "patterns.generate_family", genre="dnb")
+        pid, family_id = made["patterns"][0]["id"], made["family"]["family_id"]
+        _call(server, "combo.rate", pattern_id=pid, pattern_rating=3)
+
+        def refused(method: str, **params: Any) -> None:
+            response = _raw(server, method, **params)
+            assert response["error"]["code"] == STORE_ERROR, response
+            assert str(tmp_path) not in json.dumps(response)
+
+        ratings = _link_out(app, "ratings", tmp_path / "ratings-out")
+        before = _tree(ratings)
+        refused("combo.rate", pattern_id=pid, pattern_rating=5)
+        refused("combo.ratings")
+        refused("patterns.list")
+        assert _tree(ratings) == before
+
+        kits = _link_out(app, "kits", tmp_path / "kits-out")
+        refused("patterns.audition", pattern_id=pid, kit_id="k1")
+        refused("banks.preview_plan", slots=[{"pattern_id": pid, "kit_id": "k1"}])
+        assert (kits / "k1" / "kit.json").is_file()
+
+        patterns = _link_out(app, "patterns", tmp_path / "patterns-out")
+        before = _tree(patterns)
+        refused("patterns.delete", pattern_id=pid)
+        refused("patterns.delete", family_id=family_id)
+        refused("patterns.get", pattern_id=pid)
+        refused("patterns.generate_family", genre="house")
+        assert _tree(patterns) == before and len(before) == 4
+
+    @pytest.fixture()
+    def build(self, server: RpcServer, app: Path) -> dict[str, Any]:
+        _kit(app, "k1")
+        (doc, *_) = _call(server, "patterns.generate_family", genre="dnb")["patterns"]
+        return {
+            "slots": [{"pattern_id": doc["id"], "kit_id": "k1"}], "set_name": "SET", "project_name": "P",
+        }
+
+    def test_destinations_outside_the_test_card(
+        self, server: RpcServer, card: Path, build: dict[str, Any], monkeypatch
+    ) -> None:
+        sibling = card.parent / "BACKUP"
+        sibling.mkdir()
+        (sibling / "sentinel.txt").write_text("mine")
+        (card / "alias").symlink_to(sibling, target_is_directory=True)
+        monkeypatch.setattr("ghostbreak.rpc.library.write_custom_bank", lambda *a, **k: pytest.fail("wrote"))
+        for target in (sibling, card / "alias", card / ".." / "BACKUP", card.parent, Path("/")):
+            response = _raw(server, "banks.build", **build, card=str(target))
+            assert response["error"]["code"] == INVALID_PARAMS
+            assert "test card" in response["error"]["data"]["detail"]
+            assert str(card.parent) not in json.dumps(response)
+        assert _tree(card.parent) == {"BACKUP/sentinel.txt": b"mine"}
+        assert sorted(os.listdir(card.parent)) == ["BACKUP", "card"]
+
+    def test_the_boundary_does_not_move_with_a_later_link(
+        self, server: RpcServer, card: Path, build: dict[str, Any]
+    ) -> None:
+        sibling = card.parent / "BACKUP"
+        sibling.mkdir()
+        card.rmdir()
+        card.symlink_to(sibling, target_is_directory=True)
+        assert _code(server, "banks.build", **build) == INVALID_PARAMS
+        assert list(sibling.iterdir()) == []
+
+    def test_card_defaults_to_the_setting_and_may_be_a_folder_in_it(
+        self, server: RpcServer, card: Path, build: dict[str, Any]
+    ) -> None:
+        (card / "inner").mkdir()
+        assert Path(_call(server, "banks.build", **build)["set_dir"]) == card.resolve() / "SET"
+        inner = _call(server, "banks.build", **build, card=str(card / "inner"))
+        assert Path(inner["set_dir"]) == card.resolve() / "inner" / "SET"
+
+    def test_no_test_card_means_no_builds(
+        self, app: Path, card: Path, build: dict[str, Any], monkeypatch
+    ) -> None:
+        monkeypatch.delenv("GHOSTBREAK_TEST_CARD", raising=False)
+        response = _raw(RpcServer(app_data=app), "banks.build", **build, card=str(card))
+        assert response["error"]["code"] == INVALID_PARAMS
+        assert "--test-card" in response["error"]["data"]["detail"]
+        assert list(card.iterdir()) == []
+        monkeypatch.setenv("GHOSTBREAK_TEST_CARD", str(card))
+        assert _call(RpcServer(app_data=app), "banks.build", **build)["built"] is True
+        assert rpc_server.build_parser().parse_args(["--test-card", str(card)]).test_card == card
+
+    def test_a_missing_test_card_does_not_leak_its_path(self, app: Path, card: Path, build: dict[str, Any]) -> None:
+        response = _raw(RpcServer(app_data=app, test_card=card / "gone"), "banks.build", **build)
+        assert response["error"]["code"] == INVALID_PARAMS and str(card) not in json.dumps(response)
+
+
+class TestRpcSlotLimit:
+    @pytest.fixture()
+    def loads(self, monkeypatch) -> list[str]:
+        """Every pattern or family id the store is asked for."""
+
+        seen: list[str] = []
+        for name in ("load", "family"):
+            real = getattr(PatternStore, name)
+            monkeypatch.setattr(
+                PatternStore, name, lambda self, key, real=real: seen.append(key) or real(self, key)
+            )
+        return seen
+
+    def test_limits(self, server: RpcServer, app: Path, loads: list[str]) -> None:
+        _kit(app, "k1")
+        family = _call(server, "patterns.generate_family", genre="dnb", count=8)
+        family_id, pid = family["family"]["family_id"], family["patterns"][0]["id"]
+        whole, single = {"family_id": family_id}, {"pattern_id": pid}
+
+        def plan(slots: list[dict[str, str]]) -> dict[str, Any]:
+            loads.clear()
+            return _raw(server, "banks.preview_plan", slots=slots, kit_id="k1")
+
+        for slots in ([whole] * 20, [single] * 17):
+            assert plan(slots)["error"]["code"] == INVALID_PARAMS
+            assert loads == []
+        # The second family leaves no room for the third selection.
+        response = plan([whole, whole, {"pattern_id": "0" * 64}])
+        assert response["error"]["code"] == INVALID_PARAMS and "at most 16" in response["error"]["data"]["detail"]
+        assert [key for key in loads if key == "0" * 64] == [] and loads.count(family_id) == 2
+        assert len(plan([whole, whole])["result"]["slots"]) == 16
+        assert len(plan([single] * 16)["result"]["slots"]) == 16

@@ -648,6 +648,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--steps", type=int, default=64, help="steps per break (default 64)")
     parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4, help="bars per break")
     parser.add_argument("--bpm", type=int, default=165, help="expected BPM (default 165)")
+    parser.add_argument(
+        "--custom",
+        action="store_true",
+        help="the set is a custom bank, so one pattern need not be the milestone break",
+    )
     args = parser.parse_args(argv)
     if args.snapshot:
         if args.parent_listing_before or args.parent_listing_after:
@@ -666,7 +671,9 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("expected 1–16 patterns, 1–16 banks, 1–64 steps and 30–300 BPM")
     try:
-        expect = Expectations(args.patterns, args.steps, args.bpm, args.bars, args.banks)
+        expect = Expectations(
+            args.patterns, args.steps, args.bpm, args.bars, args.banks, custom=args.custom
+        )
     except ValueError as exc:
         parser.error(str(exc))
     report = check_set(
