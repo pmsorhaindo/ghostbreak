@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from ghostbreak.project.bank import velocity_to_amp_vol
-from ghostbreak.samples.dsp import pitch_resample
+from ghostbreak.samples.dsp import _PITCH_BAND, _PITCH_ZEROS, pitch_resample
 from ghostbreak.samples.resample import TARGET_RATE
 
 RENDER_VERSION = 1
@@ -67,6 +67,12 @@ _STEP_SECONDS_PER_BPM: dict[str, float] = {
     "1X": 15.0,
     "1/2X": 30.0,
     "1/4X": 60.0,
+}
+# 1X micro-timing ticks per step for each Normal scale (#65, #66).
+_TICKS_PER_STEP: dict[str, int] = {
+    "1X": 24,
+    "1/2X": 48,
+    "1/4X": 96,
 }
 
 SCALES = tuple(_STEP_SECONDS_PER_BPM)
@@ -430,31 +436,49 @@ def retrig_offsets_approximate(
     return tuple(offsets)
 
 
-def _retrig_repeat_onsets(
-    onset_base: float,
-    onset: int,
+def _retrig_repeat_candidates(
     *,
+    loop_origin: int,
+    rel_step_base: int,
+    rel_ticks_base: int,
+    primary_ticks: int,
+    onset: int,
     rtrg: int | None,
     rtim: int | None,
     step_frames: float,
-) -> tuple[int, ...]:
-    """Absolute repeat onsets rounded cumulatively from the exact hit onset."""
+    tick_frames: float,
+    ticks_per_step: int,
+) -> tuple[tuple[float, int], ...]:
+    """Return ``(musical_ticks, frame_onset)`` pairs for each retrig repeat.
+
+    Boundaries are compared in musical-time tick coordinates before frame
+    rounding so floating-point frame drift cannot leak a repeat onto a
+    neighbouring primary hit or loop boundary, while frame onsets stay
+    loop-relative like primary hits.
+    """
 
     count = RTRG_OFF if rtrg is None else _check_lock_byte("rtrg", rtrg)
     rtim_val = RTIM_DEFAULT if rtim is None else _check_lock_byte("rtim", rtim)
     repeats = min(count, MAX_RETRIG_REPEATS)
     if repeats == 0:
         return ()
-    interval_frames = rtim_to_steps_approximate(rtim_val) * step_frames
-    onsets: list[int] = []
+    interval_steps = rtim_to_steps_approximate(rtim_val)
+    interval_ticks = interval_steps * ticks_per_step
+    candidates: list[tuple[float, int]] = []
     prev = onset
     for index in range(1, repeats + 1):
-        repeat_onset = int(round(onset_base + index * interval_frames))
+        repeat_ticks = primary_ticks + index * interval_ticks
+        repeat_onset = loop_origin + int(
+            round(
+                (rel_step_base + index * interval_steps) * step_frames
+                + rel_ticks_base * tick_frames
+            )
+        )
         if repeat_onset <= prev:
             repeat_onset = prev + 1
-        onsets.append(repeat_onset)
+        candidates.append((repeat_ticks, repeat_onset))
         prev = repeat_onset
-    return tuple(onsets)
+    return tuple(candidates)
 
 
 def _ptch_output_frames(frames_in: int, ptch: int | None) -> int:
@@ -464,15 +488,45 @@ def _ptch_output_frames(frames_in: int, ptch: int | None) -> int:
     return max(1, int(round(frames_in / ratio)))
 
 
+def _ptch_input_frames_for_output(frames_in: int, ptch: int, need_out: int) -> int:
+    """Minimum input prefix of ``frames_in`` yielding exact ``need_out`` repitched frames."""
+
+    if need_out <= 0 or frames_in <= 0:
+        return 0
+    semitones = ptch_to_semitones_approximate(ptch)
+    if semitones == 0.0:
+        return min(frames_in, need_out)
+    ratio = 2.0 ** (semitones / 12.0)
+    full_out = max(1, int(round(frames_in / ratio)))
+    if need_out >= full_out:
+        return frames_in
+    cutoff = 0.5 * _PITCH_BAND * min(1.0, 1.0 / ratio)
+    half_width = _PITCH_ZEROS / (2.0 * cutoff)
+    reach = int(math.ceil(half_width))
+    # Output frame m = need_out - 1 reads input indices up to floor(m * ratio) + reach.
+    last_in = int(math.floor((need_out - 1) * ratio)) + reach
+    # Ensure round(need_in / ratio) >= need_out so pitch_resample outputs >= need_out frames.
+    min_for_len = int(math.ceil((need_out - 0.5) * ratio)) + 1
+    return min(frames_in, max(last_in + 1, min_for_len))
+
+
 class _BoundedVoiceCache:
-    """LRU cache for repitched voices bounded by total array byte footprint."""
+    """LRU cache for repitched voices bounded by total array byte footprint.
+
+    Voices larger than ``max_bytes`` are never accumulated; at most one
+    active oversized voice is retained so consecutive or repeated events
+    using the same oversized ``(track, ptch)`` do not recompute it.
+    """
 
     def __init__(self, max_bytes: int = _MAX_PTCH_CACHE_BYTES) -> None:
         self._max_bytes = max_bytes
         self._bytes = 0
         self._entries: OrderedDict[tuple[int, int], np.ndarray] = OrderedDict()
+        self._oversized: tuple[tuple[int, int], np.ndarray] | None = None
 
     def get(self, key: tuple[int, int]) -> np.ndarray | None:
+        if self._oversized is not None and self._oversized[0] == key:
+            return self._oversized[1]
         found = self._entries.get(key)
         if found is not None:
             self._entries.move_to_end(key)
@@ -481,7 +535,10 @@ class _BoundedVoiceCache:
     def put(self, key: tuple[int, int], value: np.ndarray) -> None:
         size = int(value.nbytes)
         if size > self._max_bytes:
+            self._oversized = (key, value)
             return
+        if self._oversized is not None and self._oversized[0] == key:
+            self._oversized = None
         old = self._entries.pop(key, None)
         if old is not None:
             self._bytes -= int(old.nbytes)
@@ -490,6 +547,11 @@ class _BoundedVoiceCache:
             self._bytes -= int(evicted.nbytes)
         self._entries[key] = value
         self._bytes += size
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._bytes = 0
+        self._oversized = None
 
 
 def _validate_lock_dict(raw_locks: Mapping[str, int]) -> dict[str, int]:
@@ -600,14 +662,23 @@ def render(
 
     ptch_cache = _BoundedVoiceCache()
 
-    def _base_voice(track: int, ptch: int | None) -> np.ndarray:
+    def _base_voice(
+        track: int, ptch: int | None, need_out: int | None = None
+    ) -> np.ndarray:
         voice = voices[track]
         if ptch is None or ptch == PTCH_NEUTRAL:
             return voice
         cache_key = (track, ptch)
         cached = ptch_cache.get(cache_key)
         if cached is None:
-            cached = apply_ptch_approximate(voice, ptch)
+            src = voice
+            if need_out is not None:
+                need_in = _ptch_input_frames_for_output(
+                    int(voice.shape[0]), ptch, need_out
+                )
+                if need_in < int(voice.shape[0]):
+                    src = voice[:need_in]
+            cached = apply_ptch_approximate(src, ptch)
             ptch_cache.put(cache_key, cached)
         return cached
 
@@ -635,19 +706,23 @@ def render(
     Primary = tuple[
         int,
         int,
+        int,
+        int,
         float,
         int,
         int | None,
         int | None,
         int | None,
         int | None,
-        tuple[int, ...],
+        tuple[tuple[float, int], ...],
     ]
 
+    ticks_per_step = _TICKS_PER_STEP[scale]
     primary: dict[int, list[Primary]] = {t: [] for t in voices}
     for loop in range(LOOPS):
         loop_origin = loop * loop_frames
         loop_end = loop_origin + loop_frames
+        loop_end_ticks = (loop + 1) * steps * ticks_per_step
         for hit_index, hit in enumerate(hits):
             track = int(hit.track)
             if not 0 <= track < TRACK_COUNT:
@@ -659,13 +734,20 @@ def render(
                 raise ValueError(f"hit step {step} outside 1..{steps}")
             ticks = int(offsets.get((track, step), 0))
             # Step centres on the start of the step (step 1 → t=0).
-            onset_exact = loop_origin + (step - 1) * step_frames + ticks * tick_frames
-            onset = int(round(onset_exact))
+            # Keep exact legacy loop-relative rounding so unlocked renders
+            # remain bit-identical across all tempos and loop lengths.
+            onset = loop_origin + int(
+                round((step - 1) * step_frames + ticks * tick_frames)
+            )
             if onset < 0:
                 onset = 0
-                onset_base = 0.0
+                rel_step_base = 0
+                rel_ticks_base = 0
+                primary_ticks = 0
             else:
-                onset_base = onset_exact
+                rel_step_base = step - 1
+                rel_ticks_base = ticks
+                primary_ticks = (loop * steps + (step - 1)) * ticks_per_step + ticks
             step_locks = (
                 hit_locks_seq[hit_index]
                 if hit_locks_seq is not None
@@ -682,17 +764,34 @@ def render(
             hold = step_locks.get("hold") if step_locks else None
             rel = step_locks.get("rel") if step_locks else None
             if step_locks and ("rtrg" in step_locks or "rtim" in step_locks):
-                repeat_onsets = _retrig_repeat_onsets(
-                    onset_base,
-                    onset,
+                repeat_candidates = _retrig_repeat_candidates(
+                    loop_origin=loop_origin,
+                    rel_step_base=rel_step_base,
+                    rel_ticks_base=rel_ticks_base,
+                    primary_ticks=primary_ticks,
+                    onset=onset,
                     rtrg=step_locks.get("rtrg"),
                     rtim=step_locks.get("rtim"),
                     step_frames=step_frames,
+                    tick_frames=tick_frames,
+                    ticks_per_step=ticks_per_step,
                 )
             else:
-                repeat_onsets = ()
+                repeat_candidates = ()
             primary.setdefault(track, []).append(
-                (onset, loop_end, gain, track, ptch, atk, hold, rel, repeat_onsets)
+                (
+                    onset,
+                    primary_ticks,
+                    loop_end,
+                    loop_end_ticks,
+                    gain,
+                    track,
+                    ptch,
+                    atk,
+                    hold,
+                    rel,
+                    repeat_candidates,
+                )
             )
 
     events: dict[int, list[Event]] = {t: [] for t in voices}
@@ -701,25 +800,29 @@ def render(
         track_events = events[track]
         for index, (
             onset,
+            _primary_ticks,
             loop_end,
+            loop_end_ticks,
             gain,
             ev_track,
             ptch,
             atk,
             hold,
             rel,
-            repeat_onsets,
+            repeat_candidates,
         ) in enumerate(track_primary):
             track_events.append((onset, gain, ev_track, ptch, atk, hold, rel))
-            if repeat_onsets:
-                next_onset = (
-                    track_primary[index + 1][0]
-                    if index + 1 < len(track_primary)
-                    else None
-                )
-                stop = loop_end if next_onset is None else min(loop_end, next_onset)
-                for repeat_onset in repeat_onsets:
-                    if repeat_onset >= stop:
+            if repeat_candidates:
+                if index + 1 < len(track_primary):
+                    next_onset = track_primary[index + 1][0]
+                    next_ticks = track_primary[index + 1][1]
+                    stop_onset = min(loop_end, next_onset)
+                    stop_ticks = min(loop_end_ticks, next_ticks)
+                else:
+                    stop_onset = loop_end
+                    stop_ticks = loop_end_ticks
+                for repeat_ticks, repeat_onset in repeat_candidates:
+                    if repeat_ticks >= stop_ticks or repeat_onset >= stop_onset:
                         break
                     track_events.append(
                         (repeat_onset, gain, ev_track, ptch, atk, hold, rel)
@@ -749,6 +852,26 @@ def render(
     mix = np.zeros((total, 2), dtype=np.float64)
 
     for track_events in events.values():
+        if not track_events:
+            continue
+        # Plan audible intervals per event so cut-off repitched voices only
+        # resample the needed prefix on this track, and reuse cached voices
+        # (including a single active oversized voice) across events.
+        planned: list[
+            tuple[
+                int,
+                float,
+                int,
+                int | None,
+                int | None,
+                int | None,
+                int | None,
+                int,
+                int,
+                int,
+            ]
+        ] = []
+        max_limit_by_ptch: dict[tuple[int, int], int] = {}
         for index, (onset, gain, ev_track, ptch, atk, hold, rel) in enumerate(
             track_events
         ):
@@ -777,8 +900,21 @@ def render(
             limit = min(keep, total - onset)
             if limit <= 0:
                 continue
+            planned.append(
+                (onset, gain, ev_track, ptch, atk, hold, rel, cut, fade_len, limit)
+            )
+            if ptch is not None and ptch != PTCH_NEUTRAL:
+                key = (ev_track, ptch)
+                if limit > max_limit_by_ptch.get(key, 0):
+                    max_limit_by_ptch[key] = limit
 
-            base_voice = _base_voice(ev_track, ptch)
+        for onset, gain, ev_track, ptch, atk, hold, rel, cut, fade_len, limit in planned:
+            need_out = (
+                max_limit_by_ptch.get((ev_track, ptch))
+                if ptch is not None and ptch != PTCH_NEUTRAL
+                else None
+            )
+            base_voice = _base_voice(ev_track, ptch, need_out=need_out)
             limit = min(limit, int(base_voice.shape[0]))
             has_ahr = atk is not None or hold is not None or rel is not None
             if has_ahr:
@@ -822,6 +958,8 @@ def render(
                         f_start - cut : stop - cut, None
                     ]
                 mix[onset + pos : onset + stop] += chunk
+
+        ptch_cache.clear()
 
     return mix
 

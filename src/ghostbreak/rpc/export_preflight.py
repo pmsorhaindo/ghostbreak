@@ -9,6 +9,8 @@ outside ``<card-folder>``.
 from __future__ import annotations
 
 import math
+import os
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,6 +47,67 @@ def _app_data_root(ctx: Context) -> Path:
     return resolve_app_data(ctx.app_data).resolve()
 
 
+def _norm_component(part: str) -> str:
+    return unicodedata.normalize("NFC", part).casefold()
+
+
+def _split_existing(path: Path) -> tuple[Path, tuple[str, ...]]:
+    """Split ``path`` into ``(deepest_existing_ancestor, remaining_parts)``."""
+
+    resolved = path.resolve()
+    tail: list[str] = []
+    cur = resolved
+    while True:
+        try:
+            os.stat(cur)
+            return cur, tuple(reversed(tail))
+        except (FileNotFoundError, NotADirectoryError):
+            parent = cur.parent
+            if parent == cur:
+                return cur, tuple(reversed(tail))
+            tail.append(cur.name)
+            cur = parent
+
+
+def _same_fs_entry(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _is_within_or_same(path: Path, ancestor: Path) -> bool:
+    """Return True when ``path`` is ``ancestor`` or lies beneath it.
+
+    Uses filesystem identity (``os.path.samefile`` / inode) for existing
+    directories and ancestors so case-insensitive or Unicode-normalized
+    aliases cannot bypass containment checks, and compares any remaining
+    prospective suffix components case- and normalization-insensitively.
+    """
+
+    p_anchor, p_tail = _split_existing(path)
+    a_anchor, a_tail = _split_existing(ancestor)
+    a_norm = tuple(_norm_component(part) for part in a_tail)
+
+    extra: list[str] = []
+    cur = p_anchor
+    while True:
+        if _same_fs_entry(cur, a_anchor):
+            if not a_norm:
+                return True
+            p_rel = (*reversed(extra), *p_tail)
+            if len(p_rel) >= len(a_norm):
+                p_norm = tuple(_norm_component(part) for part in p_rel[: len(a_norm)])
+                if p_norm == a_norm:
+                    return True
+        parent = cur.parent
+        if parent == cur:
+            break
+        extra.append(cur.name)
+        cur = parent
+    return False
+
+
 def _reject_library_overlap(
     path: Path,
     app_data: Path,
@@ -52,10 +115,9 @@ def _reject_library_overlap(
     *,
     include_ancestors: bool = False,
 ) -> None:
-    resolved = path.resolve()
-    if resolved.is_relative_to(app_data):
+    if _is_within_or_same(path, app_data):
         raise invalid_params(f"{what} must be outside the library folder")
-    if include_ancestors and app_data.is_relative_to(resolved):
+    if include_ancestors and _is_within_or_same(app_data, path):
         raise invalid_params(f"{what} must not contain the library folder")
 
 
@@ -225,7 +287,7 @@ def preflight_run_rpc(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]
         if candidate.is_symlink():
             raise invalid_params("set_dir must not be a symbolic link")
         target = candidate.resolve()
-        if not target.is_relative_to(root) or target == root:
+        if not target.is_relative_to(root) or target == root or _same_fs_entry(target, root):
             raise invalid_params("set_dir must be a set folder inside the server's test card")
         _reject_library_overlap(target, app_data, "set_dir", include_ancestors=True)
         if not target.is_dir():

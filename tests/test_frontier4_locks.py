@@ -6,8 +6,12 @@ committed; everything runs in pytest tmp_path.
 
 from __future__ import annotations
 
+import builtins
+import importlib
 import json
 import logging
+import os
+import tempfile
 import tracemalloc
 from dataclasses import dataclass
 from pathlib import Path
@@ -833,6 +837,98 @@ class TestRendererLockApproximations:
         assert loop0_even == [5512, 11025, 16538]
         assert 16537 not in loop0_even
 
+        # 176 BPM, 32 steps, steps 22 & 23, rtrg=1 rtim=79 on step 22:
+        # repeat lands mathematically on step 23 (82687.5 vs 82687.49999999999) and must not leak 82687.
+        step_frames_176 = step_duration_s(176.0) * SAMPLE_RATE
+        loop_frames_176 = int(round(32 * step_frames_176))
+        brk_176 = _Break(hits=(Hit(0, 22, 127), Hit(0, 23, 127)), steps=32)
+        audio_176 = render(
+            brk_176,
+            {0: _click(1.0)},
+            176.0,
+            locks={(0, 22): {"rtrg": 1, "rtim": 79}},
+        )
+        onsets_176 = _onset_samples(audio_176)
+        loop0_176 = [o for o in onsets_176 if o < loop_frames_176]
+        assert loop0_176 == [78929, 82688]
+        assert 82687 not in loop0_176
+        assert onsets_176 == [78929, 82688, loop_frames_176 + 78929, loop_frames_176 + 82688]
+
+        # Same exact musical boundary at the end of a 22-step loop (step 22 + 1 step == loop end).
+        loop_frames_22 = int(round(22 * step_frames_176))
+        brk_end = _Break(hits=(Hit(0, 22, 127),), steps=22)
+        audio_end = render(
+            brk_end,
+            {0: _click(1.0)},
+            176.0,
+            locks={(0, 22): {"rtrg": 1, "rtim": 79}},
+        )
+        onsets_end = _onset_samples(audio_end)
+        assert onsets_end == [78929, loop_frames_22 + 78929]
+
+    def test_unlocked_render_preserves_legacy_loop_relative_rounding(self) -> None:
+        # 2-step pattern at 120 BPM has odd loop_frames = 11025 and step_frames = 5512.5.
+        # Loop-relative rounding gives 5512 in loop 0 and 11025 + 5512 = 16537 in loop 1
+        # (whereas absolute rounding would tie-to-even to 16538).
+        brk = _Break(hits=(Hit(0, 2, 127),), steps=2)
+        audio = render(brk, {0: _click(1.0)}, 120.0)
+        assert _onset_samples(audio) == [5512, 16537]
+
+    def test_oversized_repitched_voice_reused_and_prefix_resampled_exactly(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        render_mod = importlib.import_module("ghostbreak.audition.render")
+
+        # 60-second stereo voice with ptch=0 produces an 84,672,000-byte array (> 64 MiB cache).
+        # 64 hits x 16 (1 primary + 15 retrigs) x 2 loops = 2,048 events must only repitch once.
+        sixty_sec = np.zeros((60 * SAMPLE_RATE, 2), dtype=np.float64)
+        hits_64 = tuple(Hit(0, s, 100) for s in range(1, 65))
+        locks_64 = {(0, s): {"ptch": 0, "rtrg": 15, "rtim": 0} for s in range(1, 65)}
+
+        calls = 0
+
+        def _fake_ptch(voice: np.ndarray, ptch: int) -> np.ndarray:
+            nonlocal calls
+            calls += 1
+            return np.zeros((voice.shape[0] * 2, 2), dtype=np.float64)
+
+        monkeypatch.setattr(render_mod, "apply_ptch_approximate", _fake_ptch)
+        out = render(_Break(hits=hits_64, steps=64), {0: sixty_sec}, 165.0, locks=locks_64)
+        assert calls == 1
+        assert out.shape[0] > 60 * SAMPLE_RATE
+
+        # Audible-interval prefix resampling must be bit-identical to full-voice resampling
+        # while only passing the needed input prefix to apply_ptch_approximate.
+        monkeypatch.undo()
+        two_sec = np.column_stack(
+            (_sine(220.0, SAMPLE_RATE * 2, amp=0.5), _sine(330.0, SAMPLE_RATE * 2, amp=0.5))
+        )
+        full_repitched = apply_ptch_approximate(two_sec, 0)
+        observed_in_lengths: list[int] = []
+        orig_apply = render_mod.apply_ptch_approximate
+
+        def _spy_ptch(voice: np.ndarray, ptch: int) -> np.ndarray:
+            observed_in_lengths.append(int(voice.shape[0]))
+            return orig_apply(voice, ptch)
+
+        monkeypatch.setattr(render_mod, "apply_ptch_approximate", _spy_ptch)
+        # Step 1 has ptch=0 and is cut by unlocked step 2, so only ~1 step + 2 ms fade is audible.
+        brk_cut = _Break(hits=(Hit(0, 1, 127), Hit(0, 2, 127)), steps=4)
+        rendered_prefix = render(
+            brk_cut, {0: two_sec}, 120.0, locks={(0, 1): {"ptch": 0}}
+        )
+        assert len(observed_in_lengths) == 1
+        assert observed_in_lengths[0] < two_sec.shape[0] // 10
+
+        # Compare sample-for-sample against forcing full-voice resampling.
+        monkeypatch.setattr(
+            render_mod, "apply_ptch_approximate", lambda _v, _p: full_repitched
+        )
+        rendered_full = render(
+            brk_cut, {0: two_sec}, 120.0, locks={(0, 1): {"ptch": 0}}
+        )
+        assert np.array_equal(rendered_prefix, rendered_full)
+
     def test_stacked_trigs_preserve_per_trig_lock_identity(self) -> None:
         # Earlier vol=0 trig on (0, 1) must not silence a subsequent unlocked trig at (0, 1).
         doc = PatternDocument(
@@ -1215,9 +1311,52 @@ class TestFrontier4Rpc:
     ) -> None:
         card = tmp_path / "card"
         card.mkdir()
+        card_resolved = card.resolve()
         sys_tmp = tmp_path / "systmp"
         sys_tmp.mkdir()
         monkeypatch.setenv("TMPDIR", str(sys_tmp))
+
+        def _forbid_temp(*_args: Any, **_kwargs: Any) -> Any:
+            raise AssertionError("export_project must not create temporary files or directories")
+
+        for attr in (
+            "TemporaryDirectory",
+            "mkdtemp",
+            "mkstemp",
+            "NamedTemporaryFile",
+            "TemporaryFile",
+            "SpooledTemporaryFile",
+        ):
+            monkeypatch.setattr(tempfile, attr, _forbid_temp)
+
+        real_open = builtins.open
+        real_mkdir = os.mkdir
+        real_makedirs = os.makedirs
+
+        def _assert_inside_card(raw_path: Any, op: str) -> None:
+            if isinstance(raw_path, int):
+                return
+            resolved = Path(os.fspath(raw_path)).resolve()
+            assert resolved.is_relative_to(card_resolved), (
+                f"{op} wrote outside card boundary: {resolved}"
+            )
+
+        def _guarded_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            if any(ch in mode for ch in ("w", "a", "x", "+")):
+                _assert_inside_card(file, f"open({mode!r})")
+            return real_open(file, mode, *args, **kwargs)
+
+        def _guarded_mkdir(path: Any, *args: Any, **kwargs: Any) -> None:
+            _assert_inside_card(path, "os.mkdir")
+            real_mkdir(path, *args, **kwargs)
+
+        def _guarded_makedirs(path: Any, *args: Any, **kwargs: Any) -> None:
+            _assert_inside_card(path, "os.makedirs")
+            real_makedirs(path, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", _guarded_open)
+        monkeypatch.setattr(os, "mkdir", _guarded_mkdir)
+        monkeypatch.setattr(os, "makedirs", _guarded_makedirs)
 
         # Failing validation must touch neither sys_tmp nor card.
         bad_doc = _doc_with_locks({(0, 1): {"ptch": 72}}, length=16, bpm=165)
@@ -1326,6 +1465,122 @@ class TestFrontier4Rpc:
             pf = _call(server, _request("preflight.run", ok_params))["result"]
             assert pf["listing_passed"] is True
             assert pf["project_passed"] is True
+
+    def test_appdata_protection_blocks_case_variant_aliases(
+        self, tmp_path: Path
+    ) -> None:
+        card = tmp_path / "card"
+        card.mkdir()
+        nested_app = card / "appdata"
+        (nested_app / "kits").mkdir(parents=True)
+        (nested_app / "snap.json").write_text("{}", encoding="utf-8")
+        wrapper = card / "wrap"
+        deep_app = wrapper / "lib"
+        deep_app.mkdir(parents=True)
+
+        server = RpcServer(
+            cache_dir=tmp_path / "cache",
+            app_data=nested_app,
+            test_card=card,
+        )
+        server_deep = RpcServer(
+            cache_dir=tmp_path / "cache",
+            app_data=deep_app,
+            test_card=card,
+        )
+        doc = _doc_with_locks(length=16, bpm=165)
+        ok_export = _call(
+            server,
+            _request(
+                "export.project",
+                {"patterns": [doc.to_dict()], "set_name": "VALIDSET", "project_name": "P"},
+            ),
+        )["result"]
+        assert ok_export["exported"] is True
+
+        case_insensitive_fs = (card / "APPDATA").exists() and os.path.samefile(
+            card / "APPDATA", nested_app
+        )
+
+        # Case-variant set_dir, set_name, snapshots, and export card/set_name must be rejected.
+        for bad_preflight in (
+            {"set_dir": str(card / "APPDATA")},
+            {"set_dir": str(card / "APPDATA" / "kits")},
+            {"set_name": "APPDATA"},
+            {
+                "set_name": "VALIDSET",
+                "parent_listing_before": str(card / "APPDATA" / "snap.json"),
+            },
+            {
+                "set_name": "VALIDSET",
+                "parent_listing_after": str(card / "APPDATA" / "snap.json"),
+            },
+        ):
+            resp = _call(server, _request("preflight.run", bad_preflight))
+            assert _error(resp) == INVALID_PARAMS
+            if case_insensitive_fs:
+                assert "library folder" in resp["error"]["data"]["detail"]
+
+        # Case-variant ancestor of nested app_data must be rejected too.
+        for bad_wrap in (
+            {"set_dir": str(card / "WRAP")},
+            {"set_name": "WRAP"},
+        ):
+            resp = _call(server_deep, _request("preflight.run", bad_wrap))
+            assert _error(resp) == INVALID_PARAMS
+            if case_insensitive_fs:
+                assert "library folder" in resp["error"]["data"]["detail"]
+
+        # export.project with case-variant card or set_name targeting existing app_data.
+        for bad_export in (
+            {
+                "patterns": [doc.to_dict()],
+                "set_name": "INSIDE",
+                "project_name": "P",
+                "card": str(card / "APPDATA"),
+            },
+            {
+                "patterns": [doc.to_dict()],
+                "set_name": "INSIDE",
+                "project_name": "P",
+                "card": str(card / "APPDATA" / "kits"),
+            },
+            {
+                "patterns": [doc.to_dict()],
+                "set_name": "APPDATA",
+                "project_name": "P",
+            },
+        ):
+            resp = _call(server, _request("export.project", bad_export))
+            assert _error(resp) == INVALID_PARAMS
+            if case_insensitive_fs or bad_export["set_name"] == "APPDATA":
+                assert "library folder" in resp["error"]["data"]["detail"]
+
+        # Prospective (not-yet-existing) app_data and nested prospective app_data
+        # must reject case-variant set_name destinations on all platforms.
+        for future_app, target_name in (
+            (card / "future_lib", "FUTURE_LIB"),
+            (card / "future_wrap" / "lib", "FUTURE_WRAP"),
+        ):
+            server_future = RpcServer(
+                cache_dir=tmp_path / "cache",
+                app_data=future_app,
+                test_card=card,
+            )
+            resp = _call(
+                server_future,
+                _request(
+                    "export.project",
+                    {
+                        "patterns": [doc.to_dict()],
+                        "set_name": target_name,
+                        "project_name": "P",
+                    },
+                ),
+            )
+            assert _error(resp) == INVALID_PARAMS
+            assert "library folder" in resp["error"]["data"]["detail"]
+            assert not (card / target_name).exists()
 
     def test_preflight_run_preserves_multi_project_slots(self, tmp_path: Path) -> None:
         card = tmp_path / "card"
