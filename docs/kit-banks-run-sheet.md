@@ -29,7 +29,9 @@ write_bank(
 )
 ```
 
-`--kits 1` matches today's single-kit `write_bank` output byte for byte.
+By default `--kits 1` matches the single-kit `write_bank` output byte for byte.
+Add [`--prefer`](pattern-ratings.md#ghostbreak-banks---prefer) to rank breaks
+with learned pattern weights before copying them across kits.
 
 **CHAIN AFTER.** With the default CHAIN AFTER = PAT.LEN (manual §8.6.3,
 VERIFIED), a bank switch starts only when the playing pattern ends. On

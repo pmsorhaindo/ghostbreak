@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
 from itertools import product
 
 from ghostbreak.generator.patterns import (
-    STYLES, Break, _GROOVES, _HAT, _KICK, _PERC, _SNARE, generate_bank,
+    Break, GeneratorParams, _HAT, _KICK, _PERC, _PICKUPS, _SNARE, _bank_draws, _draw_break,
 )
 from ghostbreak.project.breakbeat import Hit
 
@@ -28,47 +29,43 @@ _QUARTER_HATS = ((1, 3), (2, 4), (1, 4), (2, 3))
 
 def generate_phrase_bank(
     seed: int, count: int = 16, styles: Sequence[str] | None = None, *, bars: int = 4,
+    params: GeneratorParams | None = None,
 ) -> list[Break]:
     """Return original Break objects for four bars and PhraseBreak objects for 8 or 16."""
+
+    return next(iter_phrase_banks(seed, count, styles, bars=bars, params=params))
+
+
+def iter_phrase_banks(
+    seed: int, count: int = 16, styles: Sequence[str] | None = None, *, bars: int = 4,
+    params: GeneratorParams | None = None,
+) -> Iterator[list[Break]]:
+    """Yield successive candidates for the same bank layout, starting with the default."""
 
     if type(bars) is not int or bars not in (4, 8, 16):
         raise ValueError("bars must be 4, 8 or 16")
     if bars == 4:
-        return generate_bank(seed, count, styles)
-
-    if isinstance(seed, bool) or not isinstance(seed, int):
-        raise TypeError("seed must be an integer")
-    if isinstance(count, bool) or not isinstance(count, int):
-        raise TypeError("count must be an integer")
-    if not 1 <= count <= 16:
-        raise ValueError("count must be 1 to 16")
-    if styles is None:
-        styles = STYLES
-    if isinstance(styles, str) or not isinstance(styles, Sequence):
-        raise TypeError("styles must be an ordered sequence of style names")
-    if not styles or any(style not in STYLES for style in styles):
-        raise ValueError(f"choose at least one style from {STYLES}")
-
-    rng = random.Random(seed)
-    bank: list[Break] = []
-    for index, pair in enumerate(rng.sample(_HAT_PAIRS, count)):
-        style = styles[index % len(styles)]
-        hits = []
-        for bar in range(bars):
-            phrase, position = divmod(bar, 4)
-            motif = (pair[position % 2] + phrase + position // 2) % 4
-            hits.extend(_bar(rng, style, bars, bar, motif))
-        bank.append(
-            PhraseBreak(style=style, bpm_hint=_GROOVES[style].bpm, hits=tuple(hits), bars=bars)
-        )
-    return bank
+        return _bank_draws(seed, count, styles, params, _PICKUPS, _draw_break)
+    return _bank_draws(seed, count, styles, params, _HAT_PAIRS, partial(_draw_phrase, bars=bars))
 
 
-def _bar(rng: random.Random, style: str, bars: int, bar: int, motif: int) -> list[Hit]:
+def _draw_phrase(
+    rng: random.Random, style: str, params: GeneratorParams, pair: tuple[int, int], *, bars: int,
+) -> PhraseBreak:
+    hits = []
+    for bar in range(bars):
+        phrase, position = divmod(bar, 4)
+        motif = (pair[position % 2] + phrase + position // 2) % 4
+        hits.extend(_bar(rng, style, params, bars, bar, motif))
+    return PhraseBreak(style=style, bpm_hint=params.bpm, hits=tuple(hits), bars=bars)
+
+
+def _bar(
+    rng: random.Random, style: str, params: GeneratorParams, bars: int, bar: int, motif: int,
+) -> list[Hit]:
     width = 64 // bars
     eighths = width == 8
     beats = (1, 3, 5, 7) if eighths else (1, 2, 3, 4)
-    groove = _GROOVES[style]
     fill = bar % 4 == 3
     final = bar == bars - 1
     # A roll replaces any backbeat on the same step.
@@ -94,7 +91,7 @@ def _bar(rng: random.Random, style: str, bars: int, bar: int, motif: int) -> lis
     if style != "groovier techno":
         velocities[beats[1], _SNARE] = 120
     velocities[beats[3], _SNARE] = 116
-    if eighths and not fill and rng.random() < groove.ghost:
+    if eighths and not fill and rng.random() < params.ghost:
         velocities[rng.choice((2, 4, 6)), _SNARE] = rng.randint(36, 54)
 
     # Drop hats to open phrase three, then build to a full grid in the last two bars.
@@ -113,7 +110,7 @@ def _bar(rng: random.Random, style: str, bars: int, bar: int, motif: int) -> lis
             strong = step % 2 == 1 if style == "DnB" else step % 2 == 0
             velocities[step, _HAT] = 92 if strong else 68
 
-    if rng.random() < groove.perc:
+    if rng.random() < params.perc:
         velocities[rng.choice((2, 4, 6, 8) if eighths else beats), _PERC] = rng.randint(60, 84)
 
     if fill:

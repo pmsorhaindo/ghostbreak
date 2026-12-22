@@ -48,9 +48,11 @@ from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.patterns.ratings import (
     TAGS,
     AuditionPair,
+    PatternPreferences,
     PatternRatingError,
     append_pattern_rating,
 )
+from ghostbreak.patterns.selection import select_active_pairs
 
 MAX_PAIRS = 15
 PlayFn = Callable[[Path], None]
@@ -112,31 +114,35 @@ def generate_candidate_pairs(
     groove_intensity: float = 0.5,
     bpm: float | None = None,
     scale: str = "1X",
+    active: bool = False,
+    model: PatternPreferences | None = None,
 ) -> list[PatternPair]:
-    """Return ``pairs`` candidate pairs from one seeded bank of ``pairs + 1``.
+    """Compare neighbours by default, or select informative pairs from 16 draws.
 
-    Pair ``i`` compares bank patterns ``i`` and ``i + 1``, so no two pairs
-    are the same comparison. The same arguments always give the same pairs.
-    ``bpm`` overrides the tempo; otherwise both sides play at the first
-    pattern's ``bpm_hint``.
+    Active selection uses the supplied fit, or a neutral prior for a cold start.
+    Playback tempo defaults to the first pattern's hint.
     """
 
+    if not isinstance(active, bool):
+        raise TypeError("active must be a bool")
+    if model is not None and not active:
+        raise ValueError("model requires active selection")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an integer")
     if isinstance(pairs, bool) or not isinstance(pairs, int):
         raise TypeError("pairs must be an integer")
     if not 1 <= pairs <= MAX_PAIRS:
         raise ValueError(f"--pairs must be 1 to {MAX_PAIRS}")
-    bank = generate_pattern_bank(
-        seed, pairs + 1, [style], groove_intensity=groove_intensity
-    )
-    if len({doc.id for doc in bank}) != len(bank) or len(bank) < pairs + 1:
-        raise ValueError(
-            f"style {style!r} did not yield {pairs + 1} distinct patterns for seed {seed}"
-        )
+    size = MAX_PAIRS + 1 if active else pairs + 1
+    bank = generate_pattern_bank(seed, size, [style], groove_intensity=groove_intensity)
+    if len({doc.id for doc in bank}) != size:
+        raise ValueError(f"style {style!r} did not yield {size} distinct patterns for seed {seed}")
+    if active:
+        comparisons = select_active_pairs(bank, pairs, seed=seed, model=model)
+    else:
+        comparisons = list(zip(bank, bank[1:]))
     out = []
-    for index in range(pairs):
-        first, second = bank[index], bank[index + 1]
+    for first, second in comparisons:
         tempo = float(first.bpm_hint) if bpm is None else float(bpm)
         out.append(PatternPair(first, second, tempo, scale))
     return out

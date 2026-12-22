@@ -294,7 +294,8 @@ source:
 | --- | --- | --- | --- |
 | `seed` | integer | none | Seed mode: the same candidate pairs as `ghostbreak-audition patterns --seed`. |
 | `pairs` | integer 1 to 15 | `4` | Seed mode: pairs in the seeded bank. |
-| `index` | integer 0 to `pairs - 1` | `0` | Seed mode: which pair. Pair `i` compares bank patterns `i` and `i + 1`. |
+| `index` | integer 0 to `pairs - 1` | `0` | Seed mode: which pair. By default pair `i` compares bank patterns `i` and `i + 1`. |
+| `active` | boolean | `false` | Seed mode only. Choose [informative pairs](pattern-ratings.md#active-comparisons) using the current fit or equal odds when absent. |
 | `style` | generator style | `"jungle"` | Seed mode: style of the bank. |
 | `groove_intensity` | number 0 to 1 | `0.5` | Seed mode: micro-timing of the candidates. |
 | `pattern_a`, `pattern_b` | PatternDocument v1 | none | Patterns mode: two different documents to compare. The seed-mode params are rejected here. |
@@ -315,7 +316,7 @@ Result:
 | --- | --- |
 | `trial_id` | Opaque id to pass to `rating.vote`. A hash of the play order and `session_id`. |
 | `session_id`, `blind` | The session and `true`. |
-| `source` | `{"mode": "seed", seed, pairs, index, style, groove_intensity}` or `{"mode": "patterns"}`. |
+| `source` | `{"mode": "seed", seed, pairs, index, style, groove_intensity}` or `{"mode": "patterns"}`. Active selection adds `"active": true` to the seed source. |
 | `tempo`, `scale` | What both sides played at. |
 | `first`, `second` | The two sides in play order: `label` (`"1"` or `"2"`), `path`, `sha256`, `frames`, `sample_rate`, `channels`, `bit_depth`, `duration_s`, `rms`, `peak`, `render_version`. |
 | `lufs` | `first` and `second` loudness after matching and the `target` (-14). |

@@ -17,8 +17,9 @@ import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ghostbreak.generator import Break, GrooveTemplate, generate_bank, generate_phrase_bank
+from ghostbreak.generator import Break, GrooveTemplate, generate_phrase_bank
 from ghostbreak.generator.groove import _validate_groove
 from ghostbreak.kits.adapter import kit_to_variant_inputs
 from ghostbreak.kits.manifest import Kit
@@ -28,7 +29,6 @@ from ghostbreak.project.bankwrite import (
     _check_groove,
     _groove_breaks,
     _timing_seed,
-    write_bank,
 )
 from ghostbreak.project.breakbeat import Hit, four_bar_break
 from ghostbreak.project.card import WrittenSet, _break_bank, _write_set
@@ -46,6 +46,9 @@ from ghostbreak.samples.selection import (
     _representative,
     select_samples,
 )
+
+if TYPE_CHECKING:
+    from ghostbreak.patterns.ratings import PatternPreferences
 
 MAX_KITS = 16
 LAYOUT_ONE_SLOT_PER_HIT = "one-slot-per-hit"
@@ -208,10 +211,12 @@ def write_kit_banks(
     variants: bool = False,
     flex_ram_budget_mb: float = DEFAULT_FLEX_RAM_MB,
     layout: str = LAYOUT_ONE_SLOT_PER_HIT,
+    prefer: PatternPreferences | None = None,
 ) -> WrittenSet:
     """Write the same generated breaks into banks 1..N, one kit per bank.
 
-    ``kits=1`` without variant locks is byte-identical to :func:`write_bank`.
+    With no preferences, ``kits=1`` without variant locks matches :func:`write_bank`.
+    A nonzero pattern model ranks candidates even for a single four-bar slot.
     Part saved/edited flag bytes ``0x9B4AE``–``0x9B4B2`` stay as the fresh
     writer leaves them today.
 
@@ -231,34 +236,11 @@ def write_kit_banks(
         raise ValueError(f"kits must be an integer from 1 to {MAX_KITS}")
 
     timing_seed = _timing_seed(seed, groove_seed, bars, groove, micro_timing, groove_template)
+    if prefer is not None and not any(prefer.weights.values()):
+        prefer = None
     patterns, hits, micro = _patterns(
-        seed, count, styles, bars, groove, timing_seed, groove_template
+        seed, count, styles, bars, groove, timing_seed, groove_template, prefer
     )
-
-    # ``kits=1`` lock-free without manifests stays byte-identical to write_bank,
-    # but still runs the pre-import Flex RAM / slot budget checks first.
-    if not variants and kit_manifests is None and kits == 1:
-        if rows is None:
-            raise ValueError("rows or kit_manifests are required")
-        selections = select_samples([_representative(patterns)], rows, seed=seed)
-        _check_budgets_for_pool(selections[0], source_pool, budget_mb=flex_ram_budget_mb)
-        return write_bank(
-            card_folder,
-            set_name,
-            project_name,
-            rows,
-            source_pool,
-            seed=seed,
-            count=count,
-            styles=styles,
-            bpm=bpm,
-            os_version=os_version,
-            bars=bars,
-            groove=groove,
-            groove_seed=groove_seed,
-            groove_template=groove_template,
-            micro_timing=micro_timing,
-        )
 
     plan = plan_kit_banks(
         patterns,
@@ -274,16 +256,19 @@ def write_kit_banks(
     _check_budgets_for_pool(import_paths, source_pool, budget_mb=flex_ram_budget_mb)
 
     if os_version is None:
-        milestone = count == 1 and bars == 4 and kits == 1 and not variants
+        milestone = count == 1 and bars == 4 and kits == 1 and not variants and prefer is None
         os_version = DEFAULT_OS_VERSION if milestone else MODWERK_OS_VERSION
 
     if variants and _count_variant_locks(patterns, plan):
         warnings.warn(HARDWARE_PENDING_LOCKS, stacklevel=2)
 
     def prepare(audio_dir: Path) -> tuple[tuple[ImportedSample, ...], Sequence[bytes]]:
-        copies, slot_of = _import_sharded(
-            plan, source_pool, audio_dir, short_names=True
-        )
+        if kits == 1 and not variants and kit_manifests is None:
+            # Preserve write_bank's flat AUDIO layout without regenerating the bank.
+            copies = _import_sources(import_paths, source_pool, audio_dir)
+            slot_of = {(0, path): slot for slot, path in enumerate(import_paths, 1)}
+        else:
+            copies, slot_of = _import_sharded(plan, source_pool, audio_dir, short_names=True)
         banks: list[bytes] = []
         for bank_index, kit in enumerate(plan):
             track_slots = {
@@ -319,6 +304,7 @@ def _patterns(
     groove: float,
     timing_seed: int,
     template: GrooveTemplate | None,
+    prefer: PatternPreferences | None = None,
 ) -> tuple[
     list[Break], list[tuple[Hit, ...]], list[dict[tuple[int, int], int]] | None
 ]:
@@ -328,11 +314,16 @@ def _patterns(
 
     _check_groove(bars, groove)
     _validate_groove(timing_seed, groove)
-    if type(bars) is int and bars == 4:
-        patterns = generate_bank(seed, count=count, styles=styles)
-    else:
+    if prefer is None:
         patterns = generate_phrase_bank(seed, count=count, styles=styles, bars=bars)
-    milestone = count == 1 and bars == 4
+    else:
+        from ghostbreak.patterns.selection import preferred_bank
+
+        patterns = preferred_bank(
+            prefer, seed, count, styles, bars=bars, groove=groove,
+            timing_seed=timing_seed, template=template,
+        )
+    milestone = count == 1 and bars == 4 and prefer is None
     micro = None
     if milestone:
         patterns[0] = replace(patterns[0], hits=four_bar_break())
@@ -719,6 +710,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--count", type=int, default=16, help="patterns per bank (1–16)")
     parser.add_argument("--bpm", type=int, default=165, help="project tempo")
     parser.add_argument("--bars", type=int, choices=(4, 8, 16), default=4)
+    parser.add_argument(
+        "--prefer", nargs="?", const=True, type=Path, metavar="WEIGHTS",
+        help="rank patterns using ghostbreak-learn --space pattern weights (default private fit)",
+    )
     add_groove_arguments(parser)
     parser.add_argument(
         "--variants",
@@ -740,6 +735,14 @@ def main(argv: list[str] | None = None) -> int:
     index_path = Path(args.index) if args.index else DEFAULT_INDEX
     try:
         rows = json.loads(index_path.read_text(encoding="utf-8"))
+        prefer = None
+        if args.prefer is not None:
+            from ghostbreak.patterns.learn import PATTERN_WEIGHTS_FILE, load_pattern_fit
+
+            path = PATTERN_WEIGHTS_FILE if args.prefer is True else args.prefer
+            prefer = load_pattern_fit(path)
+            if prefer is None:
+                raise ValueError(f"no pattern weights at {path}, run ghostbreak-learn --space pattern")
         written = write_kit_banks(
             args.card,
             args.set_name,
@@ -748,6 +751,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pool,
             seed=args.seed,
             kits=args.kits,
+            prefer=prefer,
             count=args.count,
             bpm=args.bpm,
             bars=args.bars,

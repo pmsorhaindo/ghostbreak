@@ -30,6 +30,7 @@ from ghostbreak.audition.pattern_session import (
 )
 from ghostbreak.audition.render import SCALES
 from ghostbreak.audition.session import InputFn
+from ghostbreak.patterns.learn import load_pattern_fit
 from ghostbreak.patterns.ratings import PATTERN_RATINGS_FILE
 from ghostbreak.samples.synth import FAMILIES
 
@@ -51,6 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
             f"number of unique pattern pairs, 1 to {MAX_PAIRS} "
             "(session also adds one repeat)"
         ),
+    )
+    parser.add_argument(
+        "--active", nargs="?", const=True, type=Path, metavar="WEIGHTS",
+        help="choose informative pairs using the private pattern fit or a neutral cold start",
     )
     parser.add_argument(
         "--style",
@@ -120,6 +125,11 @@ def main(
             raise ValueError("--groove-intensity must be between 0 and 1")
         if args.bpm is not None and not args.bpm > 0:
             raise ValueError("--bpm must be positive")
+        model = None
+        if args.active is not None:
+            model = load_pattern_fit(None if args.active is True else args.active)
+            if args.active is not True and model is None:
+                raise ValueError(f"no pattern weights at {args.active}")
         pairs = generate_candidate_pairs(
             args.seed,
             args.pairs,
@@ -127,6 +137,8 @@ def main(
             groove_intensity=args.groove_intensity,
             bpm=args.bpm,
             scale=args.scale,
+            active=args.active is not None,
+            model=model,
         )
         session = build_pattern_session(pairs, args.seed, root=args.session_root)
         wavs = export_pattern_session_wavs(

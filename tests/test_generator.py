@@ -5,12 +5,16 @@ from __future__ import annotations
 import hashlib
 import json
 import random
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 
-from ghostbreak.generator import Break, generate_bank
+from ghostbreak.generator import (
+    STYLE_PARAMS, Break, GeneratorParams, generate_bank, generate_phrase_bank,
+)
+from ghostbreak.model.generate import BANK_META, generate_pattern_bank, groove_document
+from ghostbreak.model.pattern_doc import PatternDocument
 from ghostbreak.project.bank import velocity_to_amp_vol
 from ghostbreak.project.breakbeat import Hit
 
@@ -139,3 +143,67 @@ def test_generating_a_bank_writes_nothing(
     monkeypatch.chdir(tmp_path)
     generate_bank(1)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("bars", "digest"), [
+    (4, "fa892b72458441ef9a060e548ba0ef78a12376322574ed50764c14fbcc545aa6"),
+    (8, "5aa2cba9a951cbd5758375473a6d366ed711d7ca7b6de59093dd85e880761c62"),
+    (16, "d11a3a0de1caae878509a753a4cd6d3bac1e886e49fbad3cf2f721208c9cb544"),
+])
+def test_default_phrase_draw_order_from_d635b9a(bars, digest) -> None:
+    bank = generate_phrase_bank(39, bars=bars)
+    data = json.dumps([asdict(p) for p in bank], sort_keys=True, separators=(",", ":"))
+    assert hashlib.sha256(data.encode()).hexdigest() == digest
+
+
+def test_default_documents_and_ids_from_d635b9a() -> None:
+    docs = generate_pattern_bank(39, 7, ["jungle", "house", "DnB"], groove_intensity=0.6)
+    assert hashlib.sha256("\n".join(d.to_json() for d in docs).encode()).hexdigest() == (
+        "7118e6efa1eb5800af694a0243706835be5aa3ff2020e78a722e7c710c21d683"
+    )
+    assert hashlib.sha256("".join(d.id for d in docs).encode()).hexdigest() == (
+        "44681be83cbf011488d326ab951aa7b7c0212edb52408ba21fbf04c3abc071fa"
+    )
+
+
+@pytest.mark.parametrize("bars", [4, 8, 16])
+@pytest.mark.parametrize("style", STYLES)
+def test_explicit_style_params_match_default(style, bars) -> None:
+    original = generate_phrase_bank(42, 4, [style], bars=bars)
+    assert generate_phrase_bank(42, 4, [style], bars=bars, params=STYLE_PARAMS[style]) == original
+    quiet = replace(STYLE_PARAMS[style], bpm=150, perc=0)
+    changed = generate_phrase_bank(42, 4, [style], bars=bars, params=quiet)
+    assert all(p.bpm_hint == 150 and all(h.track != 3 for h in p.hits) for p in changed)
+    assert generate_phrase_bank(42, 4, [style], bars=bars) == original
+
+
+@pytest.mark.parametrize("probability", [0, 1])
+def test_generator_params_control_every_eligible_step(probability) -> None:
+    params = GeneratorParams(130, probability, probability, probability, probability)
+    hits = generate_bank(4, 1, ["house"], params=params)[0].hits
+    assert sum(h.track == 2 and h.velocity == 44 for h in hits) == 16 * probability
+    assert sum(h.track == 1 and h.velocity < 55 for h in hits) == 12 * probability
+    assert sum(h.track == 3 for h in hits) == 16 * probability
+    assert sum(h.track == 1 and h.step % 16 == 0 for h in hits) == 2 * probability
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("perc", -0.01), ("fill", 1.01), ("ghost", float("nan")), ("extra_hat", float("inf")),
+    ("ghost", True), ("bpm", False), ("bpm", 0), ("bpm", 130.5),
+])
+def test_generator_rejects_invalid_params(key, value) -> None:
+    with pytest.raises(ValueError, match=key):
+        replace(STYLE_PARAMS["house"], **{key: value})
+
+
+def test_document_params_round_trip_and_regenerate_before_regrooving() -> None:
+    params = replace(STYLE_PARAMS["jungle"], extra_hat=0, ghost=1, perc=1)
+    plain, = generate_pattern_bank(6, 1, ["jungle"], params=params)
+    static, = generate_pattern_bank(6, 1, ["jungle"], params=params, groove_intensity=0.5)
+    loaded = PatternDocument.from_json(static.to_json())
+    assert loaded.id == static.id
+    assert plain.to_break() == generate_bank(6, 1, ["jungle"], params=params)[0]
+    assert groove_document(loaded, intensity=1).tracks == groove_document(plain, intensity=1).tracks
+    bad = replace(loaded, meta={BANK_META: {**loaded.meta[BANK_META], "params": {"ghost": 5}}})
+    with pytest.raises(ValueError, match="already has a groove"):
+        groove_document(bad, intensity=1)

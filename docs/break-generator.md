@@ -19,6 +19,31 @@ the order or make a single-style bank, pass a non-empty list or tuple of
 these names. The generator repeats that sequence until the bank is full.
 Each call uses its own `random.Random(seed)`.
 
+## Adjusting the generator
+
+`STYLE_PARAMS` holds the immutable `GeneratorParams` for each style. Copy a
+preset to change the tempo hint or any of the four probabilities below.
+Each probability accepts values from 0 to 1 inclusive.
+
+```python
+from dataclasses import replace
+from ghostbreak.generator import STYLE_PARAMS, generate_bank
+
+settings = replace(STYLE_PARAMS["jungle"], ghost=0.8, perc=0.1)
+bank = generate_bank(37, styles=["jungle"], params=settings)
+```
+
+The optional `params` applies to every slot. Without it each style uses its
+original settings and draw order. `generate_phrase_bank` accepts the same
+argument. Its longer phrases use the tempo and percussion settings, and
+eight-bar phrases also use the ghost probability. Their hat motifs and
+turnarounds follow the [phrase rules](phrase-breaks.md).
+
+`generate_pattern_bank` records explicit settings under
+`meta.bank_generation.params` for regeneration. Default documents and IDs
+stay unchanged. To choose between generated patterns using listener votes,
+see [preference ranking](pattern-ratings.md#ghostbreak-banks---prefer).
+
 ## What the writer receives
 
 Each frozen `Break` has a `style`, a suggested listening tempo in `bpm_hint`,

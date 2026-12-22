@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import product
+from types import MappingProxyType
 
 from ghostbreak.project.breakbeat import Hit
 
@@ -23,21 +24,31 @@ class Break:
 
 
 @dataclass(frozen=True)
-class _Groove:
+class GeneratorParams:
+    """Tempo hint and per-opportunity probabilities for a generated break."""
+
     bpm: int
     extra_hat: float
     ghost: float
     perc: float
     fill: float
 
+    def __post_init__(self) -> None:
+        if type(self.bpm) is not int or not 1 <= self.bpm <= 2**31 - 1:
+            raise ValueError("bpm must be a positive 32-bit integer")
+        for name in ("extra_hat", "ghost", "perc", "fill"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                raise ValueError(f"{name} must be a probability from 0 to 1")
 
-_GROOVES = {
-    "DnB": _Groove(172, extra_hat=0.25, ghost=0.30, perc=0.20, fill=0.50),
-    "jungle": _Groove(165, extra_hat=0.60, ghost=0.55, perc=0.40, fill=0.80),
-    "house": _Groove(124, extra_hat=0.20, ghost=0.10, perc=0.30, fill=0.20),
-    "groovier techno": _Groove(132, extra_hat=0.45, ghost=0.15, perc=0.65, fill=0.40),
-}
-STYLES = tuple(_GROOVES)
+
+STYLE_PARAMS = MappingProxyType({
+    "DnB": GeneratorParams(172, extra_hat=0.25, ghost=0.30, perc=0.20, fill=0.50),
+    "jungle": GeneratorParams(165, extra_hat=0.60, ghost=0.55, perc=0.40, fill=0.80),
+    "house": GeneratorParams(124, extra_hat=0.20, ghost=0.10, perc=0.30, fill=0.20),
+    "groovier techno": GeneratorParams(132, extra_hat=0.45, ghost=0.15, perc=0.65, fill=0.40),
+})
+STYLES = tuple(STYLE_PARAMS)
 
 # One quiet hat just before a beat in each bar of a two-bar phrase.
 # Only these pickups use multiples of four on the hat track. Sampling
@@ -46,9 +57,26 @@ _PICKUPS = tuple(product((4, 8, 12, 16), repeat=2))
 
 
 def generate_bank(
-    seed: int, count: int = 16, styles: Sequence[str] | None = None
+    seed: int, count: int = 16, styles: Sequence[str] | None = None,
+    *, params: GeneratorParams | None = None,
 ) -> list[Break]:
-    """Generate 1–16 distinct breaks, cycling through the styles in order."""
+    """Cycle through styles, using their defaults unless params overrides them."""
+
+    return next(_bank_draws(seed, count, styles, params, _PICKUPS, _draw_break))
+
+
+def _bank_draws(
+    seed: int,
+    count: int,
+    styles: Sequence[str] | None,
+    params: GeneratorParams | None,
+    motifs: Sequence[tuple[int, int]],
+    draw: Callable[[random.Random, str, GeneratorParams, tuple[int, int]], Break],
+) -> Iterator[list[Break]]:
+    """Draw banks with the same distinct hat motifs and style at each index.
+
+    The first pass is the original generator. Only ranking consumes more draws.
+    """
 
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise TypeError("seed must be an integer")
@@ -63,19 +91,29 @@ def generate_bank(
     if not styles or any(style not in STYLES for style in styles):
         raise ValueError(f"choose at least one style from {STYLES}")
 
+    if params is not None and not isinstance(params, GeneratorParams):
+        raise TypeError("params must be GeneratorParams or None")
     rng = random.Random(seed)
-    bank: list[Break] = []
-    for index, phrase in enumerate(rng.sample(_PICKUPS, count)):
-        style = styles[index % len(styles)]
-        hits: list[Hit] = []
-        for bar, pickup in enumerate(phrase * 2):
-            hits.extend(_bar(rng, style, bar, pickup))
-        bank.append(Break(style, _GROOVES[style].bpm, tuple(hits)))
-    return bank
+    layout = [
+        (styles[index % len(styles)], motif)
+        for index, motif in enumerate(rng.sample(motifs, count))
+    ]
+    while True:
+        yield [draw(rng, style, params or STYLE_PARAMS[style], motif) for style, motif in layout]
 
 
-def _bar(rng: random.Random, style: str, bar: int, pickup: int) -> list[Hit]:
-    groove = _GROOVES[style]
+def _draw_break(
+    rng: random.Random, style: str, params: GeneratorParams, phrase: tuple[int, int],
+) -> Break:
+    hits: list[Hit] = []
+    for bar, pickup in enumerate(phrase * 2):
+        hits.extend(_bar(rng, style, params, bar, pickup))
+    return Break(style, params.bpm, tuple(hits))
+
+
+def _bar(
+    rng: random.Random, style: str, params: GeneratorParams, bar: int, pickup: int,
+) -> list[Hit]:
     hits: list[Hit] = []
 
     def add(track: int, step: int, velocity: int) -> None:
@@ -99,22 +137,22 @@ def _bar(rng: random.Random, style: str, bar: int, pickup: int) -> list[Hit]:
         add(_SNARE, 5, 122)
     add(_SNARE, 12 if style == "jungle" and bar == 3 else 13, 116)
     for step in (4, 7, 10):
-        if rng.random() < groove.ghost:
+        if rng.random() < params.ghost:
             add(_SNARE, step, rng.randint(36, 54))
 
     for beat in (1, 5, 9, 13):
         if style != "house":
             add(_HAT, beat, 92 if style == "DnB" else 68)
         add(_HAT, beat + 2, 68 if style == "DnB" else 92)
-        if rng.random() < groove.extra_hat:
+        if rng.random() < params.extra_hat:
             add(_HAT, beat + 1, 44)
     add(_HAT, pickup, 52)
 
     for step in (3, 6, 11, 14):
-        if rng.random() < groove.perc:
+        if rng.random() < params.perc:
             add(_PERC, step, rng.randint(60, 84))
 
-    if bar in (1, 3) and rng.random() < groove.fill:
+    if bar in (1, 3) and rng.random() < params.fill:
         if style == "jungle":
             add(_SNARE, 14, 58)
         add(_SNARE, 15, 76)

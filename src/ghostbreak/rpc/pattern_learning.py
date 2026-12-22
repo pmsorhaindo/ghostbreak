@@ -85,7 +85,7 @@ CORRUPT_LINES_SHOWN = 20
 CANDIDATES_DEFAULT = 8
 MAX_BLIND_SEED = 2**63 - 1
 
-_SEED_ONLY = ("pairs", "index", "style", "groove_intensity")
+_SEED_ONLY = ("pairs", "index", "style", "groove_intensity", "active")
 
 
 @dataclass
@@ -152,6 +152,8 @@ def rating_pair(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
             raise invalid_params("index must be below pairs")
         style = p.text(params, "style", DEFAULT_STYLE)
         intensity = p.number(params, "groove_intensity", DEFAULT_GROOVE_INTENSITY, 0, 1)
+        active = p.boolean(params, "active", False)
+        model = _current_preferences(ctx)[0] if active else None
         pair = generate_candidate_pairs(
             seed,
             pairs,
@@ -159,6 +161,8 @@ def rating_pair(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
             groove_intensity=intensity,
             bpm=tempo,
             scale=scale,
+            active=active,
+            model=model,
         )[index]
         pattern_a, pattern_b = pair.pattern_a, pair.pattern_b
         played_tempo = pair.tempo
@@ -170,6 +174,8 @@ def rating_pair(params: Mapping[str, Any], ctx: Context) -> dict[str, Any]:
             "style": style,
             "groove_intensity": intensity,
         }
+        if active:
+            source["active"] = True
     else:
         if missing := {"pattern_a", "pattern_b"} - set(params):
             raise invalid_params(f"missing params {sorted(missing)} (or give seed)")
