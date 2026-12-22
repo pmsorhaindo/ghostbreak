@@ -204,7 +204,13 @@ def value_to_percentile(
     value: float,
     anchors: Mapping[str, float],
 ) -> float | None:
-    """Map a raw descriptor onto [0, 100] using frozen p25/p50/p75 anchors."""
+    """Map a raw descriptor onto [0, 100] using frozen p25/p50/p75 anchors.
+
+    Anchors with the same raw value count as one, at the tied percentile
+    nearest 50, so the library median is always the 50th percentile. When all
+    anchors tie the library has no spread to measure against, and every value
+    is a neutral 50.
+    """
 
     points: list[tuple[float, float]] = []
     for label, pct in (("p25", 25.0), ("p50", 50.0), ("p75", 75.0)):
@@ -217,12 +223,14 @@ def value_to_percentile(
     # Collapse identical raw values so interpolation stays well-defined.
     collapsed: list[tuple[float, float]] = []
     for raw, pct in points:
-        if collapsed and abs(raw - collapsed[-1][0]) < 1e-15:
-            collapsed[-1] = (raw, pct)
+        # Relative tolerance: interpolating equal samples can differ in the last bit.
+        if collapsed and math.isclose(raw, collapsed[-1][0], rel_tol=1e-9, abs_tol=1e-15):
+            nearest = min(collapsed[-1][1], pct, key=lambda tied: abs(tied - 50.0))
+            collapsed[-1] = (collapsed[-1][0], nearest)
         else:
             collapsed.append((raw, pct))
     if len(collapsed) == 1:
-        return collapsed[0][1]
+        return 50.0
     if value <= collapsed[0][0]:
         x0, y0 = collapsed[0]
         x1, y1 = collapsed[1]

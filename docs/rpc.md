@@ -30,6 +30,10 @@ four application codes from the JSON-RPC server range, listed under
   `data/private/ratings/pattern-ab.jsonl`) and the learned weights file
   (`--weights`, default `data/private/pattern-weights.json`) are server
   settings too. No param names either file, and no result returns their location.
+- `kits.*` keeps its files in the app-data folder (`--app-data`, then
+  `$GHOSTBREAK_APP_DATA`, then the per-user data folder), also a server setting.
+  Results do name sample roots and stored kit files, because the app shows and
+  plays them.
 - The pattern library (`--app-data`, then `$GHOSTBREAK_APP_DATA`, then the
   per-user data folder) is a server setting as well. Patterns, families and kits
   are named by id. A link at or below `patterns/`, `kits/` or `ratings/` that
@@ -38,8 +42,9 @@ four application codes from the JSON-RPC server range, listed under
   setting with no default. `banks.build` writes only within it.
 - Diagnostics are JSON lines on stderr only. Records hold method names from
   the method table, ids, error codes, timings and exception class names.
-  Path-like strings (the `audition.ratings.is_path_like` rule that
-  `_reject_path_like` uses) are redacted, tracebacks and exception messages are
+  Path-like strings and audio filenames (`audition.ratings.is_private_name`)
+  are redacted, also in ids: the log shows `<redacted>` while the response keeps
+  the id it was sent. Tracebacks and exception messages are
   never logged, and result paths are never logged. Stray `print` calls from
   libraries go to stderr, not the protocol stream.
 
@@ -64,6 +69,7 @@ Each method calls one public Python function and only converts JSON.
 | `generate.candidates` | `ghostbreak.model.generate.generate_pattern_bank` | optional `seed`, `count`, `styles`, `groove`, `rank`, `preview` | seeded `candidates`, ranked when preferences exist |
 | `process.preview` | `ghostbreak.samples.recipe_preview.preview_recipe` | `source`, optional `recipe`, `bit_depth` (24) | cached preview WAV, before/after metrics, recipe provenance |
 | `process.commit` | `ghostbreak.samples.recipe_preview.commit_recipe` | `source`, `audio_pool`, optional `recipe`, `bit_depth`, `container`, `dither_seed` | one imported pool file with `ProcessingRecord` provenance |
+| `kits.*` | see [Stored kits](#stored-kits-147-148) | | |
 | `patterns.*`, `combo.*`, `banks.*` | see [Pattern library](#pattern-library-149-150) | | |
 
 `audition/render.py` is the reference renderer: the document's `bpm_hint` is
@@ -554,6 +560,45 @@ Example:
 An empty or omitted recipe is the default import: no `pad_leading`, and
 flag-equivalent recipes keep the pool names and bytes the importer always
 produced.
+
+## Stored kits (#147, #148)
+
+`kits.*` configures sample roots, generates kits from them into app-data, and
+evaluates and rates those kits. [kits.md](kits.md#app-data-147) explains the
+scanner, the store, the score and the learning. Source samples are only read,
+and no method here writes `.ot`, banks, markers or p-locks. `pad_leading` is
+always off.
+
+`genre` is `dnb`, `jungle`, `techno` or `house`; `subgenre` is one of that
+genre's keys from `kits.genres`, or `null` for the parent genre.
+
+| Method | Python function | Params | Result |
+| --- | --- | --- | --- |
+| `kits.genres` | `ghostbreak.kits.subgenres.genre_tree` | none | `genres`: each with `label`, `description`, `style`, `bpm` and its `subgenres` |
+| `kits.sources.list` | `ghostbreak.samples.sources.load_sources` | none | `roots` (`id`, `path`, `label`, `enabled`, `available`) and `suggested` library folders found on this machine |
+| `kits.sources.set` | `ghostbreak.samples.sources.save_sources` | `roots`: absolute paths, or `{path, label?, enabled?}`. Replaces the whole list | as `kits.sources.list` |
+| `kits.sources.scan` | `ghostbreak.samples.sources.scan_sources` | optional `limit` (1 to 5000, default 500) new files to measure | `one_shots` per class, `one_shot_total`, `rejected` per reason, `measured`, `reused`, `remaining`, `complete`, `roots` |
+| `kits.generate` | `ghostbreak.kits.store.generate_kits` | `genre`, optional `subgenre`, `seed` (0), `count` (1 to 8), `name`, `tempo` | `requested`, `count`, `kits` (details plus `existing` and `repaired`), `relaxed_gates` |
+| `kits.list` | `ghostbreak.kits.store.list_kits` | optional `genre`, `subgenre`, `limit` (100), `offset` | `total`, `kits` (summaries, newest first), `unreadable` ids |
+| `kits.get` | `ghostbreak.kits.store.get_kit` | `kit_id` | details plus `damaged_roles`, whose sample `path` is `null` |
+| `kits.delete` | `ghostbreak.kits.store.delete_kit` | `kit_id` | `deleted`, `kit_id` |
+| `kits.evaluate` | `ghostbreak.kits.evaluate.evaluate_kit` | `kit_id`, optional `genre`, `subgenre` (default the kit's own), `compare` (`none`, `genre`, `all`; default `genre`) | `evaluation`, `preference`, `comparison` (best first) |
+| `kits.rate` | `ghostbreak.kits.evaluate.rate_kit` | `kit_id`, `stars` (1 to 5) or `thumbs` (`up`, `down`), and/or `against` (another kit id) with `outcome` (`this`, `other`, `tie`); optional `genre`, `subgenre`, `context` (`pattern_id`, `pattern_seed`, `tempo`) | the recorded rating |
+| `kits.learn` | `ghostbreak.kits.evaluate.learn_genre` | optional `genre` (default all rated genres) | `updated` fits, `ratings_total`, `corrupt_count`, `progress` per genre and revision |
+
+A kit summary has `kit_id`, `name`, `genre`, `subgenre`, `label`, `seed`,
+`created_at`, `score` (genre fit when generated), `revision` (0 is folklore
+only), `roles` and the latest `rating`. Details add `folder`, `samples` (role to
+`path`, `relative_path`, `sha256`, format and `source`), `manifest`, `scores`,
+`evaluation` and `pad_leading`.
+
+`kits.sources.scan` blocks the sidecar while it measures; call it repeatedly
+with a modest `limit` until `complete`. `kits.delete` cannot be undone.
+
+Errors: `-32602` for bad params, an empty library or a role with no usable
+one-shots; `-32004` when app-data cannot be read or written, or a source sample
+changed since the scan, or a symlink stands where a stored folder should be;
+`-32005` when no stored kit has the id.
 
 ## Pattern library (#149, #150)
 

@@ -1,0 +1,38 @@
+{
+  "genre": "techno",
+  "subgenre": "hypnotic_dub",
+  "label": "Hypnotic / dub",
+  "description": "Soft-attack, deep kicks with dark, filtered tops and long, diffuse tails.",
+  "style": "groovier techno",
+  "bpm": 126,
+  "k": 1.9,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.0, "cohesion": 1.4, "pack_bonus": 0.5, "masking": 1.2},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 0.0, "hi": 30.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 10.0, "hi": 45.0, "source": "folklore"},
+      "early_crest_db": {"lo": 0.0, "hi": 30.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 50.0, "hi": 90.0, "source": "folklore"},
+      "band_sub": {"lo": 65.0, "hi": 100.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 15.0, "hi": 45.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 15.0, "hi": 50.0, "source": "folklore"},
+      "early_crest_db": {"lo": 10.0, "hi": 45.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 45.0, "hi": 90.0, "source": "folklore"},
+      "band_mid": {"lo": 35.0, "hi": 70.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 15.0, "hi": 45.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 20.0, "hi": 55.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 25.0, "hi": 70.0, "source": "folklore"},
+      "flatness_body": {"lo": 40.0, "hi": 80.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 20.0, "hi": 50.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 45.0, "hi": 95.0, "source": "folklore"},
+      "early_crest_db": {"lo": 5.0, "hi": 45.0, "source": "folklore"}
+    }
+  }
+}

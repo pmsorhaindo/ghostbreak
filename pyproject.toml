@@ -33,7 +33,7 @@ ghostbreak-rpc = "ghostbreak.rpc.server:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ghostbreak = ["kits/folklore/*.json"]
+ghostbreak = ["kits/folklore/*.json", "kits/folklore/subgenres/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

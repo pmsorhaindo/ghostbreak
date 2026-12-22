@@ -1,0 +1,39 @@
+{
+  "genre": "house",
+  "subgenre": "classic_90s",
+  "label": "Classic / 90s",
+  "description": "Drum-machine character: knocky mid-body kicks, bright noisy snares and long open hats.",
+  "style": "house",
+  "bpm": 124,
+  "k": 1.6,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.0, "cohesion": 1.1, "pack_bonus": 0.7, "masking": 0.8},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 35.0, "hi": 70.0, "source": "folklore"},
+      "early_crest_db": {"lo": 40.0, "hi": 75.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 30.0, "hi": 65.0, "source": "folklore"},
+      "band_body": {"lo": 60.0, "hi": 100.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 90.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "early_crest_db": {"lo": 30.0, "hi": 65.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 30.0, "hi": 70.0, "source": "folklore"},
+      "flatness_body": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 55.0, "hi": 90.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 40.0, "hi": 90.0, "source": "folklore"},
+      "flatness_body": {"lo": 50.0, "hi": 90.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 45.0, "hi": 80.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 25.0, "hi": 70.0, "source": "folklore"},
+      "early_crest_db": {"lo": 30.0, "hi": 70.0, "source": "folklore"},
+      "band_mid": {"lo": 45.0, "hi": 85.0, "source": "folklore"}
+    }
+  }
+}

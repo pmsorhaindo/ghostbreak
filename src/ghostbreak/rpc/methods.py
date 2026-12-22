@@ -18,6 +18,17 @@ RPC method                Python function
 ``generate.candidates``   ``ghostbreak.model.generate.generate_pattern_bank``
 ``process.preview``       ``ghostbreak.samples.recipe_preview.preview_recipe``
 ``process.commit``        ``ghostbreak.samples.recipe_preview.commit_recipe``
+``kits.genres``           ``ghostbreak.kits.subgenres.genre_tree``
+``kits.sources.list``     ``ghostbreak.samples.sources.load_sources``
+``kits.sources.set``      ``ghostbreak.samples.sources.save_sources``
+``kits.sources.scan``     ``ghostbreak.samples.sources.scan_sources``
+``kits.generate``         ``ghostbreak.kits.store.generate_kits``
+``kits.list``             ``ghostbreak.kits.store.list_kits``
+``kits.get``              ``ghostbreak.kits.store.get_kit``
+``kits.delete``           ``ghostbreak.kits.store.delete_kit``
+``kits.evaluate``         ``ghostbreak.kits.evaluate.evaluate_kit``
+``kits.rate``             ``ghostbreak.kits.evaluate.rate_kit``
+``kits.learn``            ``ghostbreak.kits.evaluate.learn_genre``
 ``patterns.*``            ``ghostbreak.patterns.store.PatternStore`` and
                           ``ghostbreak.generator.variations.generate_family``
 ``combo.rate``            ``ghostbreak.patterns.combo_ratings.append_combo_ratings``
@@ -40,6 +51,10 @@ of them reaches a ``.ot``, bank, marker or p-lock writer.
 ``process.preview`` / ``process.commit`` are Frontier 5's recipe audition and
 import (#105, F5-H). Preview is cache-only; commit writes one processed pool
 file through ``import_samples``. ``pad_leading`` stays opt-in.
+
+``kits.*`` generate, store, evaluate and rate kits (#147, #148). They write only
+below the app-data folder, which is a server setting, and read source samples
+without changing them.
 
 ``patterns.*``, ``combo.*`` and ``banks.*`` are the pattern library (#149,
 #150). Patterns, kits and ratings live under the server's app-data folder and
@@ -77,11 +92,15 @@ from ghostbreak.patterns.ratings import (
     scan_pattern_ratings,
 )
 from ghostbreak.patterns.store import PatternStore
+from ghostbreak.kits.evaluate import evaluate_kit, learn_genre, rate_kit
+from ghostbreak.kits.store import delete_kit, generate_kits, get_kit, list_kits
+from ghostbreak.kits.subgenres import genre_tree
 from ghostbreak.project.lockregistry import lock_registry
-from ghostbreak.rpc import library, pattern_learning, process as process_rpc
+from ghostbreak.rpc import kits as kits_rpc, library, pattern_learning, process as process_rpc
 from ghostbreak.rpc.errors import invalid_params
 from ghostbreak.rpc.params import take
 from ghostbreak.samples.recipe_preview import commit_recipe, preview_recipe
+from ghostbreak.samples.sources import load_sources, save_sources, scan_sources
 
 
 @dataclass(frozen=True)
@@ -217,6 +236,17 @@ METHODS: dict[str, Method] = {
         ),
         Method("process.preview", preview_recipe, process_rpc.process_preview),
         Method("process.commit", commit_recipe, process_rpc.process_commit),
+        Method("kits.genres", genre_tree, kits_rpc.kits_genres),
+        Method("kits.sources.list", load_sources, kits_rpc.sources_list),
+        Method("kits.sources.set", save_sources, kits_rpc.sources_set),
+        Method("kits.sources.scan", scan_sources, kits_rpc.sources_scan),
+        Method("kits.generate", generate_kits, kits_rpc.kits_generate),
+        Method("kits.list", list_kits, kits_rpc.kits_list),
+        Method("kits.get", get_kit, kits_rpc.kits_get),
+        Method("kits.delete", delete_kit, kits_rpc.kits_delete),
+        Method("kits.evaluate", evaluate_kit, kits_rpc.kits_evaluate),
+        Method("kits.rate", rate_kit, kits_rpc.kits_rate),
+        Method("kits.learn", learn_genre, kits_rpc.kits_learn),
         Method("patterns.generate_family", generate_family, library.patterns_generate_family),
         Method("patterns.list", PatternStore.list, library.patterns_list),
         Method("patterns.get", PatternStore.load, library.patterns_get),

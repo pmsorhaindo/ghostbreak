@@ -1,0 +1,38 @@
+{
+  "genre": "house",
+  "subgenre": "minimal_micro",
+  "label": "Minimal / micro",
+  "description": "Compact low-end pulses with micro-edited clicks and paper-thin, very dry hats.",
+  "style": "house",
+  "bpm": 125,
+  "k": 1.3,
+  "ghost_snare_policy": "same_snare_low_vol",
+  "weights": {"style_fit": 1.0, "cohesion": 1.3, "pack_bonus": 0.5, "masking": 1.5},
+  "targets": {
+    "kick": {
+      "spectral_centroid_hz": {"lo": 15.0, "hi": 45.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 20.0, "hi": 60.0, "source": "folklore"},
+      "early_crest_db": {"lo": 30.0, "hi": 65.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 5.0, "hi": 40.0, "source": "folklore"},
+      "band_sub": {"lo": 55.0, "hi": 95.0, "source": "folklore"}
+    },
+    "snare": {
+      "spectral_centroid_hz": {"lo": 45.0, "hi": 85.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 30.0, "hi": 70.0, "source": "folklore"},
+      "early_crest_db": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 0.0, "hi": 20.0, "source": "folklore"},
+      "band_mid": {"lo": 35.0, "hi": 75.0, "source": "folklore"}
+    },
+    "hat": {
+      "spectral_centroid_hz": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "bandwidth_ceiling_hz": {"lo": 45.0, "hi": 85.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 0.0, "hi": 15.0, "source": "folklore"},
+      "flatness_attack": {"lo": 20.0, "hi": 60.0, "source": "folklore"}
+    },
+    "perc": {
+      "spectral_centroid_hz": {"lo": 60.0, "hi": 100.0, "source": "folklore"},
+      "decay_20db_s": {"lo": 0.0, "hi": 15.0, "source": "folklore"},
+      "early_crest_db": {"lo": 65.0, "hi": 100.0, "source": "folklore"}
+    }
+  }
+}

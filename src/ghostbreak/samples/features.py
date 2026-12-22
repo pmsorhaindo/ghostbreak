@@ -24,7 +24,7 @@ import numpy as np
 from ghostbreak.envelope import EnvelopeMeasures, measure_envelope
 from ghostbreak.onset import list_onsets
 from ghostbreak.pitch import PitchEstimate, estimate_pitch
-from ghostbreak.samples.audio import UnsupportedAudio, read_audio
+from ghostbreak.samples.audio import AudioData, UnsupportedAudio, read_audio
 from ghostbreak.samples.manifest import sha256_file
 from ghostbreak.samples.resample import TARGET_RATE, UnsupportedRate, resample_to_44100
 from ghostbreak.timbre import TimbreDescriptors, measure_timbre
@@ -309,7 +309,10 @@ def resolve_subrole(
 def _prepare_audio(path: Path) -> tuple[np.ndarray, int]:
     """Decode ``path`` and resample to 44.1 kHz when needed for analysis."""
 
-    data = read_audio(path)
+    return _to_analysis_rate(read_audio(path))
+
+
+def _to_analysis_rate(data: AudioData) -> tuple[np.ndarray, int]:
     samples = data.samples
     rate = int(data.info.sample_rate)
     if rate != TARGET_RATE:
