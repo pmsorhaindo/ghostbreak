@@ -1,7 +1,7 @@
 # Agent guidelines
 
 Instructions for coding agents (Claude Code, Codex, Antigravity, Grok, Cursor agents) working in this repository.
-Read the Rules and Decisions sections of [README.md](README.md) before starting work.
+Read the Rules, Workflow and Decisions sections of [README.md](README.md) before starting work.
 
 ## What this is
 
@@ -13,7 +13,9 @@ parameter locks and micro-timing, writes Octatrack projects, and learns from pat
 
 - `src/ghostbreak/`: the Python package.
   - `samples/`: indexing, features, conversion and import of one-shots.
-  - `kits/`: kit manifests, folklore presets, solver, stored kits and app data.
+  - `kits/`: kit manifests, folklore presets, solver and stored kits.
+  - `appdata.py`: the app-data folder outside the repo (sample-source config, descriptor cache, stored kits
+    and patterns, ratings, learned weights).
   - `generator/`, `patterns/`, `learning/`, `model/`: break generation, pattern documents, ratings and learning.
   - `groove/`, `onset/`, `pitch/`, `timbre/`, `envelope/`: analysis of timing, onsets and sound.
   - `project/`: Octatrack project, bank and set writers (clean-room MIT implementation).
@@ -45,11 +47,14 @@ workflow just to make it pass.
 ## Invariants and hygiene
 
 - **Keep private material out of the repo:** no private track names, pack names, artist names, file paths, source
-  samples, commercial break recordings, generated audio or generated projects. Private indexes, caches, ratings
-  and groove templates live under `data/private/`. Never commit audio files (only synthetic fixtures under
-  `tests/fixtures/` are allowed).
+  samples, commercial break recordings, generated audio or generated projects. Commercial break recordings are
+  used only privately and never used to train anything public. Private indexes and groove templates live under
+  `data/private/`; private caches, stored kits and patterns, ratings and learned weights live in the app-data
+  folder outside the repo (`src/ghostbreak/appdata.py`, [docs/kits.md](docs/kits.md)). Never commit any of it, and
+  never commit audio files (only synthetic fixtures under `tests/fixtures/` are allowed).
 - Never modify, move or delete source samples. Work from copies only.
-- Convert to 44.1 kHz with band-limited resampling (SciPy `resample_poly`, or libsamplerate). No python-soxr or
+- Convert to 44.1 kHz with band-limited resampling (SciPy `resample_poly`, or libsamplerate), with dither when bit
+  depth drops. No python-soxr or
   libsoxr (LGPL), and no GPL or AGPL dependencies. No bundled Elektron or octapy factory templates.
 - Source policy: only Elektron manuals, docs.rs documentation pages (never `/src/`), public writeups whose licence
   allows it, and hardware captures from Michael's unit. Never scan or read ot-tools / ot-tools-io source.
@@ -60,7 +65,7 @@ workflow just to make it pass.
 
 ## Review process
 
-Every pull request is reviewed by a different model from the one that implemented it.
+Every pull request is reviewed by a model from a different model family than the one that implemented it.
 
 1. **Draft first.** Open the PR as a draft while iterating, and mark it ready for review when the work is done.
 2. **Review.** The reviewer posts its findings on the PR and tags each one as blocking or a suggestion. Start every
