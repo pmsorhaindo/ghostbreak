@@ -809,3 +809,123 @@ def test_preference_fields_have_a_single_source_of_truth() -> None:
     assert solve._PREFERENCE_FIELDS is sample_features.CALIBRATION_FIELDS
     assert FEATURE_FIELDS is sample_features.CALIBRATION_FIELDS
     assert len(solve._rows_feature_vector({})) == len(feature_keys())
+
+
+# ---------------------------------------------------------------------------
+# One scorer per solve
+# ---------------------------------------------------------------------------
+
+
+def _pack_library(size: int) -> list[dict[str, Any]]:
+    """Seeded rows over mixed packs, with missing values and a sha in two classes."""
+
+    rng = random.Random(size)
+    rows = []
+    for index in range(size):
+        sample_class = ("kick", "snare", "hat", "perc")[index % 4]
+        row = _row(
+            digest=_sha(f"{index:05d}"),
+            path=f"pack{rng.randrange(1 + size // 6)}/{index}.wav",
+            sample_class=sample_class,
+            family=rng.choice(("dark-lofi", "bright-clean")),
+            decay_20db_s=rng.uniform(0.02, 0.09),
+            band_sub=rng.random(),
+            band_mid=rng.random(),
+            signature_jitter=rng.uniform(0.0, 900.0),
+            subrole=rng.choice((None, "open_hat")) if sample_class == "hat" else None,
+        )
+        if rng.random() < 0.2:
+            row["timbre"]["early_crest_db"] = None
+        rows.append(row)
+    rows.append({**rows[0], "class": "perc", "path": "elsewhere/copy.wav"})
+    return rows
+
+
+def _reference_total(kit_rows, preset, calibration, library, preference) -> float:
+    """The score written out from its definition, with nothing shared between kits."""
+
+    from ghostbreak.kits.preferences import preference_score
+
+    style = 0.0
+    for role, row in kit_rows.items():
+        style += style_fit_score(row, solve._style_role(role), preset, calibration)
+    folders = [row["path"].rpartition("/")[0] or "." for row in kit_rows.values()]
+    best = max(set(folders), key=lambda folder: (folders.count(folder), folder))
+    classes = {
+        row["class"] for row in library if (row["path"].rpartition("/")[0] or ".") == best
+    }
+    pack = folders.count(best) / len(folders) * (len(classes) / 4.0)
+    weights = preset.weights
+    total = (
+        weights["style_fit"] * style
+        + weights["cohesion"] * cohesion_score(kit_rows, calibration)[0]
+        + weights["pack_bonus"] * pack
+        - weights["masking"] * masking_score(kit_rows)[0]
+    )
+    if preference is not None:
+        total += preference_score(
+            solve._rows_feature_vector(kit_rows), preference, calibration=calibration
+        )
+    return total
+
+
+@pytest.mark.parametrize("with_preference", (False, True))
+def test_shared_scorer_gives_exactly_the_per_kit_scores(with_preference: bool) -> None:
+    library = _pack_library(60)
+    calibration = _calibration_for(library)
+    preset = load_preset("DnB")
+    preference = (
+        {key: 0.01 * (index % 7 - 3) for index, key in enumerate(feature_keys())}
+        if with_preference
+        else None
+    )
+    scorer = solve._KitScorer(
+        preset=preset,
+        calibration=calibration,
+        features=library,
+        preference_weights=preference,
+    )
+    rng = random.Random(4)
+    roles = ("kick", "snare", "hat", "perc", "open_hat", "alt_snare")
+    for _ in range(200):
+        chosen = {
+            role: rng.choice(
+                [row for row in library if row["class"] == solve._style_role(role)]
+            )
+            for role in roles[: rng.randint(1, len(roles))]
+        }
+        shared = scorer.score(chosen)
+        # Exact, not approx: a last-bit change can reorder the beam.
+        assert shared.total == _reference_total(
+            chosen, preset, calibration, library, preference
+        )
+        assert shared == score_partial(
+            chosen,
+            preset=preset,
+            calibration=calibration,
+            features=library,
+            preference_weights=preference,
+        )
+
+
+def test_solve_reads_each_library_folder_a_fixed_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scoring must not rescan the library per candidate (it was quadratic)."""
+
+    calls = 0
+    original = solve.pack_folder
+
+    def counting(path: str) -> str:
+        nonlocal calls
+        calls += 1
+        return original(path)
+
+    monkeypatch.setattr(solve, "pack_folder", counting)
+    library = _pack_library(120)
+    build_kits(
+        _wide_breaks(), library, load_preset("DnB"), n=2, seed=1,
+        calibration=_calibration_for(library),
+    )
+    # Once to index the library, then once per row object and role class.
+    assert len(library) <= calls <= 6 * len(library)

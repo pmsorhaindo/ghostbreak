@@ -23,7 +23,7 @@ import hashlib
 import math
 import re
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -49,7 +49,7 @@ from ghostbreak.kits.evaluate import (
     load_preference,
 )
 from ghostbreak.kits.manifest import CORE_ROLES, Kit, KitEntry, kit_id, role_class
-from ghostbreak.kits.preferences import default_prior, preference_score
+from ghostbreak.kits.preferences import default_prior, preference_scorer
 from ghostbreak.kits.solve import (
     BuiltKit,
     _index_hash,
@@ -378,6 +378,7 @@ def _shortlist(
 
     chosen: list[dict[str, Any]] = []
     gates: dict[str, float] = {}
+    preference = preference_scorer(weights, calibration=calibration)
     for role in CORE_ROLES:
         pool = [row for row in library if row["class"] == role]
         passing: list[Mapping[str, Any]] = []
@@ -399,7 +400,7 @@ def _shortlist(
             fit = target.preset.weights.get("style_fit", 1.0) * style_fit_score(
                 row, role, target.preset, calibration
             )
-            taste = _taste(row, role, weights, calibration)
+            taste = _taste(row, role, preference)
             noise = _SHORTLIST_TEMPERATURE * _gumbel(seed, row["sha256"])
             return -(fit + taste + noise), row["sha256"]
 
@@ -418,9 +419,10 @@ def _temper(
     """Scale all weights down together until no role exceeds the taste limit."""
 
     spread = 0.0
+    preference = preference_scorer(weights, calibration=calibration)
     for role in CORE_ROLES:
         tastes = [
-            _taste(_fill_missing(row, role, calibration), role, weights, calibration)
+            _taste(_fill_missing(row, role, calibration), role, preference)
             for row in library
             if row["class"] == role
         ]
@@ -433,12 +435,9 @@ def _temper(
 def _taste(
     row: Mapping[str, Any],
     role: str,
-    weights: Mapping[str, float],
-    calibration: Mapping[str, Any],
+    preference: Callable[[Sequence[float]], float],
 ) -> float:
-    return preference_score(
-        _rows_feature_vector({role: row}), weights, calibration=calibration
-    )
+    return preference(_rows_feature_vector({role: row}))
 
 
 def _gumbel(seed: int, digest: str) -> float:
