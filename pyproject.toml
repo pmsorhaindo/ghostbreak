@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "jsonschema>=4.18"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "jsonschema>=4.18"]
 
 [project.scripts]
 ghostbreak-index = "ghostbreak.samples.index:main"
@@ -38,4 +38,5 @@ ghostbreak = ["kits/folklore/*.json", "kits/folklore/subgenres/*.json"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
-addopts = "-q"
+# "auto" is every core on CI and one process elsewhere; see tests/conftest.py.
+addopts = "-q -n auto --dist worksteal"
