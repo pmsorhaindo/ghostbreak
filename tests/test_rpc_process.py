@@ -83,6 +83,11 @@ HPF = {
     "ops": [{"op": "hpf", "cutoff_hz": 120.0, "order": 2}],
 }
 EMPTY = {"schema": "ghostbreak.recipe", "version": 1, "ops": []}
+FOLD = {
+    "schema": "ghostbreak.recipe",
+    "version": 1,
+    "ops": [{"op": "fold_mono"}],
+}
 PAD = {
     "schema": "ghostbreak.recipe",
     "version": 1,
@@ -118,6 +123,16 @@ def _write_kick(path: Path, seed: int = 0) -> Path:
     pcm = quantize_pcm(samples, 24, dither=False, rng=np.random.default_rng(0))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(encode_wav(pcm, 44100, 24))
+    return path
+
+
+def _write_inverted_stereo(path: Path) -> Path:
+    """A 24-bit stereo WAV whose right channel is exactly ``-left``."""
+
+    left = render_voice("kick", 0, "bright-clean")[:, :1]
+    pcm = quantize_pcm(left, 24, dither=False, rng=np.random.default_rng(0))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(encode_wav(np.hstack((pcm, -pcm)), 44100, 24))
     return path
 
 
@@ -402,6 +417,41 @@ class TestPreviewCommitParity:
         again = _ok(server, "process.preview", {"source": source, "recipe": HPF})
         assert again["sha256"] == preview["sha256"]
         assert Path(preview["path"]).read_bytes() == Path(again["path"]).read_bytes()
+
+
+class TestFoldMonoOppositeChannels:
+    """``L == -R`` cancels in the fold, so its loss in dB has no finite value."""
+
+    @staticmethod
+    def _assert_refused_fold(processing: dict[str, Any]) -> None:
+        assert processing["fold_mono"] is True
+        assert processing["folded"] is False
+        assert processing["fold_reason"].startswith("corr_full_band -1.00")
+        assert processing["lr_correlation"] == pytest.approx(-1.0)
+        assert processing["mono_fold_loss_db"] is None
+        assert ProcessingRecord.from_dict(processing).to_dict() == processing
+
+    def test_preview_of_opposite_channels_returns_a_result(
+        self, server: RpcServer, tmp_path: Path
+    ) -> None:
+        source = _write_inverted_stereo(tmp_path / "src" / "inverted.wav")
+        result = _ok(server, "process.preview", {"source": str(source), "recipe": FOLD})
+        assert result["channels"] == 2
+        self._assert_refused_fold(result["processing"])
+
+    def test_commit_of_opposite_channels_returns_a_result(
+        self, server: RpcServer, tmp_path: Path
+    ) -> None:
+        source = _write_inverted_stereo(tmp_path / "src" / "inverted.wav")
+        pool = _pool(tmp_path)
+        result = _ok(
+            server,
+            "process.commit",
+            {"source": str(source), "audio_pool": str(pool), "recipe": FOLD},
+        )
+        assert [path.name for path in pool.iterdir()] == [Path(result["path"]).name]
+        assert result["channels"] == 2
+        self._assert_refused_fold(result["processing"])
 
 
 class TestLogHygiene:

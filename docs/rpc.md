@@ -18,6 +18,8 @@ four application codes from the JSON-RPC server range, listed under
 [Error codes](#error-codes).
 
 `NaN`, `Infinity` and numbers too large for a double (`1e999`) are parse errors.
+A result that JSON cannot encode (one holding `NaN` or an infinity) is `-32603`
+for that request only; the rest of a batch and later requests are still served.
 
 ## Privacy
 
