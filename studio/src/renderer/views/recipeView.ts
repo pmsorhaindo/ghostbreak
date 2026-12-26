@@ -81,8 +81,9 @@ function metricsTable(title: string, metrics: AudioMetrics, testId: string): HTM
   );
 }
 
+/** An empty, blank or unreadable input is `fallback`: Number("") would be 0. */
 function num(input: HTMLInputElement, fallback: number): number {
-  const value = Number(input.value);
+  const value = input.value.trim() === "" ? Number.NaN : Number(input.value);
   return Number.isFinite(value) ? value : fallback;
 }
 

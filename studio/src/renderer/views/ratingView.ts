@@ -10,6 +10,7 @@ import type {
   PatternDocument,
   PatternRenderResult,
   PreferencesResult,
+  RatingPairParams,
   RatingPairResult,
   RatingSummary,
   RatingTag,
@@ -54,7 +55,10 @@ export function renderRatingView(ctx: ViewContext): HTMLElement {
   let selectedA: PatternCandidate | null = null;
   let selectedB: PatternCandidate | null = null;
   let trial: RatingPairResult | null = null;
+  /** The vote on `trial`, never on an earlier one. */
   let voteResult: RatingVoteResult | null = null;
+  /** Counts rating.pair requests, so only the newest one's answer is shown. */
+  let pairRequest = 0;
   let player: WavPlayer | null = null;
   let playingLabel: string | null = null;
 
@@ -359,12 +363,16 @@ export function renderRatingView(ctx: ViewContext): HTMLElement {
     );
   }
 
+  /** The newest action on each status line. An older one that finishes later must not clear its text. */
+  const newestAction = new Map<HTMLElement, () => Promise<void>>();
+
   async function run(action: () => Promise<void>, status: HTMLElement): Promise<void> {
+    newestAction.set(status, action);
     status.className = "status";
     status.textContent = "Working...";
     try {
       await action();
-      status.textContent = "";
+      if (newestAction.get(status) === action) status.textContent = "";
     } catch (error) {
       status.className = "status error";
       status.textContent = error instanceof StudioRpcError ? error.message : "Request failed.";
@@ -391,52 +399,68 @@ export function renderRatingView(ctx: ViewContext): HTMLElement {
     }, candStatus);
   }
 
+  /** The rating.pair request for a new trial. Throws when the A/B selection cannot be rated. */
+  function pairParams(mode: "seed" | "patterns"): RatingPairParams {
+    const common = {
+      tempo: Number(tempo.value) || undefined,
+      scale: scale.value as "1X" | "1/2X" | "1/4X",
+      session_id: "studio",
+      ...(blindSeed.value === "" ? {} : { blind_seed: Number(blindSeed.value) }),
+    };
+    if (mode === "seed") {
+      return {
+        seed: Number(pairSeed.value),
+        pairs: Number(pairPairs.value),
+        index: Number(pairIndex.value),
+        style: style.value,
+        groove_intensity: Number(intensity.value),
+        ...common,
+      };
+    }
+    if (!selectedA || !selectedB) throw new StudioRpcError(-32602, "pick two different candidates as A and B");
+    if (selectedA.pattern_id === selectedB.pattern_id) {
+      throw new StudioRpcError(-32602, "A and B must be different patterns");
+    }
+    return { pattern_a: selectedA.pattern, pattern_b: selectedB.pattern, ...common };
+  }
+
   async function startTrial(mode: "seed" | "patterns"): Promise<void> {
     await run(async () => {
       player?.stop();
+      const params = pairParams(mode);
+      const request = ++pairRequest;
+      let next: RatingPairResult;
+      try {
+        next = await ctx.api.ratingPair(params);
+      } catch (error) {
+        if (request !== pairRequest) return;
+        throw error;
+      }
+      if (request !== pairRequest) return;
+      // The old trial can still be voted on while the pair renders, so reset the vote only now.
+      trial = next;
       voteResult = null;
       for (const box of tagInputs.values()) box.checked = false;
       (notes as HTMLInputElement).value = "";
-      const common = {
-        tempo: Number(tempo.value) || undefined,
-        scale: scale.value as "1X" | "1/2X" | "1/4X",
-        session_id: "studio",
-        ...(blindSeed.value === "" ? {} : { blind_seed: Number(blindSeed.value) }),
-      };
-      if (mode === "seed") {
-        trial = await ctx.api.ratingPair({
-          seed: Number(pairSeed.value),
-          pairs: Number(pairPairs.value),
-          index: Number(pairIndex.value),
-          style: style.value,
-          groove_intensity: Number(intensity.value),
-          ...common,
-        });
-      } else {
-        if (!selectedA || !selectedB) throw new StudioRpcError(-32602, "pick two different candidates as A and B");
-        if (selectedA.pattern_id === selectedB.pattern_id) {
-          throw new StudioRpcError(-32602, "A and B must be different patterns");
-        }
-        trial = await ctx.api.ratingPair({
-          pattern_a: selectedA.pattern,
-          pattern_b: selectedB.pattern,
-          ...common,
-        });
-      }
       paintTrial();
     }, trialStatus);
   }
 
   async function castVote(vote: RatingVote): Promise<void> {
-    if (!trial) return;
+    const voted = trial;
+    if (!voted) return;
     await run(async () => {
-      voteResult = await ctx.api.ratingVote({
-        trial_id: trial!.trial_id,
+      const result = await ctx.api.ratingVote({
+        trial_id: voted.trial_id,
         vote,
         tags: selectedTags(),
         notes: (notes as HTMLInputElement).value || null,
       });
-      paintTrial();
+      // The vote is recorded either way, but its reveal belongs only to the trial it was cast on.
+      if (trial === voted) {
+        voteResult = result;
+        paintTrial();
+      }
       await refreshPrefs();
     }, trialStatus);
   }

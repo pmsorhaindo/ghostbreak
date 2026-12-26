@@ -205,4 +205,69 @@ describe("recipe view", () => {
     expect(calls).toEqual([]);
     expect(q("recipe-status").textContent).toContain("hpf cutoff");
   });
+
+  // [input, op it feeds, op key, fallback]: every number field of the builder.
+  const NUMBER_FIELDS = [
+    ["pitch-semitones", "pitch_resample", "semitones", 0],
+    ["hpf-cutoff", "hpf", "cutoff_hz", 120],
+    ["hpf-order", "hpf", "order", 2],
+    ["lpf-cutoff", "lpf", "cutoff_hz", 8000],
+    ["lpf-order", "lpf", "order", 2],
+    ["transient-attack", "transient_shape", "attack_db", 0],
+    ["transient-sustain", "transient_shape", "sustain_db", 0],
+    ["transient-fast", "transient_shape", "fast_ms", 5],
+    ["transient-slow", "transient_shape", "slow_ms", 50],
+    ["gate-threshold", "gate_tail", "threshold_db", -60],
+    ["gate-hold", "gate_tail", "hold_ms", 10],
+    ["gate-release", "gate_tail", "release_ms", 10],
+    ["gain-target", "gain_peak", "target_db", -6],
+    ["pad-frames", "pad_leading", "frames", 441],
+    ["pad-ms", "pad_leading", "ms", 10],
+  ] as const;
+
+  function mountWithEveryOp(padMode: "frames" | "ms") {
+    const view = mount((method, params) => {
+      if (method !== "process.preview") return { ok: false, error: { code: -32601, message: method } };
+      return { ok: true, result: previewResult((params as { recipe: RecipeDocument }).recipe, SHA_AFTER) };
+    });
+    for (const id of ["op-pitch", "op-hpf", "op-lpf", "op-transient", "op-gate"]) view.q<HTMLInputElement>(id).checked = true;
+    view.q<HTMLSelectElement>("gain-mode").value = "peak";
+    view.q<HTMLSelectElement>("pad-mode").value = padMode;
+    const type = (id: string, text: string) => {
+      view.q<HTMLInputElement>(id).value = text;
+      view.q(id).dispatchEvent(new Event("input"));
+    };
+    const opValue = (op: string, key: string): unknown => {
+      const recipe = JSON.parse(view.q("recipe-json").textContent || "") as RecipeDocument;
+      return (recipe.ops.find((item) => item.op === op) as unknown as Record<string, unknown>)[key];
+    };
+    return { ...view, type, opValue };
+  }
+
+  it.each(NUMBER_FIELDS)("falls back when %s is cleared or blank", (id, op, key, fallback) => {
+    const { q, type, opValue } = mountWithEveryOp(id === "pad-frames" ? "frames" : "ms");
+    const typed = id === "lpf-cutoff" ? 9000 : 7; // The low-pass must stay above the high-pass.
+    type(id, String(typed));
+    expect(opValue(op, key)).toBe(typed);
+    type(id, "");
+    expect(opValue(op, key)).toBe(fallback);
+    // A number input reports blank text as "", so read whitespace through a text input.
+    q<HTMLInputElement>(id).type = "text";
+    type(id, "  ");
+    expect(opValue(op, key)).toBe(fallback);
+  });
+
+  it("previews a cleared gain target at -6 dBFS but keeps an explicit 0", async () => {
+    const { q, calls, type, opValue } = mountWithEveryOp("ms");
+    type("gain-target", "");
+    q("run-preview").click();
+    await flush();
+    const sent = (calls[0]?.params as { recipe: RecipeDocument }).recipe;
+    expect(sent.ops).toContainEqual({ op: "gain_peak", target_db: -6 });
+
+    type("gain-target", "0");
+    expect(opValue("gain_peak", "target_db")).toBe(0);
+    type("gate-hold", "0");
+    expect(opValue("gate_tail", "hold_ms")).toBe(0);
+  });
 });

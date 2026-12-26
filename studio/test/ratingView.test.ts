@@ -215,4 +215,136 @@ describe("rating view", () => {
     expect(fetched).toHaveLength(0);
     expect(q("cand-status").className).toContain("error");
   });
+
+  describe("overlapping trial and vote requests", () => {
+    const OLD = "old-trial-00";
+    const NEW = "new-trial-00";
+    const FAILED: RpcEnvelope = { ok: false, error: { code: -32000, message: "sidecar failed" } };
+
+    const pairAnswer = (id: string): RpcEnvelope => ({ ok: true, result: { ...PAIR, trial_id: id } });
+
+    /** Mounts the view with rating.pair and rating.vote held until the test answers them, in call order. */
+    async function mountHeld() {
+      const held: { method: string; answer: (envelope: RpcEnvelope) => void }[] = [];
+      const view = mount((method, params) =>
+        method === "rating.pair" || method === "rating.vote"
+          ? new Promise<RpcEnvelope>((answer) => held.push({ method, answer }))
+          : defaultHandler(method, params),
+      );
+      const settle = async (index: number, method: string, envelope: RpcEnvelope) => {
+        expect(held[index]?.method).toBe(method);
+        held[index]!.answer(envelope);
+        await flush();
+      };
+      const click = async (id: string) => {
+        view.q(id).click();
+        await flush();
+      };
+      await flush();
+      return { ...view, settle, click };
+    }
+
+    /** As above, with trial OLD on screen (held request 0). */
+    async function mountWithOldTrial() {
+      const view = await mountHeld();
+      await view.click("start-seed-trial");
+      await view.settle(0, "rating.pair", pairAnswer(OLD));
+      return view;
+    }
+
+    type View = Awaited<ReturnType<typeof mountHeld>>;
+    const voteAnswer = (vote = "1") => defaultHandler("rating.vote", { vote });
+
+    function expectUnrated({ q }: View, id: string): void {
+      expect(q("trial-summary").textContent).toContain(id);
+      expect(q("vote-revealed")).toBeNull();
+      for (const vote of ["1", "2", "t", "x"]) expect(q(`vote-${vote}`).hasAttribute("disabled")).toBe(false);
+    }
+
+    it.each([
+      ["vote, then start; vote answered first", ["vote-1", "start-seed-trial"], ["vote", "pair"]],
+      ["vote, then start; pair answered first", ["vote-1", "start-seed-trial"], ["pair", "vote"]],
+      ["start, then vote; vote answered first", ["start-seed-trial", "vote-1"], ["vote", "pair"]],
+      ["start, then vote; pair answered first", ["start-seed-trial", "vote-1"], ["pair", "vote"]],
+    ])("leaves the new trial open for rating: %s", async (_name, clicks, answers) => {
+      const view = await mountWithOldTrial();
+      for (const id of clicks) await view.click(id);
+      for (const answer of answers) {
+        const index = clicks.indexOf(answer === "vote" ? "vote-1" : "start-seed-trial") + 1;
+        await view.settle(index, `rating.${answer}`, answer === "vote" ? voteAnswer() : pairAnswer(NEW));
+      }
+      expectUnrated(view, NEW);
+      expect(view.calls.find((c) => c.method === "rating.vote")?.params).toMatchObject({ trial_id: OLD });
+
+      await view.click("vote-2");
+      expect(view.calls.filter((c) => c.method === "rating.vote")[1]?.params).toMatchObject({ trial_id: NEW, vote: "2" });
+      await view.settle(3, "rating.vote", voteAnswer("2"));
+      expect(view.q("vote-revealed").textContent).toContain("Recorded vote 2");
+    });
+
+    it("refreshes preferences for a vote answered after its trial was replaced", async () => {
+      const view = await mountWithOldTrial();
+      await view.click("vote-1");
+      await view.click("start-seed-trial");
+      await view.settle(2, "rating.pair", pairAnswer(NEW));
+      const before = view.calls.filter((c) => c.method === "prefs.get").length;
+      await view.settle(1, "rating.vote", voteAnswer());
+      expect(view.calls.filter((c) => c.method === "prefs.get")).toHaveLength(before + 1);
+    });
+
+    it("sends tags and notes entered for the old trial while the new pair renders, then resets them", async () => {
+      const view = await mountWithOldTrial();
+      await view.click("start-seed-trial");
+      view.q<HTMLInputElement>("tag-stiff").checked = true;
+      view.q<HTMLInputElement>("vote-notes").value = "old";
+      await view.click("vote-1");
+      expect(view.calls.at(-1)?.params).toMatchObject({ trial_id: OLD, tags: ["stiff"], notes: "old" });
+      await view.settle(1, "rating.pair", pairAnswer(NEW));
+      expect(view.q<HTMLInputElement>("tag-stiff").checked).toBe(false);
+      expect(view.q<HTMLInputElement>("vote-notes").value).toBe("");
+    });
+
+    it("keeps the newest trial when an earlier pair request is answered last", async () => {
+      const view = await mountHeld();
+      await view.click("start-seed-trial");
+      await view.click("start-seed-trial");
+      await view.settle(1, "rating.pair", pairAnswer(NEW));
+      await view.click("vote-1");
+      await view.settle(2, "rating.vote", voteAnswer());
+      await view.settle(0, "rating.pair", pairAnswer(OLD));
+      expect(view.q("trial-summary").textContent).toContain(NEW);
+      expect(view.q("vote-revealed").textContent).toContain("Recorded vote 1");
+    });
+
+    it("ignores a superseded pair request that fails", async () => {
+      const view = await mountHeld();
+      await view.click("start-seed-trial");
+      await view.click("start-seed-trial");
+      await view.settle(1, "rating.pair", pairAnswer(NEW));
+      await view.settle(0, "rating.pair", FAILED);
+      expectUnrated(view, NEW);
+      expect(view.q("trial-status").textContent).toBe("");
+    });
+
+    it("keeps a pending trial when a later start is refused before it is sent", async () => {
+      const view = await mountHeld();
+      await view.click("start-seed-trial");
+      await view.click("start-pattern-trial");
+      expect(view.q("trial-status").textContent).toContain("pick two different candidates");
+      await view.settle(0, "rating.pair", pairAnswer(NEW));
+      expectUnrated(view, NEW);
+    });
+
+    it("keeps the old trial voted, and the error shown, when the new pair fails", async () => {
+      const view = await mountWithOldTrial();
+      await view.click("vote-1");
+      await view.click("start-seed-trial");
+      await view.settle(2, "rating.pair", FAILED);
+      await view.settle(1, "rating.vote", voteAnswer());
+      expect(view.q("trial-status").textContent).toContain("sidecar failed");
+      expect(view.q("trial-summary").textContent).toContain(OLD);
+      expect(view.q("vote-revealed").textContent).toContain("Recorded vote 1");
+      expect(view.q("vote-1").hasAttribute("disabled")).toBe(true);
+    });
+  });
 });
