@@ -9,7 +9,12 @@ import numpy as np
 import pytest
 
 from audio_factory import sha256, write_pcm_wav
-from ghostbreak.project.bank import MARKER_RECORD_SIZE, MARKERS_CHECKSUM_START, seal_bank
+from ghostbreak.project.bank import (
+    MARKER_RECORD_SIZE,
+    MARKERS_CHECKSUM_START,
+    assign_flex,
+    seal_bank,
+)
 from ghostbreak.project.card import CardWriteError, WrittenSet, write_break
 from ghostbreak.project.checksum import store_checksum, stored_checksum
 from ghostbreak.project.existing_format import validate_project
@@ -456,6 +461,114 @@ def test_preflight_checks_each_project_in_a_swapped_generated_set(tmp_path: Path
         expect=Expectations(patterns=3, bpm=165),
     )
     assert not stray.passed
+
+
+@pytest.fixture
+def two_banks(tmp_path: Path) -> WrittenSet:
+    """A two-bank set that passes preflight with ``banks=2``."""
+
+    card = tmp_path / "card"
+    card.mkdir()
+    pool = tmp_path / "pool"
+    rows = []
+    for i, label in enumerate(("kick", "snare", "hat")):
+        for choice in range(2):
+            path = pool / label / f"{choice}.wav"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _wav(path, 480 + 10 * i + choice, seed=10 * i + choice)
+            rows.append({"class": label, "path": path.relative_to(pool).as_posix()})
+    written = write_bank(card, "SET", "BREAKS", rows, pool, seed=39, count=2, kits=2)
+    assert _two_bank_errors(written) == []
+    return written
+
+
+def _two_bank_errors(written: WrittenSet) -> list[str]:
+    report = check_set(written.set_dir, expect=Expectations(patterns=2, banks=2))
+    return report.listing + report.project
+
+
+def _first_slot(written: WrittenSet, folder: str) -> int:
+    """First Flex slot whose sample lives in ``AUDIO/<folder>/``."""
+
+    return next(
+        slot
+        for slot, sample in enumerate(written.samples, 1)
+        if sample.project_path.startswith(f"../AUDIO/{folder}/")
+    )
+
+
+# ALT sorts before its source BREAKS and ZED after it. A two-bank set leaves the
+# folder name kit03 free, so it is a legal kit id too.
+@pytest.mark.parametrize("new_project", ["ALT", "ZED"])
+@pytest.mark.parametrize("kit_id", ["kitb", "kit03"])
+@pytest.mark.parametrize("whole_kit", [False, True])
+def test_multi_bank_preflight_accepts_sibling_kit_swap(
+    two_banks: WrittenSet, kit_b: dict[int, Path], new_project: str, kit_id: str, whole_kit: bool
+) -> None:
+    slots = range(1, len(two_banks.samples) + 1) if whole_kit else [1]
+    mapping = {slot: kit_b[(slot - 1) % 3 + 1] for slot in slots}
+    _swap(two_banks, mapping, new_project=new_project, kit_id=kit_id)
+    assert _two_bank_errors(two_banks) == []
+
+
+def test_multi_bank_preflight_accepts_swap_of_a_swap(
+    two_banks: WrittenSet, kit_b: dict[int, Path]
+) -> None:
+    _swap(two_banks, {1: kit_b[1]}, new_project="ALT")
+    swap_project_kit(
+        two_banks.set_dir, "ALT", "ALT2", {_first_slot(two_banks, "kit02"): kit_b[2]}, kit_id="kitc"
+    )
+    assert _two_bank_errors(two_banks) == []
+
+
+def test_multi_bank_preflight_rejects_cross_bank_lock_in_swapped_project(
+    two_banks: WrittenSet, kit_b: dict[int, Path]
+) -> None:
+    # The foreign slot is itself swapped, so its PATH no longer names a bank.
+    foreign = _first_slot(two_banks, "kit02")
+    swapped = _swap(two_banks, {1: kit_b[1], foreign: kit_b[2]})
+    bank_path = swapped.project_dir / "bank01.work"
+    bank = bytearray(bank_path.read_bytes())
+    mask = int.from_bytes(bank[22 + 8 + 9 : 22 + 8 + 17], "big")
+    step = next(i + 1 for i in range(64) if mask & (1 << i))
+    set_sample_lock(bank, 0, 0, step, foreign)
+    seal_bank(bank)
+    bank_path.write_bytes(bank)
+
+    errors = _two_bank_errors(two_banks)
+    assert len(errors) == 1, errors
+    assert f"sample lock {foreign:03} outside bank slot range" in errors[0]
+
+
+def test_multi_bank_preflight_rejects_cross_bank_part_slot_in_swapped_project(
+    two_banks: WrittenSet, kit_b: dict[int, Path]
+) -> None:
+    foreign = _first_slot(two_banks, "kit02")
+    swapped = _swap(two_banks, {1: kit_b[1], foreign: kit_b[2]})
+    bank_path = swapped.project_dir / "bank01.work"
+    bank = bytearray(bank_path.read_bytes())
+    assign_flex(bank, 0, foreign)
+    seal_bank(bank)
+    bank_path.write_bytes(bank)
+
+    assert _two_bank_errors(two_banks) == [
+        f"bank01.work Part Flex slot {foreign:03} is outside AUDIO/kit01/"
+    ]
+
+
+def test_multi_bank_preflight_rejects_unswapped_path_in_another_banks_folder(
+    two_banks: WrittenSet, kit_b: dict[int, Path]
+) -> None:
+    swapped = _swap(two_banks, {1: kit_b[1]})
+    foreign = _first_slot(two_banks, "kit02")
+    text = swapped.project_file.read_bytes()
+    old = f"PATH={two_banks.samples[1].project_path}\r\n".encode()
+    assert old in text
+    new = f"PATH={two_banks.samples[foreign - 1].project_path}\r\n".encode()
+    swapped.project_file.write_bytes(text.replace(old, new))
+
+    errors = _two_bank_errors(two_banks)
+    assert "bank01.work Part Flex slot 002 is outside AUDIO/kit01/" in errors
 
 
 def test_kit_id_defaults_to_new_project(

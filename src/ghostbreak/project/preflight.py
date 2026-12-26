@@ -524,6 +524,38 @@ def _kit_folder_slots(project_slots: dict[int, str]) -> dict[int, set[int]]:
     return ranges
 
 
+def _bank_owned_slots(
+    slots: dict[int, str], project_slots: dict[str, dict[int, str]], banks: int
+) -> dict[int, str]:
+    """Return the slot paths that say which bank owns each Flex slot.
+
+    A sibling kit swap re-points slots to ``AUDIO/<kit-id>/``, which names no
+    bank. It keeps the slot numbers and every unmapped PATH (docs/kit-swap.md),
+    so the project it was copied from still shows the owners. Without such a
+    source in the set, the project has to show them itself.
+    """
+
+    def owned(paths: dict[int, str]) -> set[int]:
+        ranges = _kit_folder_slots(paths)
+        return {slot for bank in ranges if bank <= banks for slot in ranges[bank]}
+
+    kept = owned(slots)
+    # A swapped PATH is always ../AUDIO/<kit-id>/<file>.
+    if any(
+        not path.startswith("../AUDIO/") or path.count("/") != 3
+        for slot, path in slots.items()
+        if slot not in kept
+    ):
+        return slots
+    for source in project_slots.values():
+        if (
+            source.keys() == slots.keys() == owned(source)
+            and all(source[slot] == slots[slot] for slot in kept)
+        ):
+            return source
+    return slots
+
+
 def _check_working_saved_parts(data: bytes, where: str) -> None:
     """Require working Parts to match their saved copies byte-for-byte."""
 
@@ -609,11 +641,12 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
     for path in sorted(actual - expected - set(projects)):
         report.listing.append(f"unexpected {path}")
 
+    project_banks: dict[str, dict[int, bytes]] = {}
     for project in projects:
         markers = None
         report.slots = {}
         report.bank_ranges = {}
-        bank_payloads: dict[int, bytes] = {}
+        bank_payloads = project_banks[project.name] = {}
         first_trig = len(report.trigs)
         for name in ("project.work", *_BINARY):
             relative = project / name
@@ -639,18 +672,26 @@ def _inspect(root: Path, expect: Expectations, report: Report) -> None:
         ]
         report.project_slots[project.name] = report.slots
         _check_samples(report, audio, markers, report.trigs[first_trig:])
-        if expect.banks > 1:
+    # A swap may sort before its source, so wait until every project is read.
+    if expect.banks > 1:
+        for name, bank_payloads in project_banks.items():
+            owners = _bank_owned_slots(
+                report.project_slots[name], report.project_slots, expect.banks
+            )
             _check_multi_bank_slot_ownership(
-                report, bank_payloads, expect.patterns
+                report, owners, bank_payloads, expect.patterns
             )
 
 
 def _check_multi_bank_slot_ownership(
-    report: Report, bank_payloads: dict[int, bytes], patterns: int
+    report: Report,
+    owners: dict[int, str],
+    bank_payloads: dict[int, bytes],
+    patterns: int,
 ) -> None:
     """Reject cross-bank locks and overlapping kit-folder slot intervals."""
 
-    folder_ranges = _kit_folder_slots(report.slots)
+    folder_ranges = _kit_folder_slots(owners)
     if not folder_ranges:
         report.project.append(
             "multi-bank set is missing AUDIO/kitNN/ Flex PATH assignments"

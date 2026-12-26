@@ -66,6 +66,15 @@ Expect exit 1. The only non-identical working files should be `project.work`
 and `markers.work`. Every `bank*.work` and `arr*.work` must stay identical.
 The new project must contain no `.strd` files.
 
+## Preflight after a swap
+
+Run [preflight](kit-banks-run-sheet.md#before-copying-preflight) with the same
+`--patterns` and `--banks` as before the swap. It checks every project in the
+set. With `--banks N` it reads which bank owns each Flex slot from the source
+project's `AUDIO/kitNN/` paths, because `AUDIO/<kit-id>/` names no bank. Keep
+the source project in the set, or the swapped slots have no known owner and
+preflight fails.
+
 ## Hardware check (Michael, spare card, fold into #16)
 
 1. Create the sibling project and CHANGE PROJECT between the two, both
