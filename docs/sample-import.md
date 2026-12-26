@@ -9,7 +9,7 @@ Layout, using `<card-folder>` for the card directory:
 <card-folder>/<set>/<project>/project.work
 ```
 
-`PATH` is relative to the project folder, with forward slashes. The pool must be the set's `AUDIO` folder, or a directory inside it. `Path('.')` is resolved before that check, so opening the pool from inside `AUDIO` does not produce an empty segment. A copy at `AUDIO/kick.wav` is `../AUDIO/kick.wav`. A copy at `AUDIO/kicks/kick.wav` is `../AUDIO/kicks/kick.wav`. A pool that is not under a directory named `AUDIO` is refused.
+`PATH` is relative to the project folder, with forward slashes. The pool must be the set's `AUDIO` folder, or a directory inside it. `Path('.')` is resolved before that check, so opening the pool from inside `AUDIO` does not produce an empty segment. A copy at `AUDIO/kick.wav` is `../AUDIO/kick.wav`. A copy at `AUDIO/kicks/kick.wav` is `../AUDIO/kicks/kick.wav`. A pool that is not under a directory named `AUDIO` is refused. `..` segments are resolved first. When several folders in the path are named `audio`, the set's root is the innermost one spelled `AUDIO`, or the outer one when two are directly nested, so a copy in `<set>/AUDIO/audio` is `../AUDIO/audio/kick.wav`.
 
 The Octatrack takes 16- or 24-bit, 44.1 kHz WAV or AIFF, mono or stereo (manual OS 1.40C, §7.2.2). Milestone 1 needs a handful of one-shots (kick, snare, hat) in that pool.
 
@@ -35,6 +35,8 @@ Names inside one batch are matched with `casefold`. `Kick.wav` and `kick.wav` wo
 Default bit depth keeps a 16- or 24-bit integer source. Float, and integer wider than 24-bit, are written as 24-bit. 8-bit PCM is expanded to 16-bit. Pass `bit_depth=16` to dither 24-bit or float material down to 16-bit.
 
 Re-importing a converted file overwrites the previous pool copy of the same name. It does not touch the source.
+
+Importing a different file with a name the pool already holds does not overwrite that copy. The new one is numbered (`kick-2.wav`), and importing it again reuses that number. The pool keeps no record of its sources, so the importer compares audio: a pool file counts as a copy of the source when its bytes match, or when it matches the source converted with the same recipe or any of the opt-in flags (within the 1 LSB that dither can move a sample). A source edited since its last import counts as a different file. So does a copy made under `short_names` with a different DSP recipe, because short names carry no recipe tag.
 
 ## Resampler
 

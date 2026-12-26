@@ -18,14 +18,20 @@ Repeated inputs are not collapsed. Each one is copied, and both results
 carry the same ``source_sha256``. Which copy occupies a slot is the
 writer's decision. Names in one batch are matched case-insensitively,
 because a FAT32 card treats ``Kick.wav`` and ``kick.wav`` as one file.
+
+A pool file from an earlier import is overwritten only by the same source.
+A different source with that name is numbered (``kick-2.wav``), so projects
+that already use the first copy keep their sound.
 """
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import cache
+from itertools import product
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 
@@ -45,6 +51,7 @@ from ghostbreak.samples.manifest import (
 )
 from ghostbreak.samples.process import (
     ProcessingRecord,
+    display_key,
     short_names as allocate_short_names,
 )
 from ghostbreak.samples.recipe import Recipe
@@ -207,8 +214,11 @@ def _import_one(
             f"{source.name}: {info.channels} channels; the Octatrack takes mono or stereo"
         )
     if not recipe.mutates_audio and _can_byte_copy(info, bit_depth):
-        filename = _pool_filename(source.name, source.suffix, planned_stem, recipe)
-        destination = pool / _allocate_name(filename, pool, used_names, forbidden)
+        suffix = source.suffix or f".{info.container}"
+        filename = _pool_filename(source.name, suffix, planned_stem, recipe)
+        destination = pool / _allocate_name(
+            filename, pool, used_names, forbidden, source, recipe
+        )
         _atomic_write(destination, _read_bytes(source))
         processing = _measure_only_processing(source, info, recipe, destination.name)
         return _result(
@@ -243,7 +253,9 @@ def _import_one(
     data = read_audio(source)
     suffix = ".wav" if container == "wav" else ".aiff"
     filename = _pool_filename(f"{source.stem}{suffix}", suffix, planned_stem, recipe)
-    destination = pool / _allocate_name(filename, pool, used_names, forbidden)
+    destination = pool / _allocate_name(
+        filename, pool, used_names, forbidden, source, recipe
+    )
 
     if recipe.mutates_audio:
         prepared = prepare_audio(data, bit_depth=bit_depth)
@@ -319,7 +331,9 @@ def _repack(
     )
     suffix = ".wav" if container == "wav" else ".aiff"
     filename = _pool_filename(f"{source.stem}{suffix}", suffix, planned_stem, recipe)
-    destination = pool / _allocate_name(filename, pool, used_names, forbidden)
+    destination = pool / _allocate_name(
+        filename, pool, used_names, forbidden, source, recipe
+    )
     if container == "wav":
         payload = encode_wav(pcm, TARGET_RATE, info.bits)
     else:
@@ -359,10 +373,7 @@ def _pool_filename(
     recipe: Recipe,
 ) -> str:
     if recipe.short_names and planned_stem is not None:
-        ext = suffix if suffix.startswith(".") else f".{suffix.lstrip('.')}"
-        if not ext or ext == ".":
-            ext = Path(fallback).suffix or ".wav"
-        return f"{planned_stem}{ext}"
+        return f"{planned_stem}{suffix}"
     tag = recipe.pool_tag
     if tag is None:
         return fallback
@@ -477,11 +488,22 @@ def _project_path(pool: Path, filename: str) -> str:
 
 
 def _audio_tail(pool: Path) -> tuple[str, ...] | None:
-    parts = pool.parts
-    for index in range(len(parts) - 1, -1, -1):
-        if parts[index].casefold() == "audio":
-            return ("AUDIO",) + parts[index + 1 :]
-    return None
+    """Folders from the set's ``AUDIO`` root down to ``pool``.
+
+    Several folders can be named ``audio``. The root is the innermost one
+    spelled ``AUDIO``, as the Octatrack writes it, or the innermost in any
+    case when none is. If its parent is also named ``audio``, the parent is
+    the root and the folder is nested in it.
+    """
+
+    parts = (pool.resolve() if ".." in pool.parts else pool.absolute()).parts
+    named = [i for i, part in enumerate(parts) if part.casefold() == "audio"]
+    if not named:
+        return None
+    root = max((i for i in named if parts[i] == "AUDIO"), default=named[-1])
+    while root - 1 in named:
+        root -= 1
+    return ("AUDIO",) + parts[root + 1 :]
 
 
 def _allocate_name(
@@ -489,7 +511,15 @@ def _allocate_name(
     pool: Path,
     used_names: set[str],
     forbidden: set[Path],
+    source: Path,
+    recipe: Recipe,
 ) -> str:
+    """Return a pool name for ``source`` that replaces no other sample.
+
+    The names tried are ``filename``, then ``-2``, ``-3`` and so on. One that
+    is already on disk is reused only when it holds a copy of ``source``.
+    """
+
     if "/" in filename or "\\" in filename or not filename or filename in (".", ".."):
         raise UnsupportedAudio("source file name cannot be used in the audio pool")
     stem = Path(filename).stem
@@ -497,18 +527,97 @@ def _allocate_name(
     if not stem:
         raise UnsupportedAudio("source file name cannot be used in the audio pool")
     on_disk = _existing_names(pool)
+    holds_copy = _copy_check(source, recipe)
+    used_keys = {display_key(Path(name).stem) for name in used_names}
     number = 1
     while number < 10_000:
         candidate = filename if number == 1 else f"{stem}-{number}{suffix}"
         folded = candidate.casefold()
         destination = (pool / candidate).resolve()
         occupied = on_disk.get(folded)
-        different_case = occupied is not None and occupied != candidate
-        if folded not in used_names and destination not in forbidden and not different_case:
+        # A number changes the end of a short name, which the display key shows.
+        key_taken = (
+            recipe.short_names
+            and number > 1
+            and display_key(Path(folded).stem) in used_keys
+        )
+        if (
+            folded not in used_names
+            and destination not in forbidden
+            and not key_taken
+            and (
+                occupied is None
+                or (occupied == candidate and holds_copy(pool / candidate))
+            )
+        ):
             used_names.add(folded)
             return candidate
         number += 1
     raise UnsupportedAudio(f"no free name in the pool for {filename}")
+
+
+def _copy_check(source: Path, recipe: Recipe) -> Callable[[Path], bool]:
+    """Return a test for "this pool file was imported from ``source``".
+
+    The pool keeps no record of its sources, so the audio is compared. A byte
+    copy equals the source. A converted copy equals the source converted again
+    at the copy's bit depth, with this recipe or any set of the import flags,
+    since flags add no name tag. Dither moves a sample by at most 1 LSB.
+    """
+
+    @cache
+    def conversions(bits: int) -> list[tuple[np.ndarray, int]]:
+        data = read_audio(source)
+        prepared = prepare_audio(data, bit_depth=bits)
+        recipes = [recipe] + [
+            Recipe.from_flags(
+                trim_tail=tail,
+                fold_mono=fold,
+                report_leading_silence=lead,
+                trim_leading=lead,
+            )
+            for tail, fold, lead in product((False, True), repeat=3)
+        ]
+        limit = 1 if prepared.dither else 0
+        versions: list[tuple[np.ndarray, int]] = []
+        for option in recipes:
+            try:
+                samples, _ = option.apply(
+                    prepared.samples, source_name=source.name, pool_name=None
+                )
+            except ValueError:
+                continue  # An op that refuses this audio never made a copy of it.
+            versions.append((_to_pcm(samples, bits), limit))
+        if _is_native_pcm(data.info, bits):
+            # Repacked without conversion.
+            versions.append((_to_pcm(data.samples, bits), 0))
+        return versions
+
+    def holds_copy(path: Path) -> bool:
+        if _read_bytes(path) == _read_bytes(source):
+            return True
+        try:
+            existing = read_audio(path)
+        except UnsupportedAudio:
+            return False
+        if not _is_native_pcm(existing.info, None):
+            return False
+        pcm = _to_pcm(existing.samples, existing.info.bits)
+        return any(
+            pcm.shape == other.shape
+            and int(np.max(np.abs(pcm - other), initial=0)) <= limit
+            for other, limit in conversions(existing.info.bits)
+        )
+
+    return holds_copy
+
+
+def _to_pcm(samples: np.ndarray, bits: int) -> np.ndarray:
+    """Undithered integer codes, wide enough to subtract."""
+
+    return quantize_pcm(
+        samples, bits, dither=False, rng=np.random.default_rng(0)
+    ).astype(np.int32)
 
 
 def _existing_names(pool: Path) -> dict[str, str]:
