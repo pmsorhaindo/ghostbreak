@@ -14,6 +14,7 @@ from ghostbreak.audition import (
     AuditionPair,
     LUFS_TARGET,
     SAMPLE_RATE,
+    SCALES,
     build_session,
     collect_vote,
     count_repeated_pairs,
@@ -36,6 +37,7 @@ from ghostbreak.audition.render import FADE_S, amp_vol_to_gain_approximate
 from ghostbreak.audition.session import load_blind_mapping
 from ghostbreak.kits import Kit, KitEntry, kit_id
 from ghostbreak.kits.manifest import CORE_ROLES
+from ghostbreak.kits.preferences import fit
 from ghostbreak.project.breakbeat import Hit
 from ghostbreak.samples.features import CACHE_VERSION, CALIBRATION_VERSION
 
@@ -235,6 +237,40 @@ def test_cli_synthetic_logs_nonzero_feature_difference(
         assert any(value != 0.0 for value in record["feature_difference"])
 
 
+@pytest.mark.parametrize("scale", SCALES)
+def test_cli_logs_votes_at_every_documented_scale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scale: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    answers = iter(["1", "great", "2", ""])
+    code = audition_main(
+        ["--seed", "11", "--pairs", "1", "--synthetic", "--scale", scale],
+        input_fn=lambda prompt: next(answers),
+    )
+    assert code == 0
+    records = _cli_records(tmp_path)
+    assert [record["vote"] for record in records] == ["1", "2"]
+    assert [record["scale"] for record in records] == [scale, scale]
+
+
+def test_cli_afplay_nonzero_exit_is_a_clean_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    player = tmp_path / "bin" / "afplay"
+    player.parent.mkdir()
+    player.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    player.chmod(0o755)
+    monkeypatch.setenv("PATH", str(player.parent))
+    code = audition_main(
+        ["--seed", "11", "--pairs", "1", "--synthetic", "--export-only", "--afplay"]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ghostbreak-audition: ")
+    assert "non-zero exit status 1" in err
+
+
 def _nested_row(digest: str, scale: float) -> dict:
     return {
         "sha256": digest,
@@ -400,8 +436,8 @@ def test_session_contains_exactly_one_repeated_pair(tmp_path: Path) -> None:
     assert load_blind_mapping(again)["trials"] == mapping["trials"]
 
 
-def test_path_like_strings_rejected_by_schema() -> None:
-    base = {
+def _rating_record() -> dict:
+    return {
         "session_id": "s1",
         "timestamp": "2026-12-17T00:00:00Z",
         "style": "jungle",
@@ -420,6 +456,10 @@ def test_path_like_strings_rejected_by_schema() -> None:
         "calibration_version": 1,
         "feature_difference": [0.0] * len(feature_keys()),
     }
+
+
+def test_path_like_strings_rejected_by_schema() -> None:
+    base = _rating_record()
     assert validate_rating(base)["vote"] == "1"
 
     for bad in ("/tmp/x", "C:\\kits\\a", "..\\escape", "C:"):
@@ -434,6 +474,31 @@ def test_path_like_strings_rejected_by_schema() -> None:
     dirty["style"] = "jungle/path"
     with pytest.raises(ValueError, match="path-like"):
         validate_rating(dirty)
+
+
+@pytest.mark.parametrize("scale", SCALES)
+def test_preferences_read_votes_at_every_documented_scale(
+    tmp_path: Path, scale: str
+) -> None:
+    log = tmp_path / "kit-ab.jsonl"
+    record = {**_rating_record(), "scale": scale}
+    log.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert fit(log).sample_count == 1
+
+
+@pytest.mark.parametrize("scale", ["/tmp/x", "1/2X/kick", "1/8X", "..", "C:"])
+def test_undocumented_scale_rejected_by_schema(scale: str) -> None:
+    with pytest.raises(ValueError, match="scale must be one of"):
+        validate_rating({**_rating_record(), "scale": scale})
+
+
+def test_path_like_field_rejected_alongside_slashed_scale() -> None:
+    record = {**_rating_record(), "scale": "1/2X"}
+    for key in ("session_id", "timestamp", "style", "kit_a_id", "kit_b_id"):
+        with pytest.raises(ValueError, match=f"{key}.*path-like|path-like.*{key}"):
+            validate_rating({**record, key: "packs/x"})
+    with pytest.raises(ValueError, match="path-like"):
+        validate_rating({**record, "play_order": ["a" * 64, "packs/x"]})
 
 
 def test_tick_scaling_unknown_documented() -> None:

@@ -8,6 +8,7 @@ read through an injectable function so tests can drive votes without a TTY.
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from pathlib import Path
 from typing import TextIO
@@ -153,7 +154,14 @@ def main(
             collect_vote(trial, input_fn=input_fn, stdin=stdin or sys.stdin)
             log_trial(session, trial, ratings_path=args.ratings)
             print(f"  logged vote={trial.vote} tags={trial.tags}")
-    except (ValueError, TypeError, OSError, RuntimeError, EOFError) as exc:
+    except (
+        ValueError,
+        TypeError,
+        OSError,
+        RuntimeError,
+        EOFError,
+        subprocess.SubprocessError,
+    ) as exc:
         print(f"ghostbreak-audition: {exc}", file=sys.stderr)
         return 2
     return 0

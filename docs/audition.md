@@ -161,7 +161,8 @@ descriptor row. `--synthetic` generates distinct per-kit descriptors instead.
 `ghostbreak-learn` warns when every logged difference is all zeros.
 
 The log holds **no paths, pack names or audio**. Schema validation rejects
-any path-like string (`/`, `\`, `..`, or a drive letter such as `C:`).
+any path-like string (`/`, `\`, `..`, or a drive letter such as `C:`). `scale`
+is checked against the fixed list `1X`, `1/2X`, `1/4X` instead.
 
 ## Hardware assumptions
 

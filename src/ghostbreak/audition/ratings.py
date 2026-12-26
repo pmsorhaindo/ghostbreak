@@ -1,7 +1,8 @@
 """Private kit A/B ratings JSONL (#80).
 
 Appends under ``data/private/ratings/kit-ab.jsonl``. Records hold no paths,
-pack names or audio. A schema check rejects path-like strings.
+pack names or audio. A schema check rejects path-like strings; ``scale`` must
+be one of ``SCALES`` instead.
 """
 
 from __future__ import annotations
@@ -145,7 +146,8 @@ def validate_rating(record: Mapping[str, Any]) -> dict[str, Any]:
         record["feature_difference"]
     )
 
-    _reject_path_like(out)
+    # ``scale`` is already limited to SCALES, whose names contain "/" (1/2X, 1/4X).
+    _reject_path_like({key: value for key, value in out.items() if key != "scale"})
     return out
 
 
