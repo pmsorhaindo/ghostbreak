@@ -229,6 +229,35 @@ def _mono_for_onset(samples: np.ndarray) -> np.ndarray:
     return audio
 
 
+def _duration_limit(relative: str, pool_name: str, gate: OneShotGate) -> float:
+    if _is_cymbal(relative, pool_name):
+        return gate.cymbal_max_duration_s
+    return gate.max_duration_s
+
+
+def _pitch_instrument(sample_class: str) -> str | None:
+    if sample_class == "kick":
+        return "kick"
+    return "snare" if sample_class in {"snare", "tom", "perc"} else None
+
+
+def _measured_for(
+    relative: str, pool_name: str, sample_class: str, gate: OneShotGate
+) -> str:
+    """Everything besides the audio that the cached verdict and pitch depend on.
+
+    Holds the effective values, so a plain rename or an option that does not
+    apply to the file keeps its row. Text, because JSON has no ``inf`` limit.
+    """
+
+    return (
+        f"max_duration={float(_duration_limit(relative, pool_name, gate))}"
+        f" flam_window={float(gate.flam_window_s)}"
+        f" loop_cue={_has_loop_cue(relative, pool_name)}"
+        f" pitch={_pitch_instrument(sample_class)}"
+    )
+
+
 def _onset_clusters(times: list[float], flam_window_s: float) -> list[list[float]]:
     if not times:
         return []
@@ -254,12 +283,7 @@ def evaluate_one_shot(
     """Return ``(one_shot, reason)``. Reason is set only on rejection."""
 
     duration = len(np.asarray(samples)) / float(sample_rate)
-    limit = (
-        gate.cymbal_max_duration_s
-        if _is_cymbal(relative, pool_name)
-        else gate.max_duration_s
-    )
-    if duration > limit:
+    if duration > _duration_limit(relative, pool_name, gate):
         return False, "duration"
     if _has_loop_cue(relative, pool_name):
         return False, "loop_cue"
@@ -330,8 +354,8 @@ def _describe_row(
     timbre = _measure_timbre(samples, sample_rate)
     envelope = _measure_envelope(samples, sample_rate)
     pitch = None
-    if sample_class in {"kick", "snare", "tom", "perc"}:
-        instrument = "kick" if sample_class == "kick" else "snare"
+    instrument = _pitch_instrument(sample_class)
+    if instrument is not None:
         mono = _mono_for_onset(samples)
         pitch = _estimate_pitch(mono, sample_rate, instrument=instrument)
     return timbre, envelope, pitch
@@ -541,11 +565,13 @@ def build_features(
         digest = str(row["sha256"])
         relative = str(row["path"])
         sample_class = str(row["class"])
+        measured_for = _measured_for(relative, pool.name, sample_class, gate)
         cached = previous.get(digest)
         if (
             cached is not None
             and cached.get("cache_version") == CACHE_VERSION
             and cached.get("sha256") == digest
+            and cached.get("measured_for") == measured_for
         ):
             # Re-resolve sub-roles so override/cue changes apply without remasure.
             envelope = EnvelopeMeasures(
@@ -593,6 +619,7 @@ def build_features(
             overrides=overrides,
             gate=gate,
         )
+        feature["measured_for"] = measured_for
         rows.append(feature)
         if not feature["one_shot"]:
             rejects[str(feature["one_shot_reason"] or "rejected")] += 1

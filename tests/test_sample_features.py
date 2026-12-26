@@ -362,3 +362,138 @@ def test_changed_file_remeasured_and_flam_ok(
     assert rows["Snares/flam.wav"]["one_shot"] is True
     assert rows["Loops/single.wav"]["one_shot"] is False
     assert rows["Loops/single.wav"]["one_shot_reason"] == "loop_cue"
+
+
+def _features(pool: Path, *options: str, output: str = "sample-features.json") -> list[dict]:
+    target = Path("data/private") / output
+    assert main([str(pool), "--output", str(target), *options]) == 0
+    return json.loads(target.read_text())
+
+
+def _assert_warm_matches_cold(pool: Path, *options: str) -> dict:
+    """Re-run over the existing cache, compare with an uncached run, return the row."""
+
+    warm = _features(pool, *options)
+    Path("data/private/cold.json").unlink(missing_ok=True)
+    assert warm == _features(pool, *options, output="cold.json")
+    assert len(warm) == 1
+    return warm[0]
+
+
+def _move(pool: Path, old: str, new: str) -> None:
+    (pool / new).parent.mkdir(parents=True, exist_ok=True)
+    (pool / old).rename(pool / new)
+    _index_pool(pool)
+
+
+def _count_measures(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls: list[int] = []
+    real = features_mod._measure_timbre
+
+    def counted(samples, sample_rate):
+        calls.append(sample_rate)
+        return real(samples, sample_rate)
+
+    monkeypatch.setattr(features_mod, "_measure_timbre", counted)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("path", "samples", "options", "reason"),
+    [
+        ("Kicks/a.wav", _decay_burst(0.1), ["--max-duration", "0.1"], "duration"),
+        ("Crash/a.wav", _decay_burst(0.1), ["--cymbal-max-duration", "0.1"], "duration"),
+        (
+            "Snares/a.wav",
+            _click_train([0.05, 0.075], duration_s=0.35),
+            ["--flam-window", "0.01"],
+            "multi_onset",
+        ),
+    ],
+    ids=["max-duration", "cymbal-max-duration", "flam-window"],
+)
+def test_cached_verdict_ignored_changed_gate_options(
+    workspace: Path, path: str, samples: np.ndarray, options: list[str], reason: str
+) -> None:
+    _write_float_wav(workspace / path, samples)
+    _index_pool(workspace)
+    assert _features(workspace)[0]["one_shot"] is True
+
+    row = _assert_warm_matches_cold(workspace, *options)
+    assert (row["one_shot"], row["one_shot_reason"]) == (False, reason)
+    # And back: a rejection must not stick either.
+    assert _assert_warm_matches_cold(workspace)["one_shot"] is True
+
+
+@pytest.mark.parametrize(
+    ("accepted", "rejected", "samples", "reason"),
+    [
+        ("Kicks/a.wav", "Kicks/loops/a.wav", _decay_burst(0.1), "loop_cue"),
+        (
+            "Crash/a.wav",
+            "Perc/a.wav",
+            _click_train([0.05], duration_s=2.5),
+            "duration",
+        ),
+    ],
+    ids=["loop-cue", "cymbal-cue"],
+)
+def test_cached_verdict_ignored_moved_file(
+    workspace: Path, accepted: str, rejected: str, samples: np.ndarray, reason: str
+) -> None:
+    _write_float_wav(workspace / accepted, samples)
+    _index_pool(workspace)
+    assert _features(workspace)[0]["one_shot"] is True
+
+    _move(workspace, accepted, rejected)
+    row = _assert_warm_matches_cold(workspace)
+    assert (row["one_shot"], row["one_shot_reason"]) == (False, reason)
+
+    _move(workspace, rejected, accepted)
+    assert _assert_warm_matches_cold(workspace)["one_shot"] is True
+
+
+def test_cached_pitch_ignored_changed_class(workspace: Path) -> None:
+    _write_float_wav(workspace / "a.wav", render_voice("kick", 1, "bright-clean"))
+    labels = Path("data/private/sample-labels.json")
+    labels.parent.mkdir(parents=True)
+    pitches = {}
+    for sample_class in ("kick", "snare", "hat", "kick"):
+        labels.write_text(json.dumps({"a.wav": sample_class}))
+        _index_pool(workspace)
+        row = _assert_warm_matches_cold(workspace)
+        assert row["class"] == sample_class
+        pitches[sample_class] = row["pitch"]
+    # The fixture tells the three pitch paths apart.
+    assert pitches["hat"] is None
+    assert pitches["kick"] != pitches["snare"]
+
+
+def test_cache_from_before_gate_inputs_were_recorded_is_remeasured(workspace: Path) -> None:
+    _write_float_wav(workspace / "Kicks" / "a.wav", _decay_burst(0.1))
+    _index_pool(workspace)
+    rows = _features(workspace)
+    for row in rows:
+        row.pop("measured_for", None)
+    Path("data/private/sample-features.json").write_text(json.dumps(rows))
+
+    row = _assert_warm_matches_cold(workspace, "--max-duration", "0.1")
+    assert row["one_shot_reason"] == "duration"
+
+
+def test_cache_still_hits_when_gate_inputs_do_not_change(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_float_wav(workspace / "Snares" / "a.wav", _decay_burst(0.1))
+    _index_pool(workspace)
+    calls = _count_measures(monkeypatch)
+    options = ["--max-duration", "inf"]
+    _features(workspace, *options)
+    assert len(calls) == 1
+
+    # A plain rename, a class with the same pitch path, and a cymbal limit
+    # that does not apply to this file.
+    _move(workspace, "Snares/a.wav", "Perc/b.wav")
+    row = _features(workspace, *options, "--cymbal-max-duration", "1.0")[0]
+    assert len(calls) == 1
+    assert (row["path"], row["class"]) == ("Perc/b.wav", "perc")
