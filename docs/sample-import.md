@@ -133,7 +133,7 @@ All of the following default to **off**. With every option left at its default, 
 | Option | Effect |
 | --- | --- |
 | `trim_tail` | Cut after the last frame above the measured noise floor + 6 dB, or at −60 dB below peak (whichever comes first). Apply a 5 ms raised-cosine fade. Never trim before the −40 dB crossing. Floor comes from `measure_envelope`. |
-| `fold_mono` | Fold to mono only when full-band L/R correlation > 0.99, correlation below 150 Hz > 0.99, and mono-fold loss ≥ −0.5 dB (under 0.5 dB of loss). Uses `#75` / `measure_timbre`. Otherwise keep stereo and record the reason (for example `corr_low_band 0.62 < 0.99`). |
+| `fold_mono` | Fold to mono only when full-band L/R correlation > 0.99, correlation below 150 Hz > 0.99, and mono-fold loss ≥ −0.5 dB (under 0.5 dB of loss). Uses `#75` / `measure_timbre`. Otherwise keep stereo and record the reason (for example `corr_low_band 0.62 < 0.99`). The recorded `mono_fold_loss_db` is `None` when the channels cancel exactly (`L = -R`), because the loss is then −∞ dB. |
 | `report_leading_silence` | Store the onset offset from `#22`'s detector in the processing record (ms and frames). Does not trim by itself. |
 | `trim_leading` | Requires `report_leading_silence`. Cuts to 1 ms before the onset. |
 | `short_names` | Write ASCII `[A-Za-z0-9_-]` pool names whose first 5 + last 5 characters are unique in the batch (MKII default SHORT SAMPLE NAME = BEG+END, manual OS 1.40C PERSONALIZE, VERIFIED). Collisions resolve deterministically. The source file name stays in `processing.source_name`. |

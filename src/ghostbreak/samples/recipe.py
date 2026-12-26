@@ -676,6 +676,9 @@ class Recipe:
             elif isinstance(op, FoldMonoOp):
                 folded = fold_mono_audio(audio, TARGET_RATE)
                 audio = folded.samples
+                loss = folded.mono_fold_loss_db
+                if loss is not None and not math.isfinite(loss):
+                    loss = None  # L == -R measures -inf, which JSON cannot carry
                 record = replace(
                     record,
                     fold_mono=True,
@@ -683,7 +686,7 @@ class Recipe:
                     fold_reason=folded.reason,
                     lr_correlation=folded.lr_correlation,
                     lr_correlation_below_150hz=folded.lr_correlation_below_150hz,
-                    mono_fold_loss_db=folded.mono_fold_loss_db,
+                    mono_fold_loss_db=loss,
                 )
             elif isinstance(op, PitchResampleOp):
                 pitched = dsp.pitch_resample(audio, op.semitones)

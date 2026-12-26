@@ -132,19 +132,20 @@ class RpcServer:
             )
         except (UnicodeDecodeError, ValueError, RecursionError):
             _emit(logging.WARNING, "parse error", code=PARSE_ERROR)
-            return _dump(_error_response(None, RpcError(PARSE_ERROR)))
+            return _error_response(None, RpcError(PARSE_ERROR))
 
         if isinstance(message, list):
             if not message:
                 _emit(logging.WARNING, "invalid request", code=INVALID_REQUEST, batch=0)
-                return _dump(_error_response(None, RpcError(INVALID_REQUEST)))
+                return _error_response(None, RpcError(INVALID_REQUEST))
             _emit(logging.INFO, "batch", size=len(message))
             responses = [r for r in (self._handle_one(item) for item in message) if r]
-            return _dump(responses) if responses else None
-        response = self._handle_one(message)
-        return None if response is None else _dump(response)
+            return f"[{','.join(responses)}]" if responses else None
+        return self._handle_one(message)
 
-    def _handle_one(self, message: Any) -> dict[str, Any] | None:
+    def _handle_one(self, message: Any) -> str | None:
+        """Handle one request. Returns its encoded response, or ``None`` for none."""
+
         if not isinstance(message, dict):
             _emit(logging.WARNING, "invalid request", code=INVALID_REQUEST)
             return _error_response(None, RpcError(INVALID_REQUEST))
@@ -191,13 +192,19 @@ class RpcServer:
             error = RpcError(INTERNAL_ERROR)
             fields["exception"] = type(exc).__name__
         else:
-            _emit(
-                logging.INFO,
-                "request ok",
-                ms=_ms(started),
-                **fields,
-            )
-            return _reply(has_id, request_id, result=result)
+            try:
+                response = _reply(has_id, request_id, result=result)
+            except Exception as exc:  # noqa: BLE001 - e.g. a NaN, which JSON cannot encode
+                error = RpcError(INTERNAL_ERROR)
+                fields["exception"] = type(exc).__name__
+            else:
+                _emit(
+                    logging.INFO,
+                    "request ok",
+                    ms=_ms(started),
+                    **fields,
+                )
+                return response
 
         _emit(logging.WARNING, "request failed", code=error.code, ms=_ms(started), **fields)
         return _reply(has_id, request_id, error=error)
@@ -255,8 +262,8 @@ def _ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000.0, 3)
 
 
-def _error_response(request_id: Any, error: RpcError) -> dict[str, Any]:
-    return {"jsonrpc": JSONRPC, "id": request_id, "error": error.to_dict()}
+def _error_response(request_id: Any, error: RpcError) -> str:
+    return _dump({"jsonrpc": JSONRPC, "id": request_id, "error": error.to_dict()})
 
 
 def _reply(
@@ -265,12 +272,12 @@ def _reply(
     *,
     result: Any = None,
     error: RpcError | None = None,
-) -> dict[str, Any] | None:
+) -> str | None:
     if not has_id:
         return None
     if error is not None:
         return _error_response(request_id, error)
-    return {"jsonrpc": JSONRPC, "id": request_id, "result": result}
+    return _dump({"jsonrpc": JSONRPC, "id": request_id, "result": result})
 
 
 def _dump(value: Any) -> str:

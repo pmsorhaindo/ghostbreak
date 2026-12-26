@@ -229,6 +229,62 @@ class TestOutOfRangeNumbers:
         assert responses[1]["id"] == 2 and "result" in responses[1]
 
 
+class TestNonFiniteResult:
+    """A handler result JSON cannot encode is that request's internal error."""
+
+    @pytest.fixture(params=[float("nan"), float("inf"), float("-inf")], ids=str)
+    def bad_registry(
+        self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = {"path": "/secret/place.wav", "nested": [{"value": request.param}]}
+        monkeypatch.setitem(
+            METHODS, "locks.registry", METHODS["locks.registry"].__class__(
+                "locks.registry", lock_registry, lambda params, ctx: result
+            )
+        )
+
+    @pytest.mark.usefixtures("bad_registry")
+    def test_non_finite_result_does_not_stop_the_server(self, server: RpcServer) -> None:
+        lines = [
+            _request("locks.registry", id=1),
+            _request("generate.bank", {"count": 1}, id=2),
+        ]
+        stdout = io.StringIO()
+        assert server.serve(io.BytesIO("\n".join(lines).encode()), stdout) == 0
+        bad, good = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        assert bad == {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {"code": INTERNAL_ERROR, "message": "Internal error"},
+        }
+        assert good["id"] == 2 and good["result"]["count"] == 1
+
+    @pytest.mark.usefixtures("bad_registry")
+    def test_non_finite_result_fails_only_its_batch_item(self, server: RpcServer) -> None:
+        batch = [
+            json.loads(_request("generate.bank", {"count": 1}, id=1)),
+            json.loads(_request("locks.registry", id=2)),
+            json.loads(_request("locks.registry", id=...)),
+            json.loads(_request("generate.bank", {"count": 1}, id=3)),
+        ]
+        responses = json.loads(server.handle_line(json.dumps(batch)))
+        assert [r["id"] for r in responses] == [1, 2, 3]
+        assert "result" in responses[0] and "result" in responses[2]
+        assert _error(responses[1]) == INTERNAL_ERROR
+
+    @pytest.mark.usefixtures("bad_registry")
+    def test_non_finite_result_is_logged_as_a_failure(
+        self, server: RpcServer, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.INFO, logger=rpc_server.LOGGER_NAME)
+        server.handle_line(_request("locks.registry"))
+        assert [record.getMessage() for record in caplog.records] == ["request failed"]
+        fields = caplog.records[0].rpc
+        assert fields["code"] == INTERNAL_ERROR
+        assert fields["exception"] == "ValueError"
+        assert "secret" not in json.dumps(fields)
+
+
 class TestBatch:
     def test_batch_returns_array_in_order(self, server: RpcServer) -> None:
         batch = [
