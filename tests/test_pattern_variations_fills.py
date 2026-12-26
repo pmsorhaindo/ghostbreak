@@ -106,6 +106,19 @@ class TestFills:
             _, conditions = add_fill({(1, 61): 100}, kind, random.Random(0))
             assert conditions[1, 61] == "!FILL"
 
+    def test_kick_dropout_without_late_kicks_keeps_its_hat_build(self) -> None:
+        # No kick in bar 4, so the kick mute finds nothing and another hit must drop out.
+        base = {(0, 1): 110, (2, 51): 80, (2, 59): 80, (2, 63): 80, (3, 58): 70, (1, 61): 100}
+        hits, conditions = add_fill(base, "kick-dropout", random.Random(0))
+        in_fill = {step for track, step in hits if track == 2 and conditions.get((2, step)) != "!FILL"}
+        assert set(range(57, 65)) <= in_fill
+        assert "!FILL" in conditions.values()
+
+    def test_fill_that_needs_every_late_hit_makes_room_earlier_in_the_bar(self) -> None:
+        base = {(2, 59): 80, (2, 63): 80, (3, 52): 70}
+        _, conditions = add_fill(base, "kick-dropout", random.Random(0))
+        assert {key for key, value in conditions.items() if value == "!FILL"} == {(3, 52)}
+
     def test_unknown_kind(self) -> None:
         with pytest.raises(ValueError, match="fill must be"):
             add_fill({}, "nope", random.Random(0))
@@ -129,6 +142,20 @@ class TestFamilies:
                     assert {0, 1, 2} <= {track for track, _ in _playing(doc, fill)}
                 rhythms.add(frozenset(_playing(doc)))
             assert len(rhythms) == count
+
+    @pytest.mark.parametrize(
+        "genre,subgenre", [feel for feel in ALL_FEELS if feel[0] in ("techno", "house")]
+    )
+    @pytest.mark.parametrize("count", [7, 8])
+    def test_breakdown_hat_build_has_no_holes_in_fill_mode(
+        self, genre: str, subgenre: str | None, count: int
+    ) -> None:
+        for seed in range(8):
+            family = generate_family(genre, subgenre=subgenre, seed=seed, count=count)
+            doc = next(d for d in family.patterns if d.meta["variation_role"] == "breakdown")
+            assert doc.meta["fill"] == "kick-dropout"
+            assert {(2, step) for step in range(57, 65)} <= _playing(doc, fill=True)
+            assert "!FILL" in {step.trig_condition for step in _trigs(doc).values()}
 
     def test_naming_and_order(self) -> None:
         family = generate_family("jungle", subgenre="darkside", seed=5, name="NIGHT")
