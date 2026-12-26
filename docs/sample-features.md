@@ -35,6 +35,7 @@ hash order). A row holds:
 | `one_shot` / `one_shot_reason` | one-shot gate (below) |
 | `subrole` / `subrole_source` | kit sub-role (below) |
 | `cache_version` | integer; bumping it re-measures every row |
+| `measured_for` | the gate limits, loop cue and pitch instrument the row was measured with |
 
 Analysis decodes into memory with `ghostbreak.samples.audio`. If the source
 rate is not 44.1 kHz, analysis uses the existing SciPy
@@ -82,8 +83,13 @@ index validation — the files stay separate on purpose.
 
 ## Incremental cache and calibration
 
-Unchanged `sha256` plus unchanged `cache_version` skips descriptor work
+Unchanged `sha256`, `cache_version` and `measured_for` skip descriptor work
 entirely (decode and measure are not called). Changed files are re-measured.
+So is a file whose verdict or pitch could differ: another `--max-duration`,
+`--cymbal-max-duration` or `--flam-window` that applies to it, a move that adds
+or removes a loop or cymbal cue, or a class with a different pitch path. Other
+renames keep the row. Rows from before `measured_for` existed are re-measured
+once. Sub-roles are resolved again on every run.
 Unreadable or mismatched sources are counted under `skipped` and do not fail
 the run.
 
