@@ -34,6 +34,7 @@ class _Builder:
         self.hits: Hits = dict(hits)
         self.base = frozenset(hits)
         self.conditions: Conditions = {}
+        self.shared: set[tuple[int, int]] = set()  # base hits the fill plays too
         self.rng = rng
 
     def add(self, track: int, step: int, velocity: int) -> None:
@@ -43,6 +44,7 @@ class _Builder:
         if key in self.base:
             # The fill needs this hit too, so it must not be muted.
             self.conditions.pop(key, None)
+            self.shared.add(key)
             return
         self.hits[key] = max(1, min(127, velocity))
         self.conditions[key] = FILL
@@ -53,6 +55,17 @@ class _Builder:
         for key in self.base:
             if key[0] == track and key[1] >= first:
                 self.conditions[key] = NOT_FILL
+
+    def make_room(self) -> None:
+        """Mute one track's hits, sparing those the fill plays while any others are left."""
+
+        for spared in (self.shared, frozenset()):
+            for first in (HALF_BAR, FILL_BAR):
+                for track in (HAT, KICK, PERC, SNARE):
+                    keys = {k for k in self.base - spared if k[0] == track and k[1] >= first}
+                    if keys:
+                        self.conditions.update(dict.fromkeys(keys, NOT_FILL))
+                        return
 
     def ramp(self, track: int, steps: tuple[int, ...], low: int, high: int) -> None:
         for index, step in enumerate(steps):
@@ -129,8 +142,5 @@ def add_fill(
     if NOT_FILL not in fill.conditions.values():
         # The usual hits were already missing here (a breakdown has no late
         # kicks), so clear the hats, or whatever else the bar still holds.
-        for track in (HAT, KICK, PERC, SNARE):
-            fill.mute(track, HALF_BAR)
-            if NOT_FILL in fill.conditions.values():
-                break
+        fill.make_room()
     return fill.hits, fill.conditions
