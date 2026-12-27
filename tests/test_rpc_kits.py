@@ -21,7 +21,7 @@ from ghostbreak.rpc.errors import INVALID_PARAMS, KIT_NOT_FOUND, STORE_ERROR
 from ghostbreak.rpc.server import configure_logging
 from ghostbreak.samples import sources
 from ghostbreak.samples.sources import SampleSource
-from kit_library import snapshot, write_library
+from kit_library import reused_measurements, snapshot, write_library
 from test_rpc import ROOT, _call, _request, _subprocess_env
 
 KIT_METHODS = {name for name in METHODS if name.startswith("kits.")}
@@ -44,7 +44,8 @@ def server(tmp_path: Path) -> RpcServer:
 def library(server: RpcServer, tmp_path: Path) -> Path:
     root = write_library(tmp_path / "library", 3)
     _ok(server, "kits.sources.set", {"roots": [{"path": str(root), "label": "Library"}]})
-    _ok(server, "kits.sources.scan")
+    with reused_measurements():
+        _ok(server, "kits.sources.scan")
     return root
 
 

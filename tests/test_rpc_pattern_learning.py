@@ -7,6 +7,7 @@ import logging
 import random
 import subprocess
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,8 @@ from ghostbreak.rpc.errors import (
     TRIAL_NOT_FOUND,
 )
 from test_rpc import ROOT, _spawn  # noqa: F401  (shared subprocess helpers)
+
+_VOTE_LOGS: dict[str, bytes] = {}
 
 NEW_METHODS = {
     "rating.pair",
@@ -144,7 +147,29 @@ def _wav_frames(path: str) -> int:
         return handle.getnframes()
 
 
-def _record_density_votes(server: RpcServer) -> list[tuple[PatternDocument, PatternDocument]]:
+def _replay_votes(server: RpcServer, name: str, vote: Callable[[RpcServer], None]) -> None:
+    """Fill the ratings log by voting over RPC once, then reuse that log.
+
+    Each trial renders two level-matched WAVs. Tests that only need a filled log
+    share one, written by the real methods in this test process.
+    """
+
+    path = server.context.ratings_path
+    assert path is not None and not path.exists()
+    if name in _VOTE_LOGS:
+        path.write_bytes(_VOTE_LOGS[name])
+    else:
+        vote(server)
+        _VOTE_LOGS[name] = path.read_bytes()
+
+
+def _record_density_votes(server: RpcServer) -> None:
+    """A log with the votes of :func:`_vote_on_density`."""
+
+    _replay_votes(server, "density", _vote_on_density)
+
+
+def _vote_on_density(server: RpcServer) -> list[tuple[PatternDocument, PatternDocument]]:
     """Rate four dense-over-sparse pairs, each in both blind orders."""
 
     docs = sorted(_docs(), key=lambda d: pattern_feature_dict(d)["density.overall"])
@@ -471,6 +496,9 @@ class TestRatingVote:
 
 class TestRatingListAndSummary:
     def _populate(self, server: RpcServer) -> None:
+        _replay_votes(server, "mixed", self._vote)
+
+    def _vote(self, server: RpcServer) -> None:
         docs = _docs()
         votes = [("1", ["great"]), ("2", []), ("t", ["stiff", "great"]), ("x", []), ("1", [])]
         for index, (vote, tags) in enumerate(votes):
@@ -587,7 +615,7 @@ class TestPrefs:
         assert (tmp_path / "weights.json").read_bytes() == saved
 
     def test_blind_vote_to_fit_round_trip(self, server: RpcServer, tmp_path: Path) -> None:
-        pairs = _record_density_votes(server)
+        pairs = _vote_on_density(server)  # the real round trip, never a replayed log
         result = _ok(server, "prefs.fit", {"top": 3})
         assert result["available"] is True and result["source"] == "fit"
         assert result["space"] == "pattern"

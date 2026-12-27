@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 
+from ghostbreak.samples import sources
 from ghostbreak.samples.audio import encode_aiff, encode_wav
 from ghostbreak.samples.convert import quantize_pcm
 from ghostbreak.samples.sources import SampleSource, ScanResult, save_sources, scan_sources
@@ -23,14 +29,45 @@ VOICE_FOLDERS = {
 FAMILIES = ("dark-lofi", "bright-clean")
 
 
-def write_voice(path: Path, voice: str, seed: int, family: str, *, repeats: int = 1) -> Path:
-    """Render one voice to ``path`` as 24-bit WAV or AIFF, optionally looped."""
+# Rows measured so far in this process, by file digest and the other inputs.
+_measured: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+@lru_cache(maxsize=256)
+def _voice_bytes(voice: str, seed: int, family: str, repeats: int, aiff: bool) -> bytes:
+    """One encoded voice. It depends only on the arguments, so render it once."""
 
     samples = np.tile(render_voice(voice, seed, family), (repeats, 1))
     pcm = quantize_pcm(samples, 24, dither=False, rng=np.random.default_rng(0))
+    return (encode_aiff if aiff else encode_wav)(pcm, 44100, 24)
+
+
+@contextmanager
+def reused_measurements() -> Iterator[None]:
+    """Let fixture scans measure identical audio once per test process.
+
+    Only the pure descriptor step is reused. The scan itself still walks, reads,
+    decodes, hashes, calibrates and saves. Use it for setup, not for a scan under test.
+    """
+
+    build = sources._build_feature_row
+
+    def reuse(**kwargs: Any) -> dict[str, Any]:
+        # The samples follow from the digest; everything else is part of the key.
+        key = tuple((name, repr(kwargs[name])) for name in sorted(kwargs) if name != "samples")
+        if key not in _measured:
+            _measured[key] = build(**kwargs)
+        return deepcopy(_measured[key])
+
+    with patch.object(sources, "_build_feature_row", reuse):
+        yield
+
+
+def write_voice(path: Path, voice: str, seed: int, family: str, *, repeats: int = 1) -> Path:
+    """Render one voice to ``path`` as 24-bit WAV or AIFF, optionally looped."""
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    encode = encode_aiff if path.suffix == ".aif" else encode_wav
-    path.write_bytes(encode(pcm, 44100, 24))
+    path.write_bytes(_voice_bytes(voice, seed, family, repeats, path.suffix == ".aif"))
     return path
 
 
@@ -51,7 +88,8 @@ def scanned(tmp_path: Path, seeds: int = 3) -> tuple[Path, Path, ScanResult]:
     app_data = tmp_path / "app"
     root = write_library(tmp_path / "library", seeds)
     save_sources([SampleSource(root, "Library")], app_data)
-    return app_data, root, scan_sources(app_data)
+    with reused_measurements():
+        return app_data, root, scan_sources(app_data)
 
 
 def snapshot(root: Path) -> dict[str, Any]:
