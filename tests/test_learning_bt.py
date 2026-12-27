@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.special import expit
 
 from ghostbreak.learning import bt
 from ghostbreak.learning.bt import FeatureSpace, FitResult, Observation
@@ -179,6 +180,96 @@ def test_larger_lambda_shrinks_toward_prior() -> None:
     loose = bt.fit(observations, space, lambda_grid=(1e-3,))
     tight = bt.fit(observations, space, lambda_grid=(1e3,))
     assert abs(tight.weights["a.x"]) < abs(loose.weights["a.x"])
+
+
+def _votes(rows: int, dim: int, seed: int) -> list[Observation]:
+    """Seeded noisy votes with ties, zero features and a "t" vote with an outcome."""
+
+    rng = np.random.default_rng(seed)
+    taste = rng.normal(size=dim)
+    votes = []
+    for index in range(rows):
+        delta = np.clip(rng.normal(size=dim), -4.0, 4.0)
+        delta[rng.random(dim) < 0.1] = 0.0
+        outcome = 1 if rng.random() < 1.0 / (1.0 + math.exp(-delta @ taste)) else -1
+        if index % 9 == 4:
+            votes.append(Observation(delta, "t", outcome))
+        else:
+            votes.append(_obs(list(delta), 0 if index % 9 == 7 else outcome))
+    return votes
+
+
+def _reference_likelihood(w, votes, w0, lam) -> tuple[float, np.ndarray]:
+    """Likelihood and gradient one vote at a time, straight from the model."""
+
+    total = 0.0
+    slope_sum = np.zeros_like(w)
+    scores = np.stack([vote.delta for vote in votes]) @ w
+    for vote, score in zip(votes, scores, strict=True):
+        p = float(expit(score))
+        if vote.vote == "t" or vote.outcome == 0:
+            total += bt.tie_log_likelihood(float(score))
+            slope_sum += (0.5 - p) * vote.delta
+        elif vote.outcome > 0:
+            total += float(bt.log_sigmoid(score))
+            slope_sum += (1.0 - p) * vote.delta
+        else:
+            total += float(bt.log_sigmoid(-score))
+            slope_sum += -p * vote.delta
+    value = -total + 0.5 * lam * float(np.sum((w - w0) ** 2))
+    return value, -slope_sum + lam * (w - w0)
+
+
+@pytest.mark.parametrize("dim", (1, 3, 30))
+@pytest.mark.parametrize("rows", (1, 2, 9, 200))
+def test_likelihood_matches_the_per_vote_model(rows: int, dim: int) -> None:
+    votes = _votes(rows, dim, seed=rows + dim)
+    deltas = np.stack([vote.delta for vote in votes])
+    outcomes = np.asarray([0 if v.vote == "t" else v.outcome for v in votes])
+    rng = np.random.default_rng(dim)
+    w0 = rng.normal(size=dim)
+    for scale in (0.0, 1.0, 300.0):
+        w = scale * rng.normal(size=dim)
+        value, gradient = _reference_likelihood(w, votes, w0, 0.1)
+        assert bt._neg_log_likelihood(w, deltas, outcomes, w0, 0.1) == pytest.approx(
+            value, rel=1e-12
+        )
+        np.testing.assert_allclose(
+            bt._neg_log_likelihood_grad(w, deltas, outcomes, w0, 0.1),
+            gradient,
+            rtol=1e-9,
+            atol=1e-12,
+        )
+
+
+def test_a_tie_vote_ignores_its_outcome() -> None:
+    space = _space()
+    votes = _votes(40, 3, seed=5)
+    as_ties = [
+        Observation(v.delta, v.vote, 0 if v.vote == "t" else v.outcome) for v in votes
+    ]
+    assert any(v.vote == "t" and v.outcome != 0 for v in votes)
+    assert bt.fit(votes, space) == bt.fit(as_ties, space)
+
+
+def test_fit_work_does_not_grow_per_vote(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The likelihood is evaluated on arrays, not one Python call per vote."""
+
+    calls = {"sigmoid": 0, "likelihood": 0}
+    sigmoid, likelihood = bt.log_sigmoid, bt._neg_log_likelihood
+
+    def counting_sigmoid(x):
+        calls["sigmoid"] += 1
+        return sigmoid(x)
+
+    def counting_likelihood(*args, **kwargs):
+        calls["likelihood"] += 1
+        return likelihood(*args, **kwargs)
+
+    monkeypatch.setattr(bt, "log_sigmoid", counting_sigmoid)
+    monkeypatch.setattr(bt, "_neg_log_likelihood", counting_likelihood)
+    bt.fit(_votes(300, 3, seed=2), _space())
+    assert 0 < calls["sigmoid"] <= 3 * calls["likelihood"]
 
 
 # --- weights save / load / validate --------------------------------------

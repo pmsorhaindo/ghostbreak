@@ -204,13 +204,15 @@ def fit(
     degenerate = not any(np.any(obs.delta) for obs in observations)
 
     deltas = np.stack([obs.delta for obs in observations], axis=0)
-    outcomes = np.asarray([obs.outcome for obs in observations], dtype=np.int8)
-    votes = [obs.vote for obs in observations]
+    # A "t" vote is a tie whatever its outcome says.
+    outcomes = np.asarray(
+        [0 if obs.vote == "t" else obs.outcome for obs in observations], dtype=np.int8
+    )
 
     best_lambda, held_out = _select_lambda(
-        deltas, outcomes, votes, w0, lambda_grid=lambda_grid, n_folds=n_folds
+        deltas, outcomes, w0, lambda_grid=lambda_grid, n_folds=n_folds
     )
-    weights = _fit_weights(deltas, outcomes, votes, w0, float(best_lambda))
+    weights = _fit_weights(deltas, outcomes, w0, float(best_lambda))
 
     return BTFit(
         weights=space.weights_from_vector(weights),
@@ -386,7 +388,6 @@ def validate_weights_payload(
 def _select_lambda(
     deltas: np.ndarray,
     outcomes: np.ndarray,
-    votes: Sequence[str],
     w0: np.ndarray,
     *,
     lambda_grid: Sequence[float],
@@ -410,12 +411,9 @@ def _select_lambda(
             train_mask = ~test_mask
             if not np.any(train_mask) or not np.any(test_mask):
                 continue
-            train_votes = [votes[i] for i, flag in enumerate(train_mask) if flag]
-            test_votes = [votes[i] for i, flag in enumerate(test_mask) if flag]
             w = _fit_weights(
                 deltas[train_mask],
                 outcomes[train_mask],
-                train_votes,
                 w0,
                 float(lam),
             )
@@ -425,7 +423,6 @@ def _select_lambda(
                     w,
                     deltas[test_mask],
                     outcomes[test_mask],
-                    test_votes,
                     w0,
                     lam=0.0,
                 )
@@ -434,7 +431,6 @@ def _select_lambda(
                 _accuracy(
                     deltas[test_mask],
                     outcomes[test_mask],
-                    test_votes,
                     w,
                 )
             )
@@ -453,17 +449,16 @@ def _select_lambda(
 def _fit_weights(
     deltas: np.ndarray,
     outcomes: np.ndarray,
-    votes: Sequence[str],
     w0: np.ndarray,
     lam: float,
 ) -> np.ndarray:
     """L-BFGS-B minimisation of negative BT log-likelihood + L2(w − w0)."""
 
     def objective(w: np.ndarray) -> float:
-        return _neg_log_likelihood(w, deltas, outcomes, votes, w0, lam)
+        return _neg_log_likelihood(w, deltas, outcomes, w0, lam)
 
     def gradient(w: np.ndarray) -> np.ndarray:
-        return _neg_log_likelihood_grad(w, deltas, outcomes, votes, w0, lam)
+        return _neg_log_likelihood_grad(w, deltas, outcomes, w0, lam)
 
     result = minimize(
         objective,
@@ -478,23 +473,29 @@ def _fit_weights(
     return np.asarray(result.x, dtype=np.float64)
 
 
+def _sum_in_order(terms: np.ndarray) -> np.ndarray:
+    """Sum over rows strictly first to last.
+
+    ``np.sum`` may add pairwise, which changes the last bits; those are enough
+    to move the optimiser and so the saved weights. Starting from 0.0 keeps an
+    all-negative-zero column at 0.0.
+    """
+
+    return 0.0 + np.cumsum(terms, axis=0)[-1]
+
+
 def _neg_log_likelihood(
     w: np.ndarray,
     deltas: np.ndarray,
     outcomes: np.ndarray,
-    votes: Sequence[str],
     w0: np.ndarray,
     lam: float,
 ) -> float:
     scores = deltas @ w
-    ll = 0.0
-    for score, outcome, vote in zip(scores, outcomes, votes, strict=True):
-        if vote == "t" or outcome == 0:
-            ll += tie_log_likelihood(float(score))
-        elif outcome > 0:
-            ll += float(log_sigmoid(score))
-        else:
-            ll += float(log_sigmoid(-score))
+    ties = outcomes == 0
+    terms = log_sigmoid(np.where(outcomes > 0, scores, -scores))
+    terms[ties] = 0.5 * (log_sigmoid(scores[ties]) + log_sigmoid(-scores[ties]))
+    ll = float(_sum_in_order(terms))
     ridge = 0.5 * float(lam) * float(np.sum((w - w0) ** 2))
     return -ll + ridge
 
@@ -503,50 +504,31 @@ def _neg_log_likelihood_grad(
     w: np.ndarray,
     deltas: np.ndarray,
     outcomes: np.ndarray,
-    votes: Sequence[str],
     w0: np.ndarray,
     lam: float,
 ) -> np.ndarray:
-    scores = deltas @ w
-    grad_ll = np.zeros_like(w)
-    for delta, score, outcome, vote in zip(
-        deltas, scores, outcomes, votes, strict=True
-    ):
-        if vote == "t" or outcome == 0:
-            # d/ds 0.5 (log σ(s) + log σ(-s)) = 0.5 ((1 - σ(s)) - σ(s))
-            #                                 = 0.5 - σ(s)
-            weight = 0.5 - float(expit(score))
-        elif outcome > 0:
-            # d logσ(s)/ds = 1 - σ(s)
-            weight = 1.0 - float(expit(score))
-        else:
-            # d logσ(-s)/ds = -σ(s)
-            weight = -float(expit(score))
-        grad_ll += weight * delta
+    p = expit(deltas @ w)
+    # d logσ(s)/ds = 1 − σ(s); d logσ(−s)/ds = −σ(s); a tie is their mean.
+    slopes = np.where(outcomes > 0, 1.0 - p, -p)
+    ties = outcomes == 0
+    slopes[ties] = 0.5 - p[ties]
+    grad_ll = _sum_in_order(slopes[:, None] * deltas)
     return -grad_ll + lam * (w - w0)
 
 
 def _accuracy(
     deltas: np.ndarray,
     outcomes: np.ndarray,
-    votes: Sequence[str],
     w: np.ndarray,
 ) -> float:
     """Held-out accuracy on decisive (non-tie) votes."""
 
-    scores = deltas @ w
-    correct = 0
-    total = 0
-    for score, outcome, vote in zip(scores, outcomes, votes, strict=True):
-        if vote == "t" or outcome == 0:
-            continue
-        total += 1
-        predicted = 1 if score >= 0.0 else -1
-        if predicted == int(outcome):
-            correct += 1
+    decisive = outcomes != 0
+    total = int(np.count_nonzero(decisive))
     if total == 0:
         return 0.0
-    return correct / total
+    predicted = np.where(deltas @ w >= 0.0, 1, -1)
+    return int(np.count_nonzero(decisive & (predicted == outcomes))) / total
 
 
 def _assert_private_weights_path(path: Path, space: FeatureSpace) -> None:
