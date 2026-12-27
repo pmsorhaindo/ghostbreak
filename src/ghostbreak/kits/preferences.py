@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -279,10 +279,21 @@ def preference_score(
 ) -> float:
     """Return ``wᵀ z`` for a (possibly partial) kit feature vector."""
 
+    return preference_scorer(weights, calibration=calibration)(feature_vector)
+
+
+def preference_scorer(
+    weights: Mapping[str, float] | Sequence[float],
+    *,
+    calibration: Mapping[str, Any] | None = None,
+) -> Callable[[Sequence[float]], float]:
+    """:func:`preference_score` for many vectors, coercing weights and scales once."""
+
     scales = standardisation_scales(calibration)
-    z = standardise_difference(feature_vector, scales)
     w = prior_vector(weights)
-    return float(np.dot(w, z))
+    return lambda feature_vector: float(
+        np.dot(w, standardise_difference(feature_vector, scales))
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -586,6 +597,7 @@ __all__ = [
     "log_sigmoid",
     "main",
     "preference_score",
+    "preference_scorer",
     "prior_vector",
     "save_weights",
     "standardisation_scales",

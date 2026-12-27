@@ -13,7 +13,7 @@ import json
 import math
 import random
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -340,24 +340,32 @@ def pack_bonus_score(
 ) -> tuple[float, dict[str, float]]:
     """Share of kit roles in one pack folder × that folder's completeness / 4."""
 
-    if not rows_by_role:
-        return 0.0, {"pack_share": 0.0, "pack_completeness": 0.0}
-
     folders = [pack_folder(str(row["path"])) for row in rows_by_role.values()]
-    counts = Counter(folders)
-    best_folder, best_count = max(
-        counts.items(), key=lambda item: (item[1], item[0])
-    )
-    share = best_count / len(folders)
+    return _pack_bonus(folders, _pack_completeness(features) if folders else {})
 
-    completeness_roles: set[str] = set()
+
+def _pack_completeness(features: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    """Pack folder → share of the four core roles it can supply."""
+
+    roles: dict[str, set[str]] = {}
     for row in features:
-        if pack_folder(str(row["path"])) != best_folder:
-            continue
+        found = roles.setdefault(pack_folder(str(row["path"])), set())
         sample_class = str(row.get("class", ""))
         if sample_class in CORE_ROLES:
-            completeness_roles.add(sample_class)
-    completeness = len(completeness_roles) / 4.0
+            found.add(sample_class)
+    return {folder: len(found) / 4.0 for folder, found in roles.items()}
+
+
+def _pack_bonus(
+    folders: Sequence[str], completeness_by_folder: Mapping[str, float]
+) -> tuple[float, dict[str, float]]:
+    if not folders:
+        return 0.0, {"pack_share": 0.0, "pack_completeness": 0.0}
+    best_folder, best_count = max(
+        Counter(folders).items(), key=lambda item: (item[1], item[0])
+    )
+    share = best_count / len(folders)
+    completeness = completeness_by_folder.get(best_folder, 0.0)
     bonus = share * completeness
     return bonus, {
         "pack_share": share,
@@ -430,43 +438,90 @@ def score_partial(
     matches the folklore prior exactly.
     """
 
-    style = 0.0
-    for role, row in rows_by_role.items():
-        if role in CORE_ROLES or role in VARIANT_ROLES:
-            style += style_fit_score(row, _style_role(role), preset, calibration)
+    return _KitScorer(
+        preset=preset,
+        calibration=calibration,
+        features=features,
+        preference_weights=preference_weights,
+    ).score(rows_by_role)
 
-    cohesion, cohesion_details = cohesion_score(rows_by_role, calibration)
-    pack, pack_details = pack_bonus_score(rows_by_role, features)
-    masking, masking_details = masking_score(rows_by_role)
 
-    weights = preset.weights
-    total = (
-        weights.get("style_fit", 1.0) * style
-        + weights.get("cohesion", 1.0) * cohesion
-        + weights.get("pack_bonus", 1.0) * pack
-        - weights.get("masking", 1.0) * masking
-    )
-    details = {**cohesion_details, **pack_details, **masking_details}
-    if preference_weights is not None:
-        # Local import keeps the folklore path free of the preferences module
-        # when no weights file exists.
-        from ghostbreak.kits.preferences import preference_score
+class _KitScorer:
+    """:func:`score_partial` with the parts that don't depend on the kit done once.
 
-        pref = preference_score(
-            _rows_feature_vector(rows_by_role),
-            preference_weights,
-            calibration=calibration,
+    A beam search scores thousands of partial kits against one library, preset
+    and calibration. The pack index and preference scales are built up front,
+    and each row's folder and style fit are kept after first use.
+    """
+
+    def __init__(
+        self,
+        *,
+        preset: StylePreset,
+        calibration: Mapping[str, Any],
+        features: Sequence[Mapping[str, Any]],
+        preference_weights: Mapping[str, float] | None = None,
+    ) -> None:
+        self._preset = preset
+        self._calibration = calibration
+        self._completeness = _pack_completeness(features)
+        # (row identity, style role) → (row, folder, style fit). Holding the row
+        # keeps its identity from being reused while the scorer lives.
+        self._rows: dict[tuple[int, str], tuple[Mapping[str, Any], str, float]] = {}
+        self._preference: Callable[[Sequence[float]], float] | None = None
+        if preference_weights is not None:
+            # Local import keeps the folklore path free of the preferences module
+            # when no weights file exists.
+            from ghostbreak.kits.preferences import preference_scorer
+
+            self._preference = preference_scorer(
+                preference_weights, calibration=calibration
+            )
+
+    def _row(self, role: str, row: Mapping[str, Any]) -> tuple[str, float]:
+        style_role = _style_role(role)
+        key = (id(row), style_role)
+        known = self._rows.get(key)
+        if known is None:
+            fit = 0.0
+            if role in CORE_ROLES or role in VARIANT_ROLES:
+                fit = style_fit_score(row, style_role, self._preset, self._calibration)
+            known = (row, pack_folder(str(row["path"])), fit)
+            self._rows[key] = known
+        return known[1], known[2]
+
+    def score(self, rows_by_role: Mapping[str, Mapping[str, Any]]) -> KitScores:
+        style = 0.0
+        folders: list[str] = []
+        for role, row in rows_by_role.items():
+            folder, fit = self._row(role, row)
+            folders.append(folder)
+            style += fit
+
+        cohesion, cohesion_details = cohesion_score(rows_by_role, self._calibration)
+        pack, pack_details = _pack_bonus(folders, self._completeness)
+        masking, masking_details = masking_score(rows_by_role)
+
+        weights = self._preset.weights
+        total = (
+            weights.get("style_fit", 1.0) * style
+            + weights.get("cohesion", 1.0) * cohesion
+            + weights.get("pack_bonus", 1.0) * pack
+            - weights.get("masking", 1.0) * masking
         )
-        details = {**details, "preference": pref}
-        total = total + pref
-    return KitScores(
-        total=total,
-        style_fit=style,
-        cohesion=cohesion,
-        pack_bonus=pack,
-        masking=masking,
-        details=details,
-    )
+        details = {**cohesion_details, **pack_details, **masking_details}
+        if self._preference is not None:
+            pref = self._preference(_rows_feature_vector(rows_by_role))
+            details["preference"] = pref
+            total = total + pref
+        return KitScores(
+            total=total,
+            style_fit=style,
+            cohesion=cohesion,
+            pack_bonus=pack,
+            masking=masking,
+            details=details,
+        )
 
 
 def kit_signature_vector(
@@ -618,6 +673,12 @@ def build_kits(
                 f"decay_rejected={counts.decay}"
             )
 
+    scorer = _KitScorer(
+        preset=preset,
+        calibration=cal,
+        features=features,
+        preference_weights=pref_weights,
+    )
     beam: list[dict[str, Mapping[str, Any]]] = [{}]
     for role in _CORE_ORDER:
         candidates = pools[role]
@@ -625,11 +686,8 @@ def build_kits(
             beam,
             role,
             candidates,
-            preset=preset,
-            calibration=cal,
-            features=features,
+            scorer=scorer,
             rng=rng,
-            preference_weights=pref_weights,
         )
 
     # Variant roles last; missing candidates leave a core-only kit.
@@ -643,22 +701,13 @@ def build_kits(
             beam,
             role,
             candidates,
-            preset=preset,
-            calibration=cal,
-            features=features,
+            scorer=scorer,
             rng=rng,
-            preference_weights=pref_weights,
         )
 
     built: list[BuiltKit] = []
     for assignment in beam:
-        scores = score_partial(
-            assignment,
-            preset=preset,
-            calibration=cal,
-            features=features,
-            preference_weights=pref_weights,
-        )
+        scores = scorer.score(assignment)
         kit = _assignment_to_kit(
             assignment,
             style=preset.style,
@@ -718,11 +767,8 @@ def _expand_beam(
     role: str,
     candidates: Sequence[Mapping[str, Any]],
     *,
-    preset: StylePreset,
-    calibration: Mapping[str, Any],
-    features: Sequence[Mapping[str, Any]],
+    scorer: _KitScorer,
     rng: random.Random,
-    preference_weights: Mapping[str, float] | None = None,
 ) -> list[dict[str, Mapping[str, Any]]]:
     scored: list[tuple[float, str, dict[str, Mapping[str, Any]]]] = []
     for partial in beam:
@@ -733,14 +779,7 @@ def _expand_beam(
                 continue
             nxt = dict(partial)
             nxt[role] = row
-            scores = score_partial(
-                nxt,
-                preset=preset,
-                calibration=calibration,
-                features=features,
-                preference_weights=preference_weights,
-            )
-            scored.append((scores.total, digest, nxt))
+            scored.append((scorer.score(nxt).total, digest, nxt))
 
     if not scored:
         # Every candidate collided with an earlier role's sha; keep the beam.
