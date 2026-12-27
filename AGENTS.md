@@ -31,7 +31,7 @@ parameter locks and micro-timing, writes Octatrack projects, and learns from pat
 
 ```bash
 python3 -m pip install -e ".[dev]"
-python3 -m pytest -vv
+python3 -m pytest -vv  # one process; add e.g. "-n 4" for workers (CI uses every core)
 
 cd studio
 npm ci
